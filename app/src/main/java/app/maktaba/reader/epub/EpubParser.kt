@@ -12,6 +12,7 @@ object EpubParser {
         val title: String,
         val author: String,
         val language: String,
+        val description: String,
         val cover: ByteArray?,
     )
 
@@ -37,6 +38,7 @@ object EpubParser {
         var title = ""
         var author = ""
         var language = ""
+        var description = ""
         var cover: ByteArray? = null
         try {
             ZipFile(file).use { zip ->
@@ -52,6 +54,7 @@ object EpubParser {
                     title = tagText(opf, "dc:title").ifEmpty { tagText(opf, "title") }
                     author = tagText(opf, "dc:creator").ifEmpty { tagText(opf, "creator") }
                     language = tagText(opf, "dc:language")
+                    description = tagText(opf, "dc:description").ifEmpty { tagText(opf, "description") }
                     val base = opfEntry.name.substringBeforeLast('/', "")
                     val href = coverHref(opf)?.let { resolve(base, it) }
                     if (href != null) cover = entryBytes(zip, href)
@@ -60,7 +63,13 @@ object EpubParser {
         } catch (e: Exception) {
             // a broken file still imports; it just falls back to its file name
         }
-        return Meta(title.trim(), author.trim(), language.trim(), cover)
+        return Meta(
+            title = title.trim(),
+            author = author.trim(),
+            language = language.trim(),
+            description = description.replace(Regex("\\s+"), " ").trim(),
+            cover = cover,
+        )
     }
 
     private fun firstEntry(zip: ZipFile, suffix: String): ZipEntry? {

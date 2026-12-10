@@ -101,3 +101,9 @@ dependencies {
     implementation("org.readium.kotlin-toolkit:readium-navigator:3.4.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
+
+// Room writes the schema it expects for each version here, so a migration can be written against
+// exactly what Room checks at open time instead of against a guess.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}

@@ -174,6 +174,11 @@ fun ReadiumReaderScreen(
         if (settingsOpen) cssState = handle.cssState()
     }
 
+    // A new search starts on a clean page: the marks of the last one are taken off first.
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) handle.unmarkInPage()
+    }
+
     // The bars are chrome, not furniture: they come back on a tap and leave on their own.
     LaunchedEffect(handle.barsVisible) {
         if (handle.barsVisible) {
@@ -262,6 +267,8 @@ fun ReadiumReaderScreen(
 
     DisposableEffect(bookId) {
         onDispose {
+            // «المقروء» fills itself: a book closed at its last page joins the list on its own.
+            if (handle.fraction >= FINISHED_FRACTION) library.markFinished(bookId)
             activity?.supportFragmentManager?.findFragmentById(R.id.readium_host)?.let { fragment ->
                 activity.supportFragmentManager.commit { remove(fragment) }
             }
@@ -467,8 +474,15 @@ fun ReadiumReaderScreen(
                                 Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        handle.goToHref(hit.href, hit.progression)
+                                        val needle = query.trim()
                                         searchOpen = false
+                                        scope.launch {
+                                            handle.goToHref(hit.href, hit.progression)
+                                            val marks = handle.markInPage(needle, hit.progression)
+                                            if (marks == 0) {
+                                                markNote = "وُصل إلى الموضع، ولم تُلوَّن الكلمة في هذه الصفحة."
+                                            }
+                                        }
                                     }
                                     .padding(vertical = 8.dp),
                             ) {
@@ -645,6 +659,9 @@ private val RULER_HEIGHT = 16.dp
 
 private const val BARS_VISIBLE_MS = 4_000L
 private const val MARK_NOTE_MS = 2_000L
+
+/** Where a book counts as read to its end: the last page reached, not a hair short of it. */
+private const val FINISHED_FRACTION = 0.99f
 private const val OPEN_TIMEOUT_MS = 15_000L
 private const val NAVIGATOR_TIMEOUT_MS = 20_000L
 

@@ -7,11 +7,16 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [Book::class, Plugin::class, Folder::class], version = 2, exportSchema = false)
+@Database(
+    entities = [Book::class, Plugin::class, Folder::class, Collection::class, CollectionBook::class],
+    version = 3,
+    exportSchema = true,
+)
 abstract class MaktabaDatabase : RoomDatabase() {
     abstract fun books(): BookDao
     abstract fun plugins(): PluginDao
     abstract fun folders(): FolderDao
+    abstract fun collections(): CollectionDao
 
     companion object {
         @Volatile
@@ -36,12 +41,43 @@ abstract class MaktabaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 0.3.12 and before had no marks on a book and no collections. A book gains the three
+         * marks (all off, so nothing he already has moves), what its file says about it, and the
+         * name of the file he picked; the collections he makes get their two tables.
+         */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE books ADD COLUMN later INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE books ADD COLUMN finished INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE books ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE books ADD COLUMN originalName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE books ADD COLUMN format TEXT NOT NULL DEFAULT 'EPUB'")
+                // Written exactly as Room writes these tables, so what the migration leaves
+                // behind is what Room expects to find when it opens the file.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS collections (" +
+                        "id TEXT NOT NULL, " +
+                        "name TEXT NOT NULL, " +
+                        "addedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(id))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS collection_books (" +
+                        "collectionId TEXT NOT NULL, " +
+                        "bookId TEXT NOT NULL, " +
+                        "PRIMARY KEY(collectionId, bookId))",
+                )
+            }
+        }
+
         fun get(context: Context): MaktabaDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 MaktabaDatabase::class.java,
                 "maktaba.db",
-            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
         }
     }
 }

@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import app.maktaba.reader.ui.WindowPage
 import app.maktaba.reader.ui.MaktabaDrawer
 import app.maktaba.reader.ui.AuthorsScreen
+import app.maktaba.reader.ui.BookListScreen
+import app.maktaba.reader.ui.BookMenuHost
+import app.maktaba.reader.ui.CollectionsScreen
 import app.maktaba.reader.ui.FoldersScreen
 import app.maktaba.reader.ui.SettingsScreen
 import app.maktaba.reader.ui.ZonePrefs
@@ -144,6 +148,7 @@ private fun App(
     var openBook by remember { mutableStateOf<String?>(null) }
     var showPlugins by remember { mutableStateOf(false) }
     var windowId by remember { mutableStateOf<String?>(null) }
+    var bookMenu by remember { mutableStateOf<app.maktaba.reader.data.Book?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -192,6 +197,53 @@ private fun App(
                 val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
                 val openPlugins: () -> Unit = { showPlugins = true }
                 when {
+                    windowId == "favorites" -> {
+                        BackHandler { windowId = null }
+                        val list by library.favorites.collectAsState(initial = emptyList())
+                        BookListScreen(
+                            title = "المفضلة",
+                            books = list,
+                            emptyText = "لا كتاب في المفضلة بعد. اضغط مطوّلًا على كتاب واختر «المفضلة».",
+                            onOpen = { openBook = it },
+                            onLongPress = { bookMenu = it },
+                            onMenu = openDrawer,
+                        )
+                        BookMenuHost(library, bookMenu) { bookMenu = null }
+                    }
+                    windowId == "later" -> {
+                        BackHandler { windowId = null }
+                        val list by library.later.collectAsState(initial = emptyList())
+                        BookListScreen(
+                            title = "لاحقًا",
+                            books = list,
+                            emptyText = "لا كتاب في «لاحقًا» بعد. اضغط مطوّلًا على كتاب واختر «القراءة لاحقًا».",
+                            onOpen = { openBook = it },
+                            onLongPress = { bookMenu = it },
+                            onMenu = openDrawer,
+                        )
+                        BookMenuHost(library, bookMenu) { bookMenu = null }
+                    }
+                    windowId == "finished" -> {
+                        BackHandler { windowId = null }
+                        val list by library.finished.collectAsState(initial = emptyList())
+                        BookListScreen(
+                            title = "المقروء",
+                            books = list,
+                            emptyText = "لا كتاب في «المقروء» بعد. يُضاف الكتاب إليه من نفسه حين تبلغ آخر صفحة وتغلقه.",
+                            onOpen = { openBook = it },
+                            onLongPress = { bookMenu = it },
+                            onMenu = openDrawer,
+                        )
+                        BookMenuHost(library, bookMenu) { bookMenu = null }
+                    }
+                    windowId == "collections" -> {
+                        BackHandler { windowId = null }
+                        CollectionsScreen(
+                            library = library,
+                            onOpen = { openBook = it },
+                            onMenu = openDrawer,
+                        )
+                    }
                     windowId == "authors" -> {
                         BackHandler { windowId = null }
                         AuthorsScreen(

@@ -1,5 +1,6 @@
 package app.maktaba.reader.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -19,6 +20,30 @@ data class Book(
     /** The folder he added this book from, and where it sat inside it. Null for a single file. */
     val folderId: String? = null,
     val relativePath: String? = null,
+    /** His marks: in «المفضلة», in «لاحقًا», and finished (which fills itself at the last page). */
+    @ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val later: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val finished: Boolean = false,
+    /** What the file itself says about the book, for «التفاصيل». Empty when the file says nothing. */
+    @ColumnInfo(defaultValue = "''") val description: String = "",
+    /** The name of the file he picked, before it was copied in. */
+    @ColumnInfo(defaultValue = "''") val originalName: String = "",
+    @ColumnInfo(defaultValue = "'EPUB'") val format: String = "EPUB",
+)
+
+/** A collection he made: a name and the books he put in it. */
+@Entity(tableName = "collections")
+data class Collection(
+    @PrimaryKey val id: String,
+    val name: String,
+    val addedAt: Long,
+)
+
+/** Which books are in which collection. A book can sit in more than one. */
+@Entity(tableName = "collection_books", primaryKeys = ["collectionId", "bookId"])
+data class CollectionBook(
+    val collectionId: String,
+    val bookId: String,
 )
 
 /** A folder he added: the tree the system granted us, kept so it can be read again later. */

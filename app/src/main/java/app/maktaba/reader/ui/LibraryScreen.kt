@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -77,7 +78,7 @@ fun LibraryScreen(
     val continueReading by library.continueReading.collectAsState(initial = null)
     var message by remember { mutableStateOf<String?>(null) }
     var rejected by remember { mutableStateOf<List<Rejected>>(emptyList()) }
-    var pendingDelete by remember { mutableStateOf<Book?>(null) }
+    var menuFor by remember { mutableStateOf<Book?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) return@rememberLauncherForActivityResult
@@ -176,29 +177,16 @@ fun LibraryScreen(
                     BookCell(
                         book = book,
                         onOpen = { onOpen(book.id) },
-                        onLongPress = { pendingDelete = book },
+                        onLongPress = { menuFor = book },
                     )
                 }
             }
         }
     }
 
-    pendingDelete?.let { book ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text("أتحذف الكتاب؟") },
-            text = { Text("يُزال «${book.title}» من المكتبة، ويُحذف ملفه من البرنامج.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch { library.delete(book) }
-                    pendingDelete = null
-                }) { Text("احذف") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("إلغاء") }
-            },
-        )
-    }
+    // A long press on a book opens its menu: what the file says about it, its marks, its
+    // collections, and the way to remove it.
+    BookMenuHost(library, menuFor) { menuFor = null }
 }
 
 @Composable
@@ -357,17 +345,37 @@ private fun ContinueCard(book: Book, onOpen: (String) -> Unit) {
 @Composable
 internal fun BookCell(book: Book, onOpen: () -> Unit, onLongPress: () -> Unit) {
     Column {
-        Cover(
-            path = book.coverFile,
-            title = book.title,
-            author = book.author,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .shadow(7.dp, RoundedCornerShape(10.dp))
-                .clip(RoundedCornerShape(10.dp))
-                .combinedClickable(onClick = onOpen, onLongClick = onLongPress),
-        )
+        Box {
+            Cover(
+                path = book.coverFile,
+                title = book.title,
+                author = book.author,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f)
+                    .shadow(7.dp, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .combinedClickable(onClick = onOpen, onLongClick = onLongPress),
+            )
+            // His favourite mark, on the book itself, so he sees it from the shelf without opening
+            // anything.
+            if (book.favorite) {
+                Box(
+                    Modifier
+                        .padding(6.dp)
+                        .size(26.dp)
+                        .background(Cream.copy(alpha = 0.92f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = "في المفضلة",
+                        tint = Terracotta,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Text(
             book.title,

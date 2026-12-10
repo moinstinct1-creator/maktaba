@@ -9,8 +9,12 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import app.maktaba.reader.epub.EpubParser
 import app.maktaba.reader.plugin.PluginInstaller
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -42,6 +46,15 @@ class Library(private val context: Context) {
     val continueReading: Flow<Book?> = db.books().observeContinue()
     val plugins: Flow<List<Plugin>> = db.plugins().observeAll()
     val folders: Flow<List<Folder>> = db.folders().observeAll()
+    val favorites: Flow<List<Book>> = db.books().observeFavorites()
+    val later: Flow<List<Book>> = db.books().observeLater()
+    val finished: Flow<List<Book>> = db.books().observeFinished()
+    val collections: Flow<List<Collection>> = db.collections().observeAll()
+    val collectionCounts: Flow<Map<String, Int>> =
+        db.collections().observeCounts().map { rows -> rows.associate { it.collectionId to it.books } }
+
+    /** Writes that must outlive the screen that started them, such as closing a book at its end. */
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun bookFile(book: Book): File = File(booksDir, book.fileName)
 
@@ -210,6 +223,8 @@ class Library(private val context: Context) {
                 totalPages = 0,
                 folderId = folderId,
                 relativePath = relativePath,
+                description = meta.description,
+                originalName = displayName(uri),
             )
             db.books().put(book)
             Result.success(book)
@@ -236,6 +251,66 @@ class Library(private val context: Context) {
     suspend fun touch(id: String) = withContext(Dispatchers.IO) {
         db.books().touch(id, System.currentTimeMillis())
     }
+
+    suspend fun setFavorite(id: String, on: Boolean) = withContext(Dispatchers.IO) {
+        db.books().setFavorite(id, on)
+    }
+
+    suspend fun setLater(id: String, on: Boolean) = withContext(Dispatchers.IO) {
+        db.books().setLater(id, on)
+    }
+
+    suspend fun setFinished(id: String, on: Boolean) = withContext(Dispatchers.IO) {
+        db.books().setFinished(id, on)
+    }
+
+    /**
+     * «المقروء» fills itself: a book closed at its last page joins the list without being asked.
+     * Called from the moment the reader leaves, so it must not depend on that screen living on.
+     */
+    fun markFinished(id: String) {
+        background.launch { db.books().setFinished(id, true) }
+    }
+
+    /**
+     * What the file itself says about the book, read the first time «التفاصيل» is opened. Books
+     * that came in before this was kept have no description yet; this fills it from the file.
+     */
+    suspend fun refreshDetails(id: String): Book? = withContext(Dispatchers.IO) {
+        val book = db.books().byId(id) ?: return@withContext null
+        if (book.description.isNotEmpty()) return@withContext book
+        val meta = runCatching { EpubParser.parse(bookFile(book)) }.getOrNull() ?: return@withContext book
+        if (meta.description.isNotEmpty()) db.books().setDescription(id, meta.description)
+        db.books().byId(id)
+    }
+
+    /** A collection he named himself; the same name twice is a second collection, not an error. */
+    suspend fun createCollection(name: String): Collection? = withContext(Dispatchers.IO) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return@withContext null
+        val collection = Collection(
+            id = UUID.randomUUID().toString(),
+            name = clean,
+            addedAt = System.currentTimeMillis(),
+        )
+        db.collections().put(collection)
+        collection
+    }
+
+    suspend fun addToCollection(collectionId: String, bookId: String) = withContext(Dispatchers.IO) {
+        db.collections().addMember(CollectionBook(collectionId, bookId))
+    }
+
+    suspend fun removeFromCollection(collectionId: String, bookId: String) = withContext(Dispatchers.IO) {
+        db.collections().removeMember(collectionId, bookId)
+    }
+
+    suspend fun collectionsOf(bookId: String): Set<String> = withContext(Dispatchers.IO) {
+        db.collections().collectionsOf(bookId).toSet()
+    }
+
+    fun collectionBookIds(collectionId: String): Flow<Set<String>> =
+        db.collections().observeMembers(collectionId).map { members -> members.map { it.bookId }.toSet() }
 
     suspend fun installPlugin(uri: Uri): Result<Plugin> = withContext(Dispatchers.IO) {
         val result = PluginInstaller.install(context, uri, pluginsDir)

@@ -34,6 +34,63 @@ interface BookDao {
 
     @Query("SELECT * FROM books WHERE folderId = :folderId AND relativePath = :path LIMIT 1")
     suspend fun byPath(folderId: String, path: String): Book?
+
+    @Query("SELECT * FROM books WHERE favorite = 1 ORDER BY title")
+    fun observeFavorites(): Flow<List<Book>>
+
+    @Query("SELECT * FROM books WHERE later = 1 ORDER BY lastOpenedAt DESC, addedAt DESC")
+    fun observeLater(): Flow<List<Book>>
+
+    @Query("SELECT * FROM books WHERE finished = 1 ORDER BY lastOpenedAt DESC, addedAt DESC")
+    fun observeFinished(): Flow<List<Book>>
+
+    @Query("UPDATE books SET favorite = :on WHERE id = :id")
+    suspend fun setFavorite(id: String, on: Boolean)
+
+    @Query("UPDATE books SET later = :on WHERE id = :id")
+    suspend fun setLater(id: String, on: Boolean)
+
+    @Query("UPDATE books SET finished = :on WHERE id = :id")
+    suspend fun setFinished(id: String, on: Boolean)
+
+    @Query("UPDATE books SET description = :text WHERE id = :id")
+    suspend fun setDescription(id: String, text: String)
+
+    @Query("UPDATE books SET originalName = :name WHERE id = :id")
+    suspend fun setOriginalName(id: String, name: String)
+}
+
+/** One collection and how many books are in it, for the list of collections. */
+data class CollectionCount(
+    val collectionId: String,
+    val books: Int,
+)
+
+@Dao
+interface CollectionDao {
+    @Query("SELECT * FROM collections ORDER BY name")
+    fun observeAll(): Flow<List<Collection>>
+
+    @Query("SELECT collectionId, COUNT(*) AS books FROM collection_books GROUP BY collectionId")
+    fun observeCounts(): Flow<List<CollectionCount>>
+
+    @Query("SELECT * FROM collection_books WHERE collectionId = :collectionId")
+    fun observeMembers(collectionId: String): Flow<List<CollectionBook>>
+
+    @Query("SELECT collectionId FROM collection_books WHERE bookId = :bookId")
+    suspend fun collectionsOf(bookId: String): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(collection: Collection)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addMember(member: CollectionBook)
+
+    @Query("DELETE FROM collection_books WHERE collectionId = :collectionId AND bookId = :bookId")
+    suspend fun removeMember(collectionId: String, bookId: String)
+
+    @Query("DELETE FROM collections WHERE id = :id")
+    suspend fun delete(id: String)
 }
 
 @Dao
