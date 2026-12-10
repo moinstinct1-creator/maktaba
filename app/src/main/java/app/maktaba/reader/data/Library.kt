@@ -172,7 +172,8 @@ class Library(private val context: Context) {
                     walk(treeUri, id, "$prefix$name/", out, depth + 1)
                 } else if (
                     name.endsWith(".epub", true) || name.endsWith(".fb2", true) ||
-                    name.endsWith(".cbz", true) || name.endsWith(".cbr", true)
+                    name.endsWith(".cbz", true) || name.endsWith(".cbr", true) ||
+                    name.endsWith(".pdf", true)
                 ) {
                     out += DocumentsContract.buildDocumentUriUsingTree(treeUri, id) to "$prefix$name"
                 }
@@ -219,6 +220,47 @@ class Library(private val context: Context) {
                     return@withContext Result.failure(ImportError(why))
                 }
                 file.writeBytes(converted)
+            }
+
+            // A PDF is not turned into anything: it is kept as it is and read page by page.
+            if (ext == "pdf") {
+                val pdfFile = File(booksDir, "$id.pdf")
+                if (!file.renameTo(pdfFile)) {
+                    file.delete()
+                    return@withContext Result.failure(ImportError("تعذّر حفظ الملف. حاول مرة أخرى."))
+                }
+                val pages = runCatching {
+                    android.graphics.pdf.PdfRenderer(
+                        android.os.ParcelFileDescriptor.open(
+                            pdfFile,
+                            android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+                        ),
+                    ).use { it.pageCount }
+                }.getOrDefault(0)
+                if (pages <= 0) {
+                    pdfFile.delete()
+                    return@withContext Result.failure(ImportError("ملف PDF تالف أو مقفل، فلم يُضَف."))
+                }
+                val pdfName = displayName(uri).substringBeforeLast('.')
+                val book = Book(
+                    id = id,
+                    title = pdfName.ifBlank { "بلا عنوان" },
+                    author = "",
+                    fileName = pdfFile.name,
+                    coverFile = null,
+                    addedAt = System.currentTimeMillis(),
+                    lastOpenedAt = 0L,
+                    cfi = null,
+                    fraction = 0f,
+                    page = 0,
+                    totalPages = pages,
+                    folderId = folderId,
+                    relativePath = relativePath,
+                    originalName = displayName(uri),
+                    format = "PDF",
+                )
+                db.books().put(book)
+                return@withContext Result.success(book)
             }
 
             if (file.length() < 1024L) {

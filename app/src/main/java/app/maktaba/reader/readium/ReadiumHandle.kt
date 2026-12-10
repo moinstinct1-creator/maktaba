@@ -46,6 +46,14 @@ class ReadiumHandle {
         pagesUnavailable = true
     }
 
+    /** A page number he typed: 1 is the first page, and anything past the end is the last page. */
+    fun goToPage(page: Int): Boolean {
+        val nav = navigator ?: return false
+        if (positions.isEmpty()) return false
+        val index = (page - 1).coerceIn(0, positions.size - 1)
+        return nav.go(positions[index], false)
+    }
+
     /** A drag on the ruler: go to that page of the file. */
     fun goToFraction(fraction: Float) {
         val nav = navigator ?: return

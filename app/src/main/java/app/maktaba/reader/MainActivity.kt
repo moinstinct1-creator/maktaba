@@ -6,6 +6,9 @@ import android.view.KeyEvent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -165,7 +168,7 @@ private fun App(
     when {
         book != null -> {
             BackHandler { openBook = null }
-            ReadiumReaderScreen(book, library, prefs, zones) { openBook = null }
+            BookRoute(book, library, prefs, zones) { openBook = null }
         }
         showPlugins -> {
             BackHandler { showPlugins = false }
@@ -292,5 +295,23 @@ private fun App(
                 }
             }
         }
+    }
+}
+
+/** Sends a book to the reader that fits it: a PDF is drawn page by page, everything else is EPUB. */
+@Composable
+private fun BookRoute(
+    bookId: String,
+    library: app.maktaba.reader.data.Library,
+    prefs: app.maktaba.reader.ui.ReaderPrefs,
+    zones: app.maktaba.reader.ui.ZonePrefs,
+    onClose: () -> Unit,
+) {
+    var format by remember(bookId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(bookId) { format = library.book(bookId)?.format }
+    when (format) {
+        null -> Box(Modifier.fillMaxSize())
+        "PDF" -> app.maktaba.reader.pdf.PdfReaderScreen(bookId, library, onClose)
+        else -> ReadiumReaderScreen(bookId, library, prefs, zones, onClose)
     }
 }

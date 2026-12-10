@@ -60,6 +60,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.fragment.app.FragmentActivity
@@ -129,6 +130,7 @@ fun ReadiumReaderScreen(
     val bookmarks = remember(bookId) { Bookmarks(context) }
     var marks by remember(bookId) { mutableStateOf(bookmarks.list(bookId)) }
     var marksOpen by remember { mutableStateOf(false) }
+    var goToPageOpen by remember { mutableStateOf(false) }
     var markNote by remember { mutableStateOf<String?>(null) }
 
     // One place where a change becomes a command to the engine, whichever surface wrote the value.
@@ -288,7 +290,14 @@ fun ReadiumReaderScreen(
     }
 
     val error = failure
-    Box(Modifier.fillMaxSize()) {
+    // The bands above and below the page are the page's own colour, so the safe area never shows
+    // as a strip of another shade in any of his three themes.
+    val pageColour = when (prefs.theme) {
+        "night" -> androidx.compose.ui.graphics.Color(0xFF14110F)
+        "sepia" -> androidx.compose.ui.graphics.Color(0xFFF3E7CE)
+        else -> Cream
+    }
+    Box(Modifier.fillMaxSize().background(pageColour)) {
         when {
             error != null -> Failure(error, onClose)
             !handle.ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -391,7 +400,7 @@ fun ReadiumReaderScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = RULER_HEIGHT),
+                    .padding(start = 10.dp, end = 10.dp, bottom = RULER_HEIGHT),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
             ) {
                 Row(
@@ -408,6 +417,7 @@ fun ReadiumReaderScreen(
                             Text(
                                 text = "الصفحة ${handle.position} من $total",
                                 style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.clickable { goToPageOpen = true },
                             )
                         }
                         Text(
@@ -448,12 +458,24 @@ fun ReadiumReaderScreen(
                 onSeek = { handle.goToFraction(it) },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 10.dp)
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom),
                     ),
             )
         }
+    }
+
+    if (goToPageOpen) {
+        GoToPageDialog(
+            pages = handle.pages ?: 0,
+            onGo = { number ->
+                handle.goToPage(number)
+                goToPageOpen = false
+            },
+            onClose = { goToPageOpen = false },
+        )
     }
 
     if (tocOpen) {
@@ -779,4 +801,66 @@ private const val NAVIGATOR_TIMEOUT_MS = 20_000L
 private fun percent(fraction: Float): String {
     val safe = fraction.coerceIn(0f, 1f)
     return NumberFormat.getPercentInstance(Locale.US).format(safe.toDouble())
+}
+
+/**
+ * «اذهب إلى صفحة»: he types a page and lands on it. A number past the end takes him to the last
+ * page rather than refusing, and anything that is not a number says so in one line.
+ */
+@Composable
+private fun GoToPageDialog(pages: Int, onGo: (Int) -> Unit, onClose: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
+    Dialog(onDismissRequest = onClose) {
+        Surface(shape = MaterialTheme.shapes.large) {
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Text("اذهب إلى صفحة", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(10.dp))
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        text = it
+                        problem = null
+                    },
+                    singleLine = true,
+                    label = { Text("رقم الصفحة") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                    ),
+                )
+                problem?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, color = Terracotta, fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "إلغاء",
+                        color = Soft,
+                        modifier = Modifier
+                            .clickable(onClick = onClose)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                    Text(
+                        "انتقال",
+                        color = Terracotta,
+                        modifier = Modifier
+                            .clickable {
+                                val number = text.trim().toIntOrNull()
+                                if (number == null || number <= 0) {
+                                    problem = "اكتب رقم صفحة"
+                                } else {
+                                    onGo(if (pages > 0) number.coerceAtMost(pages) else number)
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
 }

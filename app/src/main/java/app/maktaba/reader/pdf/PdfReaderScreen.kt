@@ -1,0 +1,305 @@
+package app.maktaba.reader.pdf
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.maktaba.reader.data.Book
+import app.maktaba.reader.data.Library
+import app.maktaba.reader.ui.Charcoal
+import app.maktaba.reader.ui.Cream
+import app.maktaba.reader.ui.CreamDeep
+import app.maktaba.reader.ui.Terracotta
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Reading a PDF. A PDF is a fixed page, so nothing here reflows it: the page is drawn as it is,
+ * he can pinch to look closer, and the bars carry the page he is on and the way to another.
+ * It is drawn by Android's own PDF renderer, so the app grows by no library and by no native code.
+ */
+@Composable
+fun PdfReaderScreen(bookId: String, library: Library, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var book by remember(bookId) { mutableStateOf<Book?>(null) }
+    LaunchedEffect(bookId) { book = library.book(bookId) }
+    val loaded = book ?: return
+    val file = remember(loaded.id) { library.bookFile(loaded) }
+
+    var renderer by remember(loaded.id) { mutableStateOf<PdfRenderer?>(null) }
+    var descriptor by remember(loaded.id) { mutableStateOf<ParcelFileDescriptor?>(null) }
+    var pages by remember(loaded.id) { mutableStateOf(loaded.totalPages) }
+    var page by remember(loaded.id) { mutableStateOf(loaded.page.coerceAtLeast(0)) }
+    var bitmap by remember(loaded.id) { mutableStateOf<Bitmap?>(null) }
+    var failure by remember(loaded.id) { mutableStateOf<String?>(null) }
+    var barsVisible by remember { mutableStateOf(true) }
+    var zoom by remember { mutableStateOf(1f) }
+    var panX by remember { mutableStateOf(0f) }
+    var panY by remember { mutableStateOf(0f) }
+    var viewWidth by remember { mutableStateOf(0) }
+    var viewHeight by remember { mutableStateOf(0) }
+
+    fun render(index: Int) {
+        val engine = renderer ?: return
+        if (index < 0 || index >= engine.pageCount) return
+        scope.launch {
+            val drawn = withContext(Dispatchers.IO) {
+                runCatching {
+                    engine.openPage(index).use { pdfPage ->
+                        // Drawn a little larger than the screen so a closer look stays sharp,
+                        // but never so large that his phone runs out of memory for one page.
+                        val width = viewWidth.takeIf { it > 0 } ?: 1080
+                        val scale = (width.toFloat() / pdfPage.width).coerceAtMost(3f)
+                        val w = (pdfPage.width * scale).toInt().coerceAtLeast(1)
+                        val h = (pdfPage.height * scale).toInt().coerceAtLeast(1)
+                        val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val canvas = android.graphics.Canvas(image)
+                        canvas.drawColor(android.graphics.Color.WHITE)
+                        canvas.drawBitmap(
+                            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                                pdfPage.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            },
+                            null,
+                            android.graphics.Rect(0, 0, w, h),
+                            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG),
+                        )
+                        image
+                    }
+                }.getOrNull()
+            }
+            bitmap?.recycle()
+            bitmap = drawn
+        }
+    }
+
+    DisposableEffect(loaded.id) {
+        onDispose {
+            bitmap?.recycle()
+            bitmap = null
+            runCatching { renderer?.close() }
+            runCatching { descriptor?.close() }
+            renderer = null
+            descriptor = null
+        }
+    }
+
+    LaunchedEffect(loaded.id, viewWidth) {
+        if (viewWidth <= 0 || renderer != null) return@LaunchedEffect
+        runCatching {
+            val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            descriptor = fd
+            renderer = PdfRenderer(fd)
+            pages = renderer?.pageCount ?: 0
+            if (page >= pages) page = 0
+            render(page)
+        }.onFailure {
+            failure = "تعذّر فتح هذا الملف. قد يكون تالفًا أو مقفلًا."
+        }
+    }
+
+    LaunchedEffect(page, viewWidth) {
+        if (renderer != null) render(page)
+        if (pages > 0) {
+            library.saveProgress(
+                loaded.id,
+                cfi = "pdf:$page",
+                fraction = if (pages > 1) page.toFloat() / (pages - 1) else 0f,
+                page = page,
+                total = pages,
+            )
+        }
+    }
+
+    LaunchedEffect(barsVisible) {
+        if (barsVisible) {
+            delay(4000)
+            barsVisible = false
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF2A2A2A))
+            .safeDrawingPadding(),
+    ) {
+        val shown = bitmap
+        if (failure != null) {
+            Text(
+                failure.orEmpty(),
+                color = Cream,
+                fontSize = 15.sp,
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+            )
+        } else if (shown != null) {
+            Image(
+                bitmap = shown.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { viewWidth = it.width; viewHeight = it.height }
+                    .graphicsLayer(
+                        scaleX = zoom,
+                        scaleY = zoom,
+                        translationX = panX,
+                        translationY = panY,
+                    )
+                    .pointerInput(zoom) {
+                        if (zoom > 1f) {
+                            detectTransformGestures { _, pan, gestureZoom, _ ->
+                                val next = (zoom * gestureZoom).coerceIn(1f, 4f)
+                                if (next <= 1.02f) {
+                                    zoom = 1f
+                                    panX = 0f
+                                    panY = 0f
+                                } else {
+                                    zoom = next
+                                    panX += pan.x
+                                    panY += pan.y
+                                }
+                            }
+                        }
+                    }
+                    .pointerInput(zoom) {
+                        detectTapGestures { offset ->
+                            when {
+                                zoom > 1f -> {
+                                    zoom = 1f
+                                    panX = 0f
+                                    panY = 0f
+                                }
+                                offset.x < size.width * 0.3f -> {
+                                    if (page > 0) page-- else barsVisible = true
+                                }
+                                offset.x > size.width * 0.7f -> {
+                                    if (page < pages - 1) page++ else barsVisible = true
+                                }
+                                else -> barsVisible = !barsVisible
+                            }
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, _, gestureZoom, _ ->
+                            zoom = (zoom * gestureZoom).coerceIn(1f, 4f)
+                        }
+                    },
+            )
+        } else {
+            Text(
+                "يفتح الملف…",
+                color = Cream,
+                fontSize = 14.sp,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
+        if (barsVisible) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+                color = Cream.copy(alpha = 0.97f),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "رجوع",
+                            tint = Charcoal,
+                        )
+                    }
+                    Text(
+                        text = loaded.title,
+                        fontSize = 15.sp,
+                        color = Charcoal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+                color = Cream.copy(alpha = 0.97f),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    IconButton(onClick = { if (page > 0) page-- }) {
+                        Icon(Icons.Filled.ChevronRight, contentDescription = "السابق", tint = Charcoal)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (pages > 0) "الصفحة ${page + 1} من $pages" else "",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Charcoal,
+                        )
+                        Text(
+                            text = if (pages > 0) {
+                                java.text.NumberFormat.getPercentInstance(java.util.Locale.US)
+                                    .format(if (pages > 1) page.toDouble() / (pages - 1) else 0.0)
+                            } else {
+                                ""
+                            },
+                            fontSize = 11.sp,
+                            color = Terracotta,
+                        )
+                    }
+                    IconButton(onClick = { if (page < pages - 1) page++ }) {
+                        Icon(Icons.Filled.ChevronLeft, contentDescription = "التالي", tint = Charcoal)
+                    }
+                }
+            }
+        }
+    }
+}
