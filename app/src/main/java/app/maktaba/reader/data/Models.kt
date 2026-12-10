@@ -39,6 +39,13 @@ data class Book(
      * but the original stays untouched in the app's own folder, and deleting the book deletes both.
      */
     val originalFile: String? = null,
+    /**
+     * Where the book already lives, when it lives in his own folder. A book with this set keeps no
+     * copy inside the app: it is opened from where it sits, and nothing of it stays behind. A book
+     * without it (one he picked from the file manager) is kept in the app's own folder, because
+     * there is nowhere else to keep it.
+     */
+    @ColumnInfo(defaultValue = "NULL") val sourceUri: String? = null,
 )
 
 /** A collection he made: a name and the books he put in it. */

@@ -96,7 +96,12 @@ fun LibraryScreen(
     // «إزالة من القائمة» applies to exactly those books and to no others.
     // A PDF added before the covers change gets its first page drawn once, the first time the
     // library is seen. Books that already have a cover cost nothing.
-    LaunchedEffect(Unit) { runCatching { library.fillMissingPdfCovers() } }
+    LaunchedEffect(Unit) {
+        runCatching { library.fillMissingPdfCovers() }
+        // An older build copied every book it scanned into the app. Those copies are given back
+        // once, on the first look at the library, so an install that grew to gigabytes comes down.
+        runCatching { library.freeRedundantCopies() }
+    }
     var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
     var removed by remember { mutableStateOf<List<String>>(emptyList()) }
 

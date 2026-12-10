@@ -326,6 +326,7 @@ fun ReadiumReaderScreen(
                 activity.supportFragmentManager.commit { remove(fragment) }
             }
             ReadiumSession.close(bookId)
+            library.releaseFile(bookId)
         }
     }
 

@@ -38,6 +38,11 @@ class Library(private val context: Context) {
 
     private val db = MaktabaDatabase.get(context)
     private val booksDir = File(context.filesDir, "books").apply { mkdirs() }
+    /**
+     * A book that lives in his own folder is opened from a copy that is thrown away when he leaves
+     * it. Nothing of it is kept: the folder holds the only copy, and the app holds none.
+     */
+    private val openDir = File(context.cacheDir, "open").apply { mkdirs() }
     private val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
     private val pluginsDir = File(context.filesDir, "plugins").apply { mkdirs() }
     private val logLock = Any()
@@ -58,7 +63,28 @@ class Library(private val context: Context) {
     /** Writes that must outlive the screen that started them, such as closing a book at its end. */
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun bookFile(book: Book): File = File(booksDir, book.fileName)
+    /** The file to read: his own, materialised for the reading and then dropped. */
+    fun bookFile(book: Book): File {
+        val uri = book.sourceUri ?: return File(booksDir, book.fileName)
+        val name = book.fileName.ifBlank { book.relativePath?.substringAfterLast('/') ?: "book" }
+        val target = File(openDir, "${book.id}-$name")
+        if (target.length() > 0L) return target
+        runCatching {
+            context.contentResolver.openInputStream(Uri.parse(uri))?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+        }.onFailure { target.delete() }
+        return target
+    }
+
+    /** Called when he leaves a book: the copy made for reading goes, and the space with it. */
+    fun releaseFile(bookId: String) {
+        runCatching {
+            openDir.listFiles()?.filter { it.name.startsWith("$bookId-") }?.forEach { it.delete() }
+        }
+    }
+
+    fun releaseFile(book: Book) = releaseFile(book.id)
 
     /**
      * A small rolling log of what the reader did, so a book that will not open can be
@@ -127,13 +153,49 @@ class Library(private val context: Context) {
                 skipped++
                 continue
             }
-            importFile(uri, folder.id, path).fold(
+            // A book the reader can open as it is stays where it is; only a file that has to be
+            // turned into another format is copied in, because there is no way to read it otherwise.
+            val ext = path.substringAfterLast('.', "").lowercase()
+            val inPlace = ext == "epub" || ext == "pdf"
+            val outcome = if (inPlace) recordInPlace(uri, folder.id, path) else importFile(uri, folder.id, path)
+            outcome.fold(
                 onSuccess = { added++ },
                 onFailure = { failed++ },
             )
         }
         return FolderScan(folder, added, skipped, failed)
     }
+
+    /**
+     * A book that already sits in his folder: the library keeps its name, its place and where it
+     * lives, and nothing else. No copy, no cover drawn yet — the cover is the book's own first page
+     * or its drawn cover, and both come the first time he opens it.
+     */
+    private suspend fun recordInPlace(uri: Uri, folderId: String, path: String): Result<Book> =
+        withContext(Dispatchers.IO) {
+            val name = path.substringAfterLast('/')
+            val ext = name.substringAfterLast('.', "").lowercase()
+            val book = Book(
+                id = UUID.randomUUID().toString(),
+                title = name.substringBeforeLast('.').ifBlank { "بلا عنوان" },
+                author = "",
+                fileName = "",
+                coverFile = null,
+                addedAt = System.currentTimeMillis(),
+                lastOpenedAt = 0L,
+                cfi = null,
+                fraction = 0f,
+                page = 0,
+                totalPages = 0,
+                folderId = folderId,
+                relativePath = path,
+                originalName = name,
+                format = if (ext == "pdf") "PDF" else "EPUB",
+                sourceUri = uri.toString(),
+            )
+            db.books().put(book)
+            Result.success(book)
+        }
 
     private fun folderName(treeUri: Uri): String? {
         val docUri = DocumentsContract.buildDocumentUriUsingTree(
@@ -175,7 +237,7 @@ class Library(private val context: Context) {
                 } else if (
                     name.endsWith(".epub", true) || name.endsWith(".fb2", true) ||
                     name.endsWith(".cbz", true) || name.endsWith(".cbr", true) ||
-                    name.endsWith(".pdf", true)
+                    name.endsWith(".pdf", true) || name.endsWith(".docx", true)
                 ) {
                     out += DocumentsContract.buildDocumentUriUsingTree(treeUri, id) to "$prefix$name"
                 }
@@ -392,13 +454,49 @@ class Library(private val context: Context) {
             val file = bookFile(book)
             if (!file.exists()) continue
             val target = File(coversDir, "${book.id}.jpg")
-            val cover = pdfCover(file, target) ?: continue
+            val cover = pdfCover(file, target).also { releaseFile(book) } ?: continue
             db.books().put(book.copy(coverFile = cover.absolutePath))
         }
     }
 
+    /**
+     * The copies an older build made of books that already live in his folder. Each one is found
+     * again in its folder by its path, and only when it is still there and readable is the private
+     * copy deleted and the book pointed at its own file. A book whose file has gone keeps its copy.
+     * Returns the bytes freed, so the app can say what it did.
+     */
+    suspend fun freeRedundantCopies(): Long = withContext(Dispatchers.IO) {
+        var freed = 0L
+        val books = db.books().every().filter { it.folderId != null && it.sourceUri == null }
+        if (books.isEmpty()) return@withContext 0L
+        val byFolder = HashMap<String, Map<String, Uri>>()
+        for (book in books) {
+            val folderId = book.folderId ?: continue
+            val path = book.relativePath ?: continue
+            val folder = db.folders().byId(folderId) ?: continue
+            val index = byFolder.getOrPut(folderId) {
+                val found = ArrayList<Pair<Uri, String>>()
+                runCatching { walk(Uri.parse(folder.uri), null, "", found, 0) }
+                found.associate { (uri, at) -> at to uri }
+            }
+            val uri = index[path] ?: continue
+            // Readable now? Then the folder holds the book and the copy is dead weight.
+            val readable = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.read() } != null
+            }.getOrDefault(false)
+            if (!readable) continue
+            val privateCopy = File(booksDir, book.fileName)
+            val size = privateCopy.length()
+            if (privateCopy.delete()) freed += size
+            book.originalFile?.let { kept -> File(booksDir, kept).let { if (it.delete()) freed += it.length() } }
+            db.books().put(book.copy(sourceUri = uri.toString(), originalFile = null))
+        }
+        freed
+    }
+
     suspend fun delete(book: Book) = withContext(Dispatchers.IO) {
-        bookFile(book).delete()
+        // A book kept in his folder is never deleted from there: only what the app itself holds.
+        if (book.sourceUri == null) File(booksDir, book.fileName).delete() else releaseFile(book)
         // The file he brought in goes with the book, so nothing is left behind unseen.
         book.originalFile?.let { File(booksDir, it).delete() }
         book.coverFile?.let { File(it).delete() }
@@ -454,7 +552,9 @@ class Library(private val context: Context) {
     suspend fun refreshDetails(id: String): Book? = withContext(Dispatchers.IO) {
         val book = db.books().byId(id) ?: return@withContext null
         if (book.description.isNotEmpty()) return@withContext book
-        val meta = runCatching { EpubParser.parse(bookFile(book)) }.getOrNull() ?: return@withContext book
+        val parsed = bookFile(book)
+        val meta = runCatching { EpubParser.parse(parsed) }.getOrNull().also { releaseFile(book) }
+            ?: return@withContext book
         if (meta.description.isNotEmpty()) db.books().setDescription(id, meta.description)
         db.books().byId(id)
     }

@@ -202,6 +202,9 @@ fun PdfReaderScreen(
             runCatching { descriptor?.close() }
             renderer = null
             descriptor = null
+            // The copy made for reading is dropped with the screen; the book itself stays in his
+            // folder and nothing of it is left in the app.
+            library.releaseFile(loaded.id)
         }
     }
 
