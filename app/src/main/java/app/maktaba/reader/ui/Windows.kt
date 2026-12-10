@@ -87,9 +87,16 @@ class WindowPrefs(context: Context) {
 
     fun byId(id: String?): Window? = windows.firstOrNull { it.id == id } ?: windows.firstOrNull { it.home }
 
+    /**
+     * Shows a window in the drawer, or takes it out. Both directions: this used to return early when
+     * asked to show one, so a window he had turned off could never be turned back on. The home
+     * window is always shown and is the only one this cannot touch.
+     */
     fun setShown(id: String, shown: Boolean) {
-        if (shown) return
-        windows = windows.map { if (it.id == id && !it.home) it.copy(shown = false) else it }
+        val target = windows.firstOrNull { it.id == id } ?: return
+        if (target.home) return
+        if (target.shown == shown) return
+        windows = windows.map { if (it.id == id) it.copy(shown = shown) else it }
         save()
     }
 
