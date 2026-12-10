@@ -42,12 +42,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -131,6 +133,10 @@ fun PdfReaderScreen(
     // he picked even when the next page has different margins, and nothing is left showing blank.
     var locked by remember { mutableStateOf(false) }
     var lockedZoom by remember { mutableStateOf(1f) }
+    // «تمرير»: the page moves under his finger inside the screen, and a pull past its end turns it.
+    // scrollY is how far it has moved from its top.
+    var scrollY by remember { mutableStateOf(0f) }
+    var landAtBottom by remember { mutableStateOf(false) }
 
     var viewWidth by remember { mutableStateOf(0) }
     var viewHeight by remember { mutableStateOf(0) }
@@ -231,6 +237,7 @@ fun PdfReaderScreen(
         if (locked && lockedZoom > 1f) zoom = lockedZoom
         panX = 0f
         panY = 0f
+        if (!vertical) scrollY = 0f
     }
 
     LaunchedEffect(page, viewWidth) {
@@ -339,16 +346,43 @@ fun PdfReaderScreen(
                 modifier = Modifier.align(Alignment.Center).padding(24.dp),
             )
         } else if (shown != null) {
+            // In «تمرير» the page keeps its own height at the width of the screen, so it can be
+            // longer than the screen and move inside it; in «صفحات» it is fitted whole, as before.
+            val pageHeight = if (vertical && shown.width > 0) {
+                viewWidth.toFloat() * shown.height / shown.width
+            } else {
+                viewHeight.toFloat()
+            }
+            val contentHeight = pageHeight * zoom
+            val maxScroll = (contentHeight - viewHeight).coerceAtLeast(0f)
+            val maxScrollNow = rememberUpdatedState(maxScroll)
+            // Where the drawn page sits once it is scaled about its own middle and moved by his
+            // finger: at the top of the screen when he is at its top, and further up as he reads.
+            val scrollOffset = ((contentHeight - pageHeight) / 2f) +
+                ((viewHeight - contentHeight).coerceAtLeast(0f) / 2f) - scrollY
+            LaunchedEffect(page, shown, vertical) {
+                // A page he turned into arrives at its top; a page he turned back to, at its end.
+                scrollY = if (landAtBottom) maxScroll else 0f
+                landAtBottom = false
+            }
             Image(
                 bitmap = shown.asImageBitmap(),
                 contentDescription = null,
                 modifier = Modifier
-                    .fillMaxSize()
+                    .then(
+                        if (vertical) {
+                            Modifier
+                                .fillMaxWidth()
+                                .height(with(LocalDensity.current) { pageHeight.toDp() })
+                        } else {
+                            Modifier.fillMaxSize()
+                        },
+                    )
                     .graphicsLayer(
                         scaleX = zoom,
                         scaleY = zoom,
-                        translationX = panX + entry.value * viewWidth * 0.3f,
-                        translationY = panY,
+                        translationX = panX + if (vertical) 0f else entry.value * viewWidth * 0.3f,
+                        translationY = if (vertical) scrollOffset + entry.value * viewHeight * 0.1f else panY,
                         alpha = 1f - kotlin.math.abs(entry.value) * 0.6f,
                     )
                     .pointerInput(zoom) {
@@ -397,7 +431,7 @@ fun PdfReaderScreen(
                     // One finger: it moves the page while it is larger than the screen, and turns
                     // it when it is not. Under the lock the size is kept, so a sideways drag still
                     // turns and an up-and-down drag still scrolls the page he is looking at.
-                    .pointerInput(zoom, rtl, locked, vertical, page) {
+                    .pointerInput(zoom, rtl, locked, vertical, page, viewHeight) {
                         var travelledX = 0f
                         var travelledY = 0f
                         var past = 0f
@@ -414,35 +448,29 @@ fun PdfReaderScreen(
                                 val upright = kotlin.math.abs(travelledY) > threshold &&
                                     kotlin.math.abs(travelledY) > kotlin.math.abs(travelledX)
                                 if (vertical) {
-                                    // Up and down: the page moves under his finger while it is larger
-                                    // than the screen, and it turns when he keeps pulling past its
-                                    // end. The new page starts where the pull was heading — the top
-                                    // when he pulled up, the bottom when he pulled down — so he can
-                                    // carry on reading the same way.
-                                    val limitY = ((zoom - 1f) * viewHeight / 2f).coerceAtLeast(0f)
+                                    // The page has moved under his finger for the whole drag; a pull
+                                    // past its end is what turns it. The next page arrives at its
+                                    // top, the one behind at its end, so he carries on the same way.
                                     when {
-                                        zoom > 1f && past < -threshold -> {
+                                        past > threshold -> {
                                             if (page < pages - 1) {
+                                                landAtBottom = false
                                                 page++
-                                                panY = limitY
                                             } else {
                                                 barsVisible = true
                                             }
                                         }
-                                        zoom > 1f && past > threshold -> {
+                                        past < -threshold -> {
                                             if (page > 0) {
+                                                landAtBottom = true
                                                 page--
-                                                panY = -limitY
                                             } else {
                                                 barsVisible = true
                                             }
                                         }
-                                        zoom <= 1f && upright -> {
-                                            if (travelledY < 0) {
-                                                if (page < pages - 1) page++ else barsVisible = true
-                                            } else {
-                                                if (page > 0) page-- else barsVisible = true
-                                            }
+                                        // A sideways drag still turns, so his old habit works here too.
+                                        sideways && (locked || zoom <= 1f) -> {
+                                            turn(if (rtl) travelledX > 0 else travelledX < 0)
                                         }
                                     }
                                 } else if (sideways && (locked || zoom <= 1f)) {
@@ -452,18 +480,21 @@ fun PdfReaderScreen(
                         ) { change, dragAmount ->
                             travelledX += dragAmount.x
                             travelledY += dragAmount.y
-                            if (zoom > 1f) {
-                                if (vertical) {
-                                    val limitY = ((zoom - 1f) * viewHeight / 2f).coerceAtLeast(0f)
-                                    val wanted = panY + dragAmount.y
-                                    val clamped = wanted.coerceIn(-limitY, limitY)
-                                    past += wanted - clamped
-                                    panY = clamped
-                                } else {
-                                    panX += dragAmount.x
-                                    panY += dragAmount.y
-                                    clampPan()
+                            if (vertical) {
+                                // The page moves with his finger, and stops at its own top and end.
+                                // What is left over is the pull that will turn it.
+                                val wanted = scrollY - dragAmount.y
+                                val clamped = wanted.coerceIn(0f, maxScrollNow.value)
+                                past += wanted - clamped
+                                scrollY = clamped
+                                if (zoom > 1f) {
+                                    val limitX = ((zoom - 1f) * viewWidth / 2f).coerceAtLeast(0f)
+                                    panX = (panX + dragAmount.x).coerceIn(-limitX, limitX)
                                 }
+                            } else if (zoom > 1f) {
+                                panX += dragAmount.x
+                                panY += dragAmount.y
+                                clampPan()
                             }
                             change.consume()
                         }
