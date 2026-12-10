@@ -110,6 +110,14 @@ fun LibraryScreen(
                 fontWeight = FontWeight.Bold,
                 color = Ink,
             )
+            Spacer(Modifier.width(8.dp))
+            // So he can tell at a glance that what he installed is a test build.
+            Text(
+                "تجريبي ${app.maktaba.reader.BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Leather,
+                modifier = Modifier.padding(top = 6.dp),
+            )
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onPlugins) { Text("الإضافات") }
             IconButton(onClick = { picker.launch(arrayOf("*/*")) }) {
