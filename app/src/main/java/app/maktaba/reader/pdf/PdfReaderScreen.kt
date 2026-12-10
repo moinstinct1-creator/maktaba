@@ -68,7 +68,25 @@ fun PdfReaderScreen(bookId: String, library: Library, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var book by remember(bookId) { mutableStateOf<Book?>(null) }
     LaunchedEffect(bookId) { book = library.book(bookId) }
-    val loaded = book ?: return
+    val loaded = book
+    if (loaded == null) {
+        // The book is read from the library first; until it arrives the screen says so instead of
+        // staying empty.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xFF2A2A2A))
+                .safeDrawingPadding(),
+        ) {
+            Text(
+                "يفتح الملف…",
+                color = Cream,
+                fontSize = 14.sp,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+        return
+    }
     val file = remember(loaded.id) { library.bookFile(loaded) }
 
     var renderer by remember(loaded.id) { mutableStateOf<PdfRenderer?>(null) }
@@ -137,8 +155,9 @@ fun PdfReaderScreen(bookId: String, library: Library, onClose: () -> Unit) {
             pages = renderer?.pageCount ?: 0
             if (page >= pages) page = 0
             render(page)
-        }.onFailure {
+        }.onFailure { error ->
             failure = "تعذّر فتح هذا الملف. قد يكون تالفًا أو مقفلًا."
+            library.note("pdf open failed for ${loaded.fileName}: ${error.message}")
         }
     }
 
@@ -166,7 +185,14 @@ fun PdfReaderScreen(bookId: String, library: Library, onClose: () -> Unit) {
         Modifier
             .fillMaxSize()
             .background(Color(0xFF2A2A2A))
-            .safeDrawingPadding(),
+            .safeDrawingPadding()
+            // The size of the page area is measured here, on the screen itself. It used to be read
+            // from the image, and the image only exists after the first page is drawn, so the
+            // renderer waited for a width that could never arrive and the file never opened.
+            .onSizeChanged {
+                viewWidth = it.width
+                viewHeight = it.height
+            },
     ) {
         val shown = bitmap
         if (failure != null) {
@@ -182,7 +208,6 @@ fun PdfReaderScreen(bookId: String, library: Library, onClose: () -> Unit) {
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()
-                    .onSizeChanged { viewWidth = it.width; viewHeight = it.height }
                     .graphicsLayer(
                         scaleX = zoom,
                         scaleY = zoom,
