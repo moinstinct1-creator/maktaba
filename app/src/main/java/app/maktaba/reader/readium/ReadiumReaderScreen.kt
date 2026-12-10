@@ -49,7 +49,10 @@ import app.maktaba.reader.R
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.ui.ReaderPrefs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
@@ -76,6 +79,8 @@ fun ReadiumReaderScreen(
     var settingsOpen by remember { mutableStateOf(false) }
     var bars by remember { mutableStateOf(true) }
     var fallbackNote by remember { mutableStateOf(true) }
+    var stage by remember { mutableStateOf("يفتح الملف") }
+    var opened by remember { mutableStateOf(false) }
 
     LaunchedEffect(bookId) {
         val book = library.book(bookId)
@@ -85,11 +90,27 @@ fun ReadiumReaderScreen(
         }
         title = book.title
         try {
+            stage = "يفتح الملف"
             withContext(Dispatchers.IO) {
-                ReadiumSession.open(context, bookId, library.bookFile(book))
+                withTimeout(OPEN_TIMEOUT_MS) {
+                    ReadiumSession.open(context, bookId, library.bookFile(book))
+                }
             }
+            opened = true
+            stage = "يهيّئ الصفحات"
+        } catch (t: TimeoutCancellationException) {
+            failure = "تأخّر فتح الكتاب ولم يكتمل. أعد فتحه، فإن تكرّر فالملف هو السبب."
         } catch (t: Throwable) {
             failure = t.message ?: "تعذّر فتح الكتاب"
+        }
+    }
+
+    // The navigator must not be able to leave the screen turning forever with no word.
+    LaunchedEffect(opened) {
+        if (!opened) return@LaunchedEffect
+        delay(NAVIGATOR_TIMEOUT_MS)
+        if (!handle.ready) {
+            failure = "فُتح الملف، لكن العرض لم يبدأ. المرحلة: $stage"
         }
     }
 
@@ -107,7 +128,11 @@ fun ReadiumReaderScreen(
         when {
             error != null -> Failure(error, onClose)
             !handle.ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.height(12.dp))
+                    Text(stage, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
@@ -125,7 +150,7 @@ fun ReadiumReaderScreen(
                 },
                 update = { view ->
                     val manager = activity.supportFragmentManager
-                    if (handle.ready && manager.findFragmentById(R.id.readium_host) == null) {
+                    if (opened && manager.findFragmentById(R.id.readium_host) == null) {
                         manager.commit {
                             replace(R.id.readium_host, ReadiumReaderFragment.newInstance(bookId))
                         }
@@ -348,6 +373,9 @@ private fun Failure(message: String, onClose: () -> Unit) {
         }
     }
 }
+
+private const val OPEN_TIMEOUT_MS = 15_000L
+private const val NAVIGATOR_TIMEOUT_MS = 20_000L
 
 private fun percent(fraction: Float): String {
     val safe = fraction.coerceIn(0f, 1f)
