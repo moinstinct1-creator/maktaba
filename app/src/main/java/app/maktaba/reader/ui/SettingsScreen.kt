@@ -1,14 +1,11 @@
 package app.maktaba.reader.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.absoluteOffset
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +39,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,6 +64,12 @@ fun SettingsScreen(
 ) {
     var turning by remember { mutableStateOf(false) }
     var zonesOpen by remember { mutableStateOf(false) }
+    var fontsOpen by remember { mutableStateOf(false) }
+
+    if (fontsOpen) {
+        FontsScreen(prefs = prefs, onMenu = onMenu, onBack = { fontsOpen = false })
+        return
+    }
 
     if (zonesOpen) {
         Column(
@@ -215,6 +226,18 @@ fun SettingsScreen(
                 ReaderGroup("المظهر")
                 ThemeControl(prefs) {}
             }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .clickable { fontsOpen = true }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("الخطوط", fontSize = 17.sp, color = Charcoal, modifier = Modifier.weight(1f))
+                Text("‹", fontSize = 20.sp, color = Soft)
+            }
             Spacer(Modifier.height(18.dp))
             Row(
                 Modifier
@@ -244,48 +267,72 @@ fun SettingsScreen(
 }
 
 /**
- * The page as he has cut it: every zone drawn where it lies, with its name on it. It answers the
- * question the sliders cannot: which part of the page does this zone take?
+ * The page as he has cut it: every zone drawn where it lies, tinted, with its name on it. It is
+ * drawn on a canvas in plain pixel coordinates, so the drawing never depends on the reading
+ * direction: laying the zones out as views put the left zone at the right edge and pushed the right
+ * one off the screen once the whole screen was right-to-left.
  */
 @Composable
 private fun ZoneMap(zones: List<TouchZone>) {
-    BoxWithConstraints(
+    val measurer = rememberTextMeasurer()
+    val labelStyle = TextStyle(fontSize = 10.sp, color = Charcoal)
+    Canvas(
         Modifier
             .fillMaxWidth()
-            .aspectRatio(1.5f)
-            .background(CreamDeep.copy(alpha = 0.30f), RoundedCornerShape(14.dp)),
+            .height(MAP_HEIGHT)
+            .clip(RoundedCornerShape(14.dp)),
     ) {
-        val pageWidth = maxWidth
-        val pageHeight = maxHeight
+        val width = size.width
+        val height = size.height
+        val page = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+        drawRoundRect(color = Cream, size = size, cornerRadius = page)
+        drawRoundRect(
+            color = Soft.copy(alpha = 0.45f),
+            size = size,
+            cornerRadius = page,
+            style = Stroke(width = 1.dp.toPx()),
+        )
+
         zones.forEach { zone ->
-            val zoneWidth = pageWidth * (zone.widthPercent.coerceIn(5, 100) / 100f)
-            val zoneHeight = pageHeight * (zone.heightPercent.coerceIn(5, 100) / 100f)
+            val zoneWidth = width * (zone.widthPercent.coerceIn(5, 100) / 100f)
+            val zoneHeight = height * (zone.heightPercent.coerceIn(5, 100) / 100f)
             val left = when (zone.id) {
-                "left", "topLeft" -> 0.dp
-                "right", "topRight" -> pageWidth - zoneWidth
-                else -> (pageWidth - zoneWidth) / 2f
+                "left", "topLeft" -> 0f
+                "right", "topRight" -> width - zoneWidth
+                else -> (width - zoneWidth) / 2f
             }
             val top = when (zone.id) {
-                "topLeft", "topRight" -> 0.dp
-                else -> (pageHeight - zoneHeight) / 2f
+                "topLeft", "topRight" -> 0f
+                else -> (height - zoneHeight) / 2f
             }
-            Box(
-                Modifier
-                    .absoluteOffset(left, top)
-                    .size(zoneWidth, zoneHeight)
-                    .border(1.dp, Soft, RoundedCornerShape(8.dp))
-                    .padding(6.dp),
-            ) {
-                Text(
-                    text = zone.label,
-                    fontSize = 11.sp,
-                    color = if (zone.action == ZoneAction.None) Soft else Charcoal,
-                    maxLines = 1,
-                )
-            }
+            val corner = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+            val quiet = zone.action == ZoneAction.None
+            drawRoundRect(
+                color = if (quiet) Soft.copy(alpha = 0.10f) else Terracotta.copy(alpha = 0.20f),
+                topLeft = Offset(left, top),
+                size = Size(zoneWidth, zoneHeight),
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                color = if (quiet) Soft.copy(alpha = 0.35f) else Terracotta.copy(alpha = 0.65f),
+                topLeft = Offset(left, top),
+                size = Size(zoneWidth, zoneHeight),
+                cornerRadius = corner,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            val label = measurer.measure(zone.label, labelStyle)
+            drawText(
+                textLayoutResult = label,
+                topLeft = Offset(
+                    left + ((zoneWidth - label.size.width) / 2f).coerceAtLeast(2.dp.toPx()),
+                    top + ((zoneHeight - label.size.height) / 2f).coerceAtLeast(2.dp.toPx()),
+                ),
+            )
         }
     }
 }
+
+private val MAP_HEIGHT = 150.dp
 
 /** One touch zone: what it does, and how much of the page it takes. */
 @Composable

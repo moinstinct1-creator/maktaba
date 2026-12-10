@@ -15,17 +15,29 @@ const val AMIRI = "Amiri"
 const val GARAMOND = "EB Garamond"
 const val INTER_LATIN = "Inter"
 
+/** One of our stored font choices, as a CSS family name the page can use. */
+fun cssFamily(choice: String): String = when (choice) {
+    "serif" -> "serif"
+    "sans" -> "sans-serif"
+    "amiri" -> "'" + AMIRI + "'"
+    "garamond" -> "'" + GARAMOND + "'"
+    "inter" -> "'" + INTER_LATIN + "'"
+    else -> "'" + choice.substringAfter(':').replace("'", "") + "'"
+}
+
 /**
  * Our own settings, expressed as Readium preferences. Direction is the important one: an Arabic
  * EPUB that does not declare RTL in its spine would otherwise lay out left-to-right.
  */
 fun ReaderPrefs.toEpubPreferences(): EpubPreferences = EpubPreferences(
-    fontFamily = when (fontFamily) {
+    // The engine takes one family. The Arabic one is the base; the Latin face is laid over it as a
+    // stack by the fragment, because both scripts run through the same text.
+    fontFamily = when (fontArabic) {
         "serif" -> FontFamily.SERIF
         "sans" -> FontFamily.SANS_SERIF
-        "garamond" -> FontFamily(GARAMOND)
-        "inter" -> FontFamily(INTER_LATIN)
-        else -> FontFamily(AMIRI)
+        "amiri" -> FontFamily(AMIRI)
+        // A font he brought in, or one the phone already has: the engine takes it by its name.
+        else -> FontFamily(fontArabic.substringAfter(':'))
     },
     fontWeight = fontWeight.toDouble(),
     // Readium writes this setting into the book with a percent formatter, so it is a fraction of

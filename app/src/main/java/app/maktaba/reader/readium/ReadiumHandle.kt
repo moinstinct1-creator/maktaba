@@ -93,33 +93,50 @@ class ReadiumHandle {
         autoFellBack = false
     }
 
+    /** Set by the fragment: the engine rewrote its own CSS, so what we put on the page goes back. */
+    var onPreferencesApplied: (() -> Unit)? = null
+
     fun applyPreferences(preferences: EpubPreferences) {
         navigator?.submitPreferences(preferences)
+        onPreferencesApplied?.invoke()
     }
 
     /**
-     * Marks the word he searched for in the page he landed on, and brings the nearest mark into
-     * view. The engine has no search of its own, but it does let us run a script inside the page,
-     * so the mark is put on the page's own words: the text is not rewritten, only wrapped.
-     * Returns how many marks were placed; zero means the word is not in the text as it stands
-     * (different diacritics, a word split across lines, or the page still loading).
+     * Marks the word he searched for in the page he landed on, and settles the page so it stands
+     * whole. Two things had to be got right for this to hold on his phone: the marking must wait
+     * until the book is actually showing the part the result lives in (marking the page it is
+     * leaving marks nothing on the page it arrives at), and the letters must be compared the way
+     * the search compared them, without the Arabic marks, or a plainly typed word never matches a
+     * vocalised text.
+     *
+     * Returns how many marks were placed; zero means the word is not in the text as it stands.
      */
-    suspend fun markInPage(needle: String, progression: Double?, tries: Int = 10): Int {
+    suspend fun markInPage(needle: String, progression: Double?, href: String?, tries: Int = 26): Int {
         val nav = navigator ?: return 0
         if (needle.isBlank()) return 0
-        var count = 0
+        var landed = href == null
         var attempt = 0
         while (attempt < tries) {
-            count = runCatching {
-                nav.evaluateJavascript(highlightScript(needle.trim(), progression))
-                    ?.trim()?.trim('"')?.toIntOrNull() ?: 0
-            }.getOrDefault(0)
-            if (count > 0) return count
+            if (!landed) landed = isShowing(nav, href.orEmpty())
+            if (landed) {
+                val count = runCatching {
+                    nav.evaluateJavascript(highlightScript(needle.trim(), progression))
+                        ?.trim()?.trim('"')?.toIntOrNull() ?: 0
+                }.getOrDefault(0)
+                if (count > 0) return count
+            }
             attempt++
-            if (attempt < tries) kotlinx.coroutines.delay(250)
+            kotlinx.coroutines.delay(300)
         }
-        return count
+        return 0
     }
+
+    /** Whether the page on screen is the part of the book this href names. */
+    private suspend fun isShowing(nav: EpubNavigatorFragment, href: String): Boolean = runCatching {
+        val here = nav.evaluateJavascript("String(location.href)")?.trim()?.trim('"').orEmpty()
+        val file = href.substringAfterLast('/')
+        here.contains(href) || (file.isNotEmpty() && here.contains(file))
+    }.getOrDefault(false)
 
     /** Takes the marks off the page, leaving the text exactly as the book has it. */
     suspend fun unmarkInPage() {
@@ -180,8 +197,27 @@ class ReadiumHandle {
         val HIGHLIGHT_SCRIPT = """
             (function () {
               var needle = __NEEDLE__;
-              needle = (needle || '').toLowerCase();
               var want = __AT__;
+
+              // The same letters the search compared: no Arabic marks, no tatweel, and lower case
+              // for Latin. The map keeps every normalised letter tied to where it came from, so
+              // the mark is put on the book's own letters and not on a rewritten copy of them.
+              function normalise(s) {
+                var out = '';
+                var map = [];
+                for (var i = 0; i < s.length; i++) {
+                  var c = s.charCodeAt(i);
+                  if ((c >= 0x064B && c <= 0x0652) || c === 0x0670 || c === 0x0640 ||
+                      (c >= 0x06D6 && c <= 0x06ED) || (c >= 0x064B && c <= 0x065F)) continue;
+                  out += s.charAt(i).toLowerCase();
+                  map.push(i);
+                }
+                return { text: out, map: map };
+              }
+
+              var plain = normalise(needle || '').text;
+              if (!plain) return 0;
+
               function clearDoc(d) {
                 var marks = d.querySelectorAll('mark.maktaba-find');
                 for (var i = 0; i < marks.length; i++) {
@@ -193,10 +229,10 @@ class ReadiumHandle {
                   parent.normalize();
                 }
               }
+
               function markDoc(d) {
                 if (!d || !d.body) return 0;
                 clearDoc(d);
-                if (!needle) return 0;
                 var walker = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT, {
                   acceptNode: function (n) {
                     if (!n.nodeValue || !n.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
@@ -215,58 +251,80 @@ class ReadiumHandle {
                 var count = 0;
                 for (var k = 0; k < nodes.length; k++) {
                   var node = nodes[k];
-                  var text = node.nodeValue || '';
-                  var lower = text.toLowerCase();
-                  var idx = lower.indexOf(needle);
-                  if (idx < 0) continue;
-                  var frag = d.createDocumentFragment();
-                  var pos = 0;
-                  while (idx >= 0) {
-                    if (idx > pos) frag.appendChild(d.createTextNode(text.slice(pos, idx)));
+                  var original = node.nodeValue || '';
+                  var flat = normalise(original);
+                  if (flat.text.indexOf(plain) < 0) continue;
+                  // Ranges in the book's own letters, taken from the end so earlier ones stay put.
+                  var ranges = [];
+                  var at = flat.text.indexOf(plain);
+                  while (at >= 0) {
+                    var from = flat.map[at];
+                    var last = at + plain.length - 1;
+                    if (last < flat.map.length) {
+                      ranges.push([from, flat.map[last] + 1]);
+                    }
+                    at = flat.text.indexOf(plain, at + plain.length);
+                  }
+                  for (var r = ranges.length - 1; r >= 0; r--) {
+                    var a = ranges[r][0];
+                    var b = ranges[r][1];
+                    if (b <= a || b > original.length) continue;
+                    var after = node.splitText(a);
+                    after.splitText(b - a);
                     var mark = d.createElement('mark');
                     mark.className = 'maktaba-find';
-                    mark.setAttribute('style', 'background:rgba(196,120,60,0.38);color:inherit;padding:0;margin:0;border-radius:2px;');
-                    mark.textContent = text.slice(idx, idx + needle.length);
-                    frag.appendChild(mark);
+                    mark.setAttribute('style', 'background:rgba(196,120,60,0.42);color:inherit;padding:0;margin:0;border-radius:2px;');
+                    var parent = after.parentNode;
+                    parent.replaceChild(mark, after);
+                    mark.appendChild(after);
                     count++;
-                    pos = idx + needle.length;
-                    idx = lower.indexOf(needle, pos);
+                    node = parent.firstChild || node;
                   }
-                  if (pos < text.length) frag.appendChild(d.createTextNode(text.slice(pos)));
-                  if (node.parentNode) node.parentNode.replaceChild(frag, node);
                 }
                 return count;
               }
+
               var total = 0;
               function run(w) {
                 try { total += markDoc(w.document); } catch (e) {}
                 for (var i = 0; i < w.frames.length; i++) { try { run(w.frames[i]); } catch (e) {} }
               }
               run(window);
-              if (want !== null) {
-                var best = null;
-                var bestDelta = 1e9;
-                function pick(w) {
-                  try {
-                    var d = w.document;
-                    var marks = d ? d.querySelectorAll('mark.maktaba-find') : [];
-                    var el = d ? (d.scrollingElement || d.documentElement) : null;
-                    var full = el && el.scrollHeight ? el.scrollHeight : 0;
-                    for (var i = 0; i < marks.length; i++) {
-                      var top = marks[i].getBoundingClientRect().top + (w.scrollY || 0);
-                      var frac = full > 0 ? top / full : 0;
-                      var delta = Math.abs(frac - want);
-                      if (delta < bestDelta) { bestDelta = delta; best = marks[i]; }
-                    }
-                  } catch (e) {}
-                  for (var i = 0; i < w.frames.length; i++) { try { pick(w.frames[i]); } catch (e) {} }
-                }
-                pick(window);
-                if (best && best.scrollIntoView) {
-                  try { best.scrollIntoView({ block: 'center', inline: 'nearest' }); }
-                  catch (e) { try { best.scrollIntoView(); } catch (e2) {} }
+
+              // Bring the nearest mark into view, then leave the page standing on a page and not
+              // between two: the paged view moves sideways one page at a time.
+              var best = null;
+              var bestDelta = 1e9;
+              function pick(w) {
+                try {
+                  var d = w.document;
+                  var marks = d ? d.querySelectorAll('mark.maktaba-find') : [];
+                  var el = d ? (d.scrollingElement || d.documentElement) : null;
+                  var full = el && el.scrollHeight ? el.scrollHeight : 0;
+                  for (var i = 0; i < marks.length; i++) {
+                    var top = marks[i].getBoundingClientRect().top + (w.scrollY || 0);
+                    var frac = full > 0 ? top / full : 0;
+                    var delta = Math.abs(frac - (want === null ? 0 : want));
+                    if (delta < bestDelta) { bestDelta = delta; best = marks[i]; }
+                  }
+                } catch (e) {}
+                for (var i = 0; i < w.frames.length; i++) { try { pick(w.frames[i]); } catch (e) {} }
+              }
+              if (want !== null || total > 0) pick(window);
+              if (best && best.scrollIntoView) {
+                try { best.scrollIntoView({ block: 'center', inline: 'center' }); }
+                catch (e) { try { best.scrollIntoView(); } catch (e2) {} }
+              }
+              function settle(d) {
+                if (!d) return;
+                var el = d.scrollingElement || d.documentElement;
+                if (!el) return;
+                if (el.scrollWidth > el.clientWidth + 4 && el.clientWidth > 0) {
+                  var page = el.clientWidth;
+                  el.scrollLeft = Math.round(el.scrollLeft / page) * page;
                 }
               }
+              try { settle(window.document); } catch (e) {}
               return total;
             })()
         """.trimIndent()

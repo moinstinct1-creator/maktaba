@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,7 +63,13 @@ import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.epub.EpubSearch
+import app.maktaba.reader.ui.Cream
+import app.maktaba.reader.ui.DirectionControl
 import app.maktaba.reader.ui.FontFamilyControl
+import app.maktaba.reader.ui.LayoutModeControl
+import app.maktaba.reader.ui.MarginsControl
+import app.maktaba.reader.ui.Soft
+import app.maktaba.reader.ui.TextAlignControl
 import app.maktaba.reader.ui.FontSizeControl
 import app.maktaba.reader.ui.FontWeightControl
 import app.maktaba.reader.ui.LineSpacingControl
@@ -119,7 +127,7 @@ fun ReadiumReaderScreen(
     val apply: () -> Unit = { handle.applyPreferences(prefs.toEpubPreferences()) }
     val prefsKey = listOf(
         prefs.layoutMode, prefs.fontSize, prefs.lineHeight, prefs.theme,
-        prefs.direction, prefs.fontWeight, prefs.fontFamily, prefs.textAlign, prefs.pageMargins,
+        prefs.direction, prefs.fontWeight, prefs.fontArabic, prefs.fontLatin, prefs.textAlign, prefs.pageMargins,
     ).joinToString("|")
     var appliedKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(prefsKey) {
@@ -473,7 +481,7 @@ fun ReadiumReaderScreen(
                                         searchOpen = false
                                         scope.launch {
                                             handle.goToHref(hit.href, hit.progression)
-                                            val marks = handle.markInPage(needle, hit.progression)
+                                            val marks = handle.markInPage(needle, hit.progression, hit.href)
                                             if (marks == 0) {
                                                 markNote = "وُصل إلى الموضع، ولم تُلوَّن الكلمة في هذه الصفحة."
                                             }
@@ -578,6 +586,29 @@ fun ReadiumReaderScreen(
                     FontFamilyControl(prefs, apply)
                     ReaderGroup("الصفحة")
                     LineSpacingControl(prefs, apply)
+                    LayoutModeControl(prefs, apply)
+                    DirectionControl(prefs, apply)
+                    TextAlignControl(prefs, apply)
+                    MarginsControl(prefs, apply)
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "وضع ملء الشاشة",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Checkbox(
+                            checked = prefs.fullscreen,
+                            onCheckedChange = { prefs.chooseFullscreen(it) },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = Terracotta,
+                                uncheckedColor = Soft,
+                                checkmarkColor = Cream,
+                            ),
+                        )
+                    }
                     ReaderGroup("المظهر")
                     ThemeControl(prefs, apply)
                     Spacer(Modifier.height(12.dp))

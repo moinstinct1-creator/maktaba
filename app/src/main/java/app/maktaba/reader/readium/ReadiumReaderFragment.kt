@@ -16,6 +16,7 @@ import app.maktaba.reader.R
 import app.maktaba.reader.ui.ReaderPrefs
 import kotlin.math.abs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -114,6 +115,7 @@ class ReadiumReaderFragment : Fragment() {
             }
         }
 
+        handOverFontStack(nav, handle, prefs)
         watchForBlankPage(nav, handle, prefs)
         watchScrollPull(nav, handle, prefs)
 
@@ -126,6 +128,54 @@ class ReadiumReaderFragment : Fragment() {
                     handle.fraction = locator.locations.totalProgression?.toFloat() ?: 0f
                     handle.position = locator.locations.position ?: 0
                     handle.chapter = locator.title.orEmpty()
+                }
+            }
+        }
+    }
+
+    /**
+     * Two faces work at once: the Arabic one draws the book's own letters, the Latin one the words
+     * inside it. The engine takes a single family, so the pair is handed to the page as a stack,
+     * Latin first: a Latin letter comes from the Latin face, and anything it cannot draw falls
+     * through to the Arabic face and then to the system's own serif. A face he brought in is not in
+     * the app's assets, so it rides along as a font face of its own.
+     *
+     * The page is new every time the book moves to another part of the file, and every change of
+     * font makes the engine rewrite its own CSS, so the stack is put back on both.
+     */
+    private fun handOverFontStack(nav: EpubNavigatorFragment, handle: ReadiumHandle, prefs: ReaderPrefs) {
+        val stack = cssFamily(prefs.fontLatin) + ", " + cssFamily(prefs.fontArabic) + ", serif"
+        val fonts = app.maktaba.reader.data.Fonts(requireContext())
+        val faces = buildString {
+            listOf(prefs.fontArabic, prefs.fontLatin).forEach { choice ->
+                if (!choice.startsWith("own:")) return@forEach
+                val name = choice.removePrefix("own:")
+                val font = fonts.list().firstOrNull { it.name == name } ?: return@forEach
+                val bytes = runCatching { fonts.file(font).readBytes() }.getOrNull() ?: return@forEach
+                val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                append("@font-face{font-family:'").append(name.replace("'", ""))
+                append("';src:url(data:font/ttf;base64,").append(base64).append(");}")
+            }
+        }
+        val again = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+        handle.onPreferencesApplied = { again.tryEmit(Unit) }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var last: String? = null
+                launch {
+                    nav.currentLocator.collect { locator ->
+                        val href = locator.href.toString()
+                        if (href == last) return@collect
+                        last = href
+                        delay(FONT_SETTLE_MS)
+                        runCatching { nav.evaluateJavascript(fontScript(faces, stack)) }
+                    }
+                }
+                launch {
+                    again.collect {
+                        delay(FONT_SETTLE_MS)
+                        runCatching { nav.evaluateJavascript(fontScript(faces, stack)) }
+                    }
                 }
             }
         }
@@ -316,6 +366,23 @@ class ReadiumReaderFragment : Fragment() {
             })()
         """.trimIndent()
         private const val NAVIGATOR_TAG = "readium-navigator"
+        private const val FONT_SETTLE_MS = 200L
+
+        /** The page's own script that installs the faces and hands the stack to the engine. */
+        private fun fontScript(css: String, stack: String): String {
+            fun quote(text: String): String = "\"" +
+                text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") +
+                "\""
+            val face = quote(stack)
+            return "(function () {" +
+                "var id = 'maktaba-font';" +
+                "var s = document.getElementById(id);" +
+                "if (!s) { s = document.createElement('style'); s.id = id;" +
+                " (document.head || document.documentElement).appendChild(s); }" +
+                "s.textContent = " + quote(css) + ";" +
+                "document.documentElement.style.setProperty('--USER__fontFamily', " + face + ");" +
+                "return 1; })()"
+        }
 
         fun newInstance(bookId: String): ReadiumReaderFragment =
             ReadiumReaderFragment().apply {

@@ -20,7 +20,13 @@ class ReaderPrefs(context: Context) {
         private set
     var fontWeight by mutableStateOf(prefs.getFloat("fontWeight", 1.0f))
         private set
-    var fontFamily by mutableStateOf(prefs.getString("fontFamily", "amiri") ?: "amiri")
+    /**
+     * Two faces, one per script: the Arabic one draws the book's letters, the Latin one the words
+     * inside it. They were a single choice until he asked for a field for each.
+     */
+    var fontArabic by mutableStateOf(storedFontArabic())
+        private set
+    var fontLatin by mutableStateOf(storedFontLatin())
         private set
     var textAlign by mutableStateOf(prefs.getString("textAlign", "justify") ?: "justify")
         private set
@@ -85,9 +91,30 @@ class ReaderPrefs(context: Context) {
         prefs.edit().putFloat("fontWeight", value).apply()
     }
 
-    fun chooseFontFamily(value: String) {
-        fontFamily = value
-        prefs.edit().putString("fontFamily", value).apply()
+    fun chooseFontArabic(value: String) {
+        fontArabic = value
+        prefs.edit().putString("fontArabic", value).apply()
+    }
+
+    fun chooseFontLatin(value: String) {
+        fontLatin = value
+        prefs.edit().putString("fontLatin", value).apply()
+    }
+
+    /**
+     * The single value this used to be. A Latin face moves to the Latin field; anything else was
+     * the Arabic one, and the Latin field keeps the serif it shipped with.
+     */
+    private fun storedFontArabic(): String {
+        prefs.getString("fontArabic", null)?.let { return it }
+        val old = prefs.getString("fontFamily", null) ?: return "amiri"
+        return if (old == "garamond" || old == "inter") "amiri" else old
+    }
+
+    private fun storedFontLatin(): String {
+        prefs.getString("fontLatin", null)?.let { return it }
+        val old = prefs.getString("fontFamily", null)
+        return if (old == "garamond" || old == "inter") old else "garamond"
     }
 
     fun chooseTextAlign(value: String) {
