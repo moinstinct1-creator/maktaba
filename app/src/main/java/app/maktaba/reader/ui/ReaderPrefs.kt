@@ -30,11 +30,19 @@ class ReaderPrefs(context: Context) {
     var customShift by mutableStateOf(prefs.getInt("customShift", 0))
         private set
     /**
-     * How a page of a document turns: sideways by swipe, or up and down inside the page. Kept apart
-     * from the book reader's own mode, so a choice he makes for a PDF never changes his books.
+     * How a page of a document moves: «صفحات» turns it sideways by swipe, «تمرير» moves it up and
+     * down and turns it at its end. One control, kept apart from the book reader's own mode, so a
+     * choice he makes for a PDF never changes his books. It replaces the old vertical switch: a
+     * value he set there is carried over here the first time, so nothing he chose is lost.
      */
-    var pdfVertical by mutableStateOf(prefs.getBoolean("pdfVertical", false))
+    var pdfViewMode by mutableStateOf(
+        prefs.getString("pdfViewMode", null)
+            ?: if (prefs.getBoolean("pdfVertical", false)) "scroll" else "pages",
+    )
         private set
+
+    /** The old switch, read from the one control now: true when he chose «تمرير». */
+    val pdfVertical: Boolean get() = pdfViewMode == "scroll"
     /** The app's own appearance: "auto" follows the phone, "day" and "night" hold one palette. */
     var appNight by mutableStateOf(prefs.getString("appNight", "auto") ?: "auto")
         private set
@@ -77,9 +85,16 @@ class ReaderPrefs(context: Context) {
         prefs.edit().putString("appNight", value).apply()
     }
 
-    fun choosePdfVertical(value: Boolean) {
-        pdfVertical = value
-        prefs.edit().putBoolean("pdfVertical", value).apply()
+    fun choosePdfViewMode(value: String) {
+        pdfViewMode = value
+        prefs.edit().putString("pdfViewMode", value).apply()
+    }
+
+    init {
+        // The carried-over value is written once, so the old switch is read and never needed again.
+        if (prefs.getString("pdfViewMode", null) == null) {
+            prefs.edit().putString("pdfViewMode", pdfViewMode).apply()
+        }
     }
 
     fun chooseCustomPage(value: Int) {

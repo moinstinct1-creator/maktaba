@@ -274,13 +274,17 @@ fun PdfReaderScreen(
                         subtitle = "تنتقل الصفحة بحركة لا فجأة",
                         checked = prefs.animatedTurns,
                     ) { prefs.chooseAnimatedTurns(it) }
+                    // One way to say it: a page turns, or it scrolls. The vertical switch that used
+                    // to sit here is gone; its saved value became «تمرير».
+                    Text("طريقة العرض", fontSize = 14.sp, color = Soft)
+                    app.maktaba.reader.ui.ChoiceField(
+                        label = null,
+                        options = listOf("pages" to "صفحات", "scroll" to "تمرير"),
+                        current = prefs.pdfViewMode,
+                    ) { prefs.choosePdfViewMode(it) }
+                    Spacer(Modifier.height(6.dp))
                     PageSettingRow(
-                        title = "التمرير الرأسي",
-                        subtitle = "تتحرّك الصفحة صعودًا ونزولًا، وتُقلَّب عند آخرها",
-                        checked = prefs.pdfVertical,
-                    ) { prefs.choosePdfVertical(it) }
-                    PageSettingRow(
-                        title = "ملء الشاشة",
+                        title = "وضع ملء الشاشة",
                         subtitle = "تشغل الصفحة الشاشة كلها",
                         checked = prefs.fullscreen,
                     ) { prefs.chooseFullscreen(it) }
