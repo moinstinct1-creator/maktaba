@@ -162,20 +162,71 @@ const onRelocate = e => {
         pages,
         state.rtl ? 1 : 0,
     )
-    // What is actually on the page: if the text is there but the picture is not,
-    // that is a different fault from an empty page, and this says which.
-    try {
-        const contents = contentsOf()
-        const doc = contents[0] && contents[0].doc
-        if (doc) {
-            const images = Array.from(doc.images || [])
-            const shown = images.filter(img => img.complete && img.naturalWidth > 0).length
-            const text = (doc.body && doc.body.innerText ? doc.body.innerText : '').length
-            post('log', `page: حروف=${text} صور=${shown}/${images.length}`)
-        }
-    } catch (err) { /* the page moved on; nothing to measure */ }
+    sendProbe()
 }
 
+
+// ---- the measured box -----------------------------------------------------
+
+// The page is sized in pixels taken from the window itself. A percentage chain
+// (html 100% -> body 100% -> foliate-view 100%) can resolve to zero inside a
+// Compose WebView, and then the engine measures a zero-height section, calls it
+// one page, and paints nothing at all. Pixels from the window cannot do that.
+const sizeView = () => {
+    const view = document.querySelector('foliate-view')
+    if (!view) return false
+    const vv = window.visualViewport
+    const w = Math.round((vv && vv.width) || window.innerWidth
+        || document.documentElement.clientWidth || 0)
+    const h = Math.round((vv && vv.height) || window.innerHeight
+        || document.documentElement.clientHeight || 0)
+    if (w > 0) view.style.width = w + 'px'
+    if (h > 0) view.style.height = h + 'px'
+    return w > 0 && h > 0
+}
+
+const relayout = () => {
+    if (!state.view) return
+    try {
+        state.view.renderer.render()
+    } catch (e) { /* nothing laid out yet */ }
+}
+
+// The first layout pass can run before the WebView has a size. Keep asking for
+// another one for a moment, so a size that arrives late still lays out pages.
+const relayoutSoon = (tries = 8) => {
+    sizeView()
+    relayout()
+    if (tries <= 0) return
+    setTimeout(() => {
+        if (!state.view) return
+        relayoutSoon(tries - 1)
+        if (tries === 1) sendProbe()
+    }, 250)
+}
+
+// What is actually on the page, and the box it was measured in: if the text is
+// there but the picture is not, that is a different fault from an empty page.
+const sendProbe = () => {
+    try {
+        const view = document.querySelector('foliate-view')
+        const renderer = state.view && state.view.renderer
+        const contents = contentsOf()
+        const doc = contents[0] && contents[0].doc
+        const images = doc ? Array.from(doc.images || []) : []
+        const shown = images.filter(img => img.complete && img.naturalWidth > 0).length
+        const text = doc && doc.body && doc.body.innerText ? doc.body.innerText.length : 0
+        const w = Math.round(view ? view.clientWidth : 0)
+        const h = Math.round(view ? view.clientHeight : 0)
+        const pages = Number((renderer && renderer.pages) || 0)
+        post('log', `page: حروف=${text} صور=${shown}/${images.length} · عرض=${w} ارتفاع=${h} صفحات=${pages}`)
+    } catch (e) { /* the page moved on; nothing to measure */ }
+}
+
+window.addEventListener('resize', () => { sizeView(); relayout() })
+if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => { sizeView(); relayout() })
+}
 
 // ---- plugin context -------------------------------------------------------
 
@@ -283,6 +334,7 @@ const open = async (url, cfi, prefsJson, pluginsJson) => {
         for (const el of Array.from(document.body.querySelectorAll('foliate-view'))) el.remove()
 
         stage('read:start')
+        sizeView()
         const book = await makeBook(url)
         state.book = book
         stage('read:done')
@@ -312,10 +364,12 @@ const open = async (url, cfi, prefsJson, pluginsJson) => {
         }
 
         stage('view:init')
+        sizeView()
         await view.init({ lastLocation: state.cfi })
         stage('view:inited')
 
         state.ready = true
+        relayoutSoon()
         post('ready', labelOf(book.metadata?.title), labelOf(book.metadata?.author),
             JSON.stringify(tocOf(book)))
         startPlugins()

@@ -428,8 +428,18 @@ class View {
                 : Math.max(0, this.#rtl
                     ? rootRect.right - contentRect.right
                     : contentRect.left - rootRect.left)
-            const contentSize = contentStart + contentRect[side]
-            const pageCount = Math.ceil(contentSize / this.#size)
+            let contentSize = contentStart + contentRect[side]
+            // Maktaba patch: an empty rect for a range that spans the whole
+            // section — which some WebViews return — gives zero pages, and a
+            // section of zero pages paints nothing at all. Fall back to the
+            // document's own size, which is measured the same way every time.
+            if (!(contentSize > 0)) {
+                contentSize = Math.max(
+                    side === 'width' ? documentElement.scrollWidth : documentElement.scrollHeight,
+                    rootRect[side])
+            }
+            if (!(this.#size > 0)) return
+            const pageCount = Math.max(1, Math.ceil(contentSize / this.#size))
             const expandedSize = pageCount * this.#size
             this.#element.style.padding = '0'
             this.#iframe.style[side] = `${expandedSize}px`

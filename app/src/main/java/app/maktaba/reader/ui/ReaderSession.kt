@@ -122,6 +122,16 @@ class ReaderSession(
     fun onConsole(message: String) {
         library.note("console: $message")
         if (message.startsWith("ERROR") || message.contains("frame:")) lastConsole = message
+        // The engine announces which way it got the section into the frame; it used
+        // to reach only the log, so the panel showed "-".
+        if (message.contains("frame: ")) {
+            framePath = when {
+                message.contains("frame: src") -> "العادي"
+                message.contains("frame: srcdoc") -> "بديل srcdoc"
+                message.contains("frame: write") -> "كتابة مباشرة"
+                else -> framePath
+            }
+        }
     }
 
     private fun mark(line: String) {
