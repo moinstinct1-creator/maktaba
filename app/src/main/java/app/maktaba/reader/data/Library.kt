@@ -3,7 +3,9 @@ package app.maktaba.reader.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import app.maktaba.reader.epub.EpubParser
 import app.maktaba.reader.plugin.PluginInstaller
@@ -24,6 +26,12 @@ class ImportError(message: String) : Exception(message)
 
 class Library(private val context: Context) {
 
+    private companion object {
+        /** A folder of books is not a disk image: these stop a runaway tree without hurting him. */
+        const val MAX_DEPTH = 12
+        const val MAX_FILES = 2000
+    }
+
     private val db = MaktabaDatabase.get(context)
     private val booksDir = File(context.filesDir, "books").apply { mkdirs() }
     private val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
@@ -33,6 +41,7 @@ class Library(private val context: Context) {
     val books: Flow<List<Book>> = db.books().observeAll()
     val continueReading: Flow<Book?> = db.books().observeContinue()
     val plugins: Flow<List<Plugin>> = db.plugins().observeAll()
+    val folders: Flow<List<Folder>> = db.folders().observeAll()
 
     fun bookFile(book: Book): File = File(booksDir, book.fileName)
 
@@ -55,7 +64,107 @@ class Library(private val context: Context) {
 
     suspend fun book(id: String): Book? = db.books().byId(id)
 
-    suspend fun import(uri: Uri): Result<Book> = withContext(Dispatchers.IO) {
+    suspend fun import(uri: Uri): Result<Book> = importFile(uri, null, null)
+
+    /** What one folder read did, so the screen can say it in his words instead of a bare number. */
+    data class FolderScan(val folder: Folder, val added: Int, val skipped: Int, val failed: Int)
+
+    /**
+     * He picks a folder once; the app reads everything readable inside it, folders inside folders
+     * included, and keeps the grant so the same folder can be read again later when he adds books
+     * to it. Each book remembers where it sat, which is what the tree in «المجلدات» is built from.
+     */
+    suspend fun addFolder(treeUri: Uri): Result<FolderScan> = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+        val name = runCatching { folderName(treeUri) }.getOrNull().orEmpty().ifBlank { "مجلد" }
+        val folder = Folder(
+            id = UUID.randomUUID().toString(),
+            uri = treeUri.toString(),
+            name = name,
+            addedAt = System.currentTimeMillis(),
+        )
+        db.folders().put(folder)
+        Result.success(scanFolder(folder))
+    }
+
+    suspend fun rescanFolder(folder: Folder): Result<FolderScan> = withContext(Dispatchers.IO) {
+        runCatching { scanFolder(folder) }
+    }
+
+    /** Forgetting a folder leaves the books it brought in the library; only the root is removed. */
+    suspend fun forgetFolder(folder: Folder) = withContext(Dispatchers.IO) {
+        db.folders().delete(folder.id)
+    }
+
+    private suspend fun scanFolder(folder: Folder): FolderScan {
+        val files = ArrayList<Pair<Uri, String>>()
+        runCatching { walk(Uri.parse(folder.uri), null, "", files, 0) }
+        var added = 0
+        var skipped = 0
+        var failed = 0
+        for ((uri, path) in files) {
+            if (db.books().byPath(folder.id, path) != null) {
+                skipped++
+                continue
+            }
+            importFile(uri, folder.id, path).fold(
+                onSuccess = { added++ },
+                onFailure = { failed++ },
+            )
+        }
+        return FolderScan(folder, added, skipped, failed)
+    }
+
+    private fun folderName(treeUri: Uri): String? {
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(
+            treeUri,
+            DocumentsContract.getTreeDocumentId(treeUri),
+        )
+        return context.contentResolver.query(docUri, null, null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+        }
+    }
+
+    /**
+     * Reads one directory and everything under it. Bounded on purpose: a very deep or very large
+     * tree stops instead of running away with his phone.
+     */
+    private fun walk(
+        treeUri: Uri,
+        parentId: String?,
+        prefix: String,
+        out: MutableList<Pair<Uri, String>>,
+        depth: Int,
+    ) {
+        if (depth > MAX_DEPTH || out.size >= MAX_FILES) return
+        val parent = parentId ?: DocumentsContract.getTreeDocumentId(treeUri)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parent)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        context.contentResolver.query(children, projection, null, null, null)?.use { cursor ->
+            while (cursor.moveToNext() && out.size < MAX_FILES) {
+                val id = cursor.getString(0) ?: continue
+                val name = cursor.getString(1) ?: continue
+                val mime = cursor.getString(2)
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    walk(treeUri, id, "$prefix$name/", out, depth + 1)
+                } else if (name.endsWith(".epub", ignoreCase = true)) {
+                    out += DocumentsContract.buildDocumentUriUsingTree(treeUri, id) to "$prefix$name"
+                }
+            }
+        }
+    }
+
+    private suspend fun importFile(uri: Uri, folderId: String?, relativePath: String?): Result<Book> = withContext(Dispatchers.IO) {
         val id = UUID.randomUUID().toString()
         val file = File(booksDir, "$id.epub")
         try {
@@ -99,6 +208,8 @@ class Library(private val context: Context) {
                 fraction = 0f,
                 page = 0,
                 totalPages = 0,
+                folderId = folderId,
+                relativePath = relativePath,
             )
             db.books().put(book)
             Result.success(book)

@@ -53,6 +53,7 @@ private const val CAN_CREATE_WINDOWS = true
 @Composable
 fun SettingsScreen(
     windows: WindowPrefs,
+    prefs: ReaderPrefs,
     onMenu: () -> Unit,
     onPlugins: () -> Unit,
 ) {
@@ -112,6 +113,30 @@ fun SettingsScreen(
                         if (!window.builtIn && !window.home) deleting = window
                     },
                 )
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                "القراءة",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                color = Charcoal,
+            )
+            Spacer(Modifier.height(6.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(CreamDeep.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                // These are the page's own settings, not something changed mid-sentence; the panel
+                // at the reader keeps what he changes while reading.
+                LayoutModeControl(prefs) {}
+                Spacer(Modifier.height(10.dp))
+                DirectionControl(prefs) {}
+                Spacer(Modifier.height(10.dp))
+                TextAlignControl(prefs) {}
+                Spacer(Modifier.height(10.dp))
+                MarginsControl(prefs) {}
             }
             Spacer(Modifier.height(18.dp))
             Row(

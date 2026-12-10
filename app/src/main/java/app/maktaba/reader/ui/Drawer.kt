@@ -1,5 +1,6 @@
 package app.maktaba.reader.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,9 +27,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.maktaba.reader.R
 import androidx.compose.ui.unit.sp
 
 /**
@@ -52,36 +55,15 @@ fun MaktabaDrawer(
             .background(Cream)
             .padding(horizontal = 14.dp),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 28.dp, bottom = 22.dp, start = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier
-                    .size(56.dp)
-                    .background(CreamDeep, RoundedCornerShape(16.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Outlined.MenuBook,
-                    contentDescription = null,
-                    tint = Terracotta,
-                    modifier = Modifier.size(32.dp),
-                )
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(horizontalAlignment = Alignment.End, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "المكتبة",
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Charcoal,
-                )
-                Text("تطبيق القراءة", fontSize = 13.sp, color = Soft)
-            }
-        }
+        // The same master as the app icon and the library header: the mark, the wordmark and the
+        // line under it, taken from his artwork rather than retyped.
+        Image(
+            painter = painterResource(R.drawable.lockup),
+            contentDescription = "المكتبة، تطبيق القراءة",
+            modifier = Modifier
+                .width(150.dp)
+                .padding(top = 22.dp, bottom = 18.dp, start = 6.dp),
+        )
 
         Column(
             Modifier

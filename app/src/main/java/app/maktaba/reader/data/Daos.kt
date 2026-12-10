@@ -31,6 +31,24 @@ interface BookDao {
 
     @Query("UPDATE books SET lastOpenedAt = :at WHERE id = :id")
     suspend fun touch(id: String, at: Long)
+
+    @Query("SELECT * FROM books WHERE folderId = :folderId AND relativePath = :path LIMIT 1")
+    suspend fun byPath(folderId: String, path: String): Book?
+}
+
+@Dao
+interface FolderDao {
+    @Query("SELECT * FROM folders ORDER BY name")
+    fun observeAll(): Flow<List<Folder>>
+
+    @Query("SELECT * FROM folders WHERE id = :id")
+    suspend fun byId(id: String): Folder?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(folder: Folder)
+
+    @Query("DELETE FROM folders WHERE id = :id")
+    suspend fun delete(id: String)
 }
 
 @Dao

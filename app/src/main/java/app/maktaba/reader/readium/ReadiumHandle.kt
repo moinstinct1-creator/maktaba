@@ -49,6 +49,23 @@ class ReadiumHandle {
 
     fun goTo(entry: TocEntry) { navigator?.go(entry.link, true) }
 
+    /**
+     * A search hit: the part of the book it is in and how far into that part. Readium 3.4.0 has no
+     * search API, so this is as close as a result can be taken without one.
+     */
+    fun goToHref(href: String, progression: Double): Boolean {
+        val nav = navigator ?: return false
+        val url = org.readium.r2.shared.util.Url(href) ?: return false
+        val locator = org.readium.r2.shared.publication.Locator(
+            href = url,
+            mediaType = org.readium.r2.shared.util.mediatype.MediaType.XHTML,
+            locations = org.readium.r2.shared.publication.Locator.Locations(
+                progression = progression,
+            ),
+        )
+        return nav.go(locator, true)
+    }
+
     fun showBars() {
         barsVisible = true
     }

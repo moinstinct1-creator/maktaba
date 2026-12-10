@@ -1,8 +1,11 @@
 package app.maktaba.reader.readium
 
 import android.view.ViewGroup
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,11 +25,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -47,13 +55,22 @@ import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.commit
 import app.maktaba.reader.R
 import app.maktaba.reader.data.Library
+import app.maktaba.reader.ui.Charcoal
+import app.maktaba.reader.epub.EpubSearch
+import app.maktaba.reader.ui.FontFamilyControl
+import app.maktaba.reader.ui.FontSizeControl
+import app.maktaba.reader.ui.FontWeightControl
+import app.maktaba.reader.ui.LineSpacingControl
+import app.maktaba.reader.ui.ReaderGroup
 import app.maktaba.reader.ui.ReaderPrefs
+import app.maktaba.reader.ui.ThemeControl
+import app.maktaba.reader.ui.Terracotta
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -81,6 +98,41 @@ fun ReadiumReaderScreen(
     var stage by remember { mutableStateOf("يفتح الملف") }
     var cssState by remember { mutableStateOf<String?>(null) }
     var opened by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var hits by remember { mutableStateOf<List<EpubSearch.Hit>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var bookFile by remember { mutableStateOf<java.io.File?>(null) }
+
+    // One place where a change becomes a command to the engine, whichever surface wrote the value.
+    val apply: () -> Unit = { handle.applyPreferences(prefs.toEpubPreferences()) }
+    val prefsKey = listOf(
+        prefs.layoutMode, prefs.fontSize, prefs.lineHeight, prefs.theme,
+        prefs.direction, prefs.fontWeight, prefs.fontFamily, prefs.textAlign, prefs.pageMargins,
+    ).joinToString("|")
+    var appliedKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(prefsKey) {
+        // The book already opened with these values; only a later change is a command.
+        if (appliedKey == null) {
+            appliedKey = prefsKey
+            return@LaunchedEffect
+        }
+        appliedKey = prefsKey
+        handle.applyPreferences(prefs.toEpubPreferences())
+    }
+
+    LaunchedEffect(query) {
+        val needle = query.trim()
+        val file = bookFile
+        if (needle.length < 2 || file == null) {
+            hits = emptyList()
+            return@LaunchedEffect
+        }
+        searching = true
+        delay(300)
+        hits = withContext(Dispatchers.IO) { EpubSearch.search(file, needle) }
+        searching = false
+    }
 
     LaunchedEffect(bookId) {
         val book = library.book(bookId)
@@ -89,6 +141,7 @@ fun ReadiumReaderScreen(
             return@LaunchedEffect
         }
         title = book.title
+        bookFile = library.bookFile(book)
         try {
             stage = "يفتح الملف"
             withContext(Dispatchers.IO) {
@@ -191,6 +244,9 @@ fun ReadiumReaderScreen(
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
+                    IconButton(onClick = { searchOpen = true }) {
+                        Icon(Icons.Filled.Search, contentDescription = "بحث")
+                    }
                     IconButton(onClick = { tocOpen = true }) {
                         Icon(Icons.Filled.List, contentDescription = "الفهرس")
                     }
@@ -217,7 +273,10 @@ fun ReadiumReaderScreen(
             }
 
             Surface(
-                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = RULER_HEIGHT),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
             ) {
                 Row(
@@ -237,6 +296,19 @@ fun ReadiumReaderScreen(
                     }
                 }
             }
+        }
+
+        // The progress ruler he asked for: a thin line along the bottom edge of the page, with
+        // small marks along it and a bead at the place he has reached. It is drawn over the page
+        // and never changes its size.
+        if (handle.ready) {
+            ProgressRuler(
+                fraction = handle.fraction,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding(),
+            )
         }
     }
 
@@ -266,99 +338,86 @@ fun ReadiumReaderScreen(
         }
     }
 
+    if (searchOpen) {
+        Dialog(onDismissRequest = { searchOpen = false }) {
+            Surface(shape = MaterialTheme.shapes.large) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("بحث في الكتاب", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        placeholder = { Text("كلمة") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    when {
+                        searching -> Text("يبحث…", style = MaterialTheme.typography.bodySmall)
+                        query.trim().length >= 2 && hits.isEmpty() ->
+                            Text("لا موضع لهذه الكلمة في هذا الكتاب.", style = MaterialTheme.typography.bodySmall)
+                        else -> Text(
+                            if (hits.isEmpty()) "" else "${hits.size} موضعًا",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {
+                        items(hits) { hit ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        handle.goToHref(hit.href, hit.progression)
+                                        searchOpen = false
+                                    }
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                Text(hit.snippet, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    hit.chapter,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            text = "تم",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.clickable { searchOpen = false }.padding(8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     if (settingsOpen) {
         Dialog(onDismissRequest = { settingsOpen = false }) {
             Surface(shape = MaterialTheme.shapes.large) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("طريقة العرض", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("paged" to "صفحات", "scroll" to "تمرير").forEach { (value, label) ->
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier
-                                    .clickable {
-                                        prefs.chooseLayoutMode(value)
-                                        handle.applyPreferences(prefs.toEpubPreferences())
-                                    }
-                                    .background(
-                                        if (prefs.layoutMode == value) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.surface,
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 620.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                ) {
+                    // Like sits with like: the font together, the page together, the look together.
+                    ReaderGroup("الخط")
+                    FontSizeControl(prefs, (handle.appliedFontSize?.times(100))?.toInt(), apply)
+                    FontWeightControl(prefs, apply)
+                    FontFamilyControl(prefs, apply)
+                    ReaderGroup("الصفحة")
+                    LineSpacingControl(prefs, apply)
+                    ReaderGroup("المظهر")
+                    ThemeControl(prefs, apply)
                     Spacer(Modifier.height(12.dp))
-                    Text("حجم الخط", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Slider(
-                        value = prefs.fontSize.toFloat(),
-                        onValueChange = { value ->
-                            prefs.chooseFontSize(value.toInt())
-                            handle.applyPreferences(prefs.toEpubPreferences())
-                        },
-                        valueRange = 14f..44f,
-                        steps = 29,
-                    )
-                    Text(
-                        text = "المطبَّق: ${((handle.appliedFontSize ?: 0.0) * 100).toInt()}٪",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text("تباعد الأسطر", style = MaterialTheme.typography.titleMedium)
-                    Slider(
-                        value = prefs.lineHeight,
-                        onValueChange = { value ->
-                            prefs.chooseLineHeight(value)
-                            handle.applyPreferences(prefs.toEpubPreferences())
-                        },
-                        valueRange = 1.6f..2.6f,
-                    )
-                    Text("الاتجاه", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("auto" to "تلقائي", "rtl" to "يمين", "ltr" to "يسار").forEach { (value, label) ->
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier
-                                    .clickable {
-                                        prefs.chooseDirection(value)
-                                        handle.applyPreferences(prefs.toEpubPreferences())
-                                    }
-                                    .background(
-                                        if (prefs.direction == value) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.surface,
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("day" to "نهار", "sepia" to "سيبيا", "night" to "ليل").forEach { (value, label) ->
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier
-                                    .clickable {
-                                        prefs.chooseTheme(value)
-                                        handle.applyPreferences(prefs.toEpubPreferences())
-                                    }
-                                    .background(
-                                        if (prefs.theme == value) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.surface,
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = "تشخيص: ${cssState ?: "…"}",
                         style = MaterialTheme.typography.labelSmall,
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(
                             text = "تم",
@@ -369,6 +428,42 @@ fun ReadiumReaderScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * His progress bar: one thin line at the bottom edge, a small mark every twentieth of the way, and
+ * a bead where he is. Overlay only: it is drawn above the page and takes no room from it.
+ */
+@Composable
+private fun ProgressRuler(fraction: Float, modifier: Modifier = Modifier) {
+    val safe = fraction.coerceIn(0f, 1f)
+    Canvas(modifier.height(RULER_HEIGHT)) {
+        val y = size.height - 5.dp.toPx()
+        val hair = 1.dp.toPx()
+        drawLine(
+            color = Charcoal.copy(alpha = 0.28f),
+            start = Offset(0f, y),
+            end = Offset(size.width, y),
+            strokeWidth = hair,
+        )
+        val marks = 20
+        for (i in 0..marks) {
+            val x = size.width * i / marks
+            val tall = i == 0 || i == marks || i % 5 == 0
+            val half = if (tall) 4.dp.toPx() else 2.dp.toPx()
+            drawLine(
+                color = Charcoal.copy(alpha = if (tall) 0.45f else 0.25f),
+                start = Offset(x, y - half),
+                end = Offset(x, y + half),
+                strokeWidth = hair,
+            )
+        }
+        drawCircle(
+            color = Terracotta,
+            radius = 3.5.dp.toPx(),
+            center = Offset(size.width * safe, y),
+        )
     }
 }
 
@@ -386,6 +481,8 @@ private fun Failure(message: String, onClose: () -> Unit) {
         }
     }
 }
+
+private val RULER_HEIGHT = 16.dp
 
 private const val BARS_VISIBLE_MS = 4_000L
 private const val OPEN_TIMEOUT_MS = 15_000L

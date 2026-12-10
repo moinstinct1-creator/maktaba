@@ -18,6 +18,14 @@ class ReaderPrefs(context: Context) {
         private set
     var direction by mutableStateOf(prefs.getString("direction", "auto") ?: "auto")
         private set
+    var fontWeight by mutableStateOf(prefs.getFloat("fontWeight", 1.0f))
+        private set
+    var fontFamily by mutableStateOf(prefs.getString("fontFamily", "amiri") ?: "amiri")
+        private set
+    var textAlign by mutableStateOf(prefs.getString("textAlign", "justify") ?: "justify")
+        private set
+    var pageMargins by mutableStateOf(prefs.getFloat("pageMargins", 1.2f))
+        private set
     var bookStyles by mutableStateOf(prefs.getBoolean("bookStyles", false))
         private set
     var renderMode by mutableStateOf(prefs.getString("renderMode", "hw") ?: "hw")
@@ -49,6 +57,26 @@ class ReaderPrefs(context: Context) {
     fun chooseBookStyles(value: Boolean) {
         bookStyles = value
         prefs.edit().putBoolean("bookStyles", value).apply()
+    }
+
+    fun chooseFontWeight(value: Float) {
+        fontWeight = value
+        prefs.edit().putFloat("fontWeight", value).apply()
+    }
+
+    fun chooseFontFamily(value: String) {
+        fontFamily = value
+        prefs.edit().putString("fontFamily", value).apply()
+    }
+
+    fun chooseTextAlign(value: String) {
+        textAlign = value
+        prefs.edit().putString("textAlign", value).apply()
+    }
+
+    fun choosePageMargins(value: Float) {
+        pageMargins = value
+        prefs.edit().putFloat("pageMargins", value).apply()
     }
 
     fun chooseLayoutMode(value: String) {

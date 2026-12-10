@@ -22,6 +22,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import app.maktaba.reader.ui.WindowPage
 import app.maktaba.reader.ui.MaktabaDrawer
+import app.maktaba.reader.ui.AuthorsScreen
+import app.maktaba.reader.ui.FoldersScreen
 import app.maktaba.reader.ui.SettingsScreen
 import app.maktaba.reader.ui.TrashScreen
 import app.maktaba.reader.ui.WindowPrefs
@@ -155,13 +157,34 @@ private fun App(
                 val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
                 val openPlugins: () -> Unit = { showPlugins = true }
                 when {
+                    windowId == "authors" -> {
+                        BackHandler { windowId = null }
+                        AuthorsScreen(
+                            library = library,
+                            onMenu = openDrawer,
+                            onOpen = { openBook = it },
+                        )
+                    }
+                    windowId == "folders" -> {
+                        BackHandler { windowId = null }
+                        FoldersScreen(
+                            library = library,
+                            onMenu = openDrawer,
+                            onOpen = { openBook = it },
+                        )
+                    }
                     windowId == "trash" -> {
                         BackHandler { windowId = null }
                         TrashScreen(windows, onMenu = openDrawer)
                     }
                     windowId == "settings" -> {
                         BackHandler { windowId = null }
-                        SettingsScreen(windows, onMenu = openDrawer, onPlugins = openPlugins)
+                        SettingsScreen(
+                            windows = windows,
+                            prefs = prefs,
+                            onMenu = openDrawer,
+                            onPlugins = openPlugins,
+                        )
                     }
                     current == null || current.home -> LibraryScreen(
                         library = library,

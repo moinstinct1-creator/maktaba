@@ -16,6 +16,18 @@ data class Book(
     val fraction: Float,
     val page: Int,
     val totalPages: Int,
+    /** The folder he added this book from, and where it sat inside it. Null for a single file. */
+    val folderId: String? = null,
+    val relativePath: String? = null,
+)
+
+/** A folder he added: the tree the system granted us, kept so it can be read again later. */
+@Entity(tableName = "folders")
+data class Folder(
+    @PrimaryKey val id: String,
+    val uri: String,
+    val name: String,
+    val addedAt: Long,
 )
 
 @Entity(tableName = "plugins")

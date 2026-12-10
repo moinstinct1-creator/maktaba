@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -49,9 +50,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.maktaba.reader.R
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Library
 import kotlinx.coroutines.launch
@@ -138,6 +141,12 @@ fun LibraryScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(horizontal = 32.dp),
                 ) {
+                    Image(
+                        painter = painterResource(R.drawable.lockup),
+                        contentDescription = "المكتبة",
+                        modifier = Modifier.width(150.dp),
+                    )
+                    Spacer(Modifier.height(20.dp))
                     Text("لا كتب في المكتبة بعد", fontSize = 17.sp, color = Charcoal)
                     Spacer(Modifier.height(8.dp))
                     Text("اضغط + واختر ملف EPUB من هاتفك", color = Soft)
@@ -214,7 +223,12 @@ internal fun TopBar(
                 .size(22.dp),
         )
         Spacer(Modifier.weight(1f))
-        Text("المكتبة", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Charcoal)
+        // «المكتبة» set in the lettering of his own wordmark, not in a UI typeface.
+        Image(
+            painter = painterResource(R.drawable.wordmark),
+            contentDescription = "المكتبة",
+            modifier = Modifier.height(26.dp),
+        )
         Spacer(Modifier.width(10.dp))
         Text(title, fontSize = 15.sp, color = Terracotta)
         Spacer(Modifier.weight(1f))
@@ -312,8 +326,10 @@ private fun ContinueCard(book: Book, onOpen: (String) -> Unit) {
         }
         Spacer(Modifier.width(14.dp))
         Cover(
-            book.coverFile,
-            Modifier
+            path = book.coverFile,
+            title = book.title,
+            author = book.author,
+            modifier = Modifier
                 .width(66.dp)
                 .aspectRatio(2f / 3f)
                 .shadow(6.dp, RoundedCornerShape(8.dp))
@@ -324,11 +340,13 @@ private fun ContinueCard(book: Book, onOpen: (String) -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookCell(book: Book, onOpen: () -> Unit, onLongPress: () -> Unit) {
+internal fun BookCell(book: Book, onOpen: () -> Unit, onLongPress: () -> Unit) {
     Column {
         Cover(
-            book.coverFile,
-            Modifier
+            path = book.coverFile,
+            title = book.title,
+            author = book.author,
+            modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .shadow(7.dp, RoundedCornerShape(10.dp))
