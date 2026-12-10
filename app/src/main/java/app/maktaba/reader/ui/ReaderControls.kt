@@ -24,7 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.maktaba.reader.data.Fonts
-import app.maktaba.reader.data.isArabicScript
+import app.maktaba.reader.data.FontScript
+import app.maktaba.reader.data.fieldOf
 import app.maktaba.reader.readium.GARAMOND
 import app.maktaba.reader.readium.INTER_LATIN
 
@@ -97,22 +98,27 @@ fun FontFamilyControl(prefs: ReaderPrefs, onChange: () -> Unit) {
     val context = LocalContext.current
     val fonts = remember { Fonts(context) }
     // Faces he brought in and the ones already on the phone are read once, when the panel opens.
-    val imported by produceState(emptyList<String>()) {
-        value = runCatching { fonts.list().map { it.name } }.getOrDefault(emptyList())
+    // Each face carries the script its own file turned out to hold, not the one its name suggests.
+    val imported by produceState(emptyList<Pair<String, FontScript>>()) {
+        value = runCatching {
+            fonts.list().map { it.name to fieldOf(fonts.scriptOf(it), it.name) }
+        }.getOrDefault(emptyList())
     }
-    val system by produceState(emptyList<String>()) {
-        value = runCatching { fonts.systemFamilies() }.getOrDefault(emptyList())
+    val system by produceState(emptyList<Pair<String, FontScript>>()) {
+        value = runCatching {
+            fonts.systemFaces().map { it.name to fieldOf(it.script, it.name) }
+        }.getOrDefault(emptyList())
     }
 
     Text("نوع الخط", style = MaterialTheme.typography.bodyMedium)
 
     // The Arabic faces keep Arabic names; a Latin face is named in its own Latin letters.
     val arabic = listOf("amiri" to "أميري", "serif" to "نسخي", "sans" to "بلا زخرفة") +
-        imported.filter { isArabicScript(it) }.map { "own:$it" to it } +
-        system.filter { isArabicScript(it) }.map { "sys:$it" to it }
+        imported.filter { it.second == FontScript.ARABIC }.map { "own:${it.first}" to it.first } +
+        system.filter { it.second == FontScript.ARABIC }.map { "sys:${it.first}" to it.first }
     val latin = listOf("garamond" to GARAMOND, "inter" to INTER_LATIN) +
-        imported.filter { !isArabicScript(it) }.map { "own:$it" to it } +
-        system.filter { !isArabicScript(it) }.map { "sys:$it" to it }
+        imported.filter { it.second == FontScript.LATIN }.map { "own:${it.first}" to it.first } +
+        system.filter { it.second == FontScript.LATIN }.map { "sys:${it.first}" to it.first }
 
     ChoiceField("العربي", arabic, prefs.fontArabic, columns = 2) { value ->
         prefs.chooseFontArabic(value)

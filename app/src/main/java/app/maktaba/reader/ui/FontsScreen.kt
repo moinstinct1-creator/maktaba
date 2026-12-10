@@ -34,7 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.maktaba.reader.data.Fonts
 import app.maktaba.reader.data.ImportedFont
-import app.maktaba.reader.data.isArabicScript
+import app.maktaba.reader.data.SystemFace
+import app.maktaba.reader.data.fieldOf
 
 /**
  * «الخطوط»: the fonts he brought into the app, and the ones already on the phone. Picking one makes
@@ -49,7 +50,7 @@ fun FontsScreen(
     val context = LocalContext.current
     val fonts = remember { Fonts(context) }
     var imported by remember { mutableStateOf(fonts.list()) }
-    var system by remember { mutableStateOf<List<String>?>(null) }
+    var system by remember { mutableStateOf<List<SystemFace>?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -115,8 +116,10 @@ fun FontsScreen(
                 Text("لا خطوط مستوردة بعد.", fontSize = 13.sp, color = Soft)
             }
             imported.forEach { font ->
-                // A face goes to the field of the script it is written for.
-                val arabic = isArabicScript(font.name)
+                // A face goes to the field of the script its file carries; only a file that will
+                // not open is judged by its name.
+                val arabic = fieldOf(fonts.scriptOf(font), font.name) ==
+                    app.maktaba.reader.data.FontScript.ARABIC
                 FontRow(
                     name = font.name,
                     chosen = if (arabic) prefs.fontArabic == "own:${font.name}"
@@ -145,7 +148,7 @@ fun FontsScreen(
             if (system == null) {
                 // Reading the phone's own list touches the file system; it is done once, on first
                 // sight of this page.
-                system = fonts.systemFamilies()
+                system = fonts.systemFaces()
             }
             val families = system.orEmpty()
             if (families.isEmpty()) {
@@ -155,8 +158,10 @@ fun FontsScreen(
                     color = Soft,
                 )
             }
-            families.forEach { family ->
-                val arabic = isArabicScript(family)
+            families.forEach { face ->
+                val family = face.name
+                val arabic = fieldOf(face.script, family) ==
+                    app.maktaba.reader.data.FontScript.ARABIC
                 FontRow(
                     name = family,
                     chosen = if (arabic) prefs.fontArabic == "sys:$family"
@@ -166,6 +171,18 @@ fun FontsScreen(
                         else prefs.chooseFontLatin("sys:$family")
                     },
                     onRemove = null,
+                )
+            }
+            val unread = imported.count { fonts.scriptOf(it) == null } +
+                families.count { it.script == null }
+            if (unread > 0) {
+                Spacer(Modifier.height(10.dp))
+                // A face whose file cannot be opened is not hidden: it stays in the list, and its
+                // name is what places it.
+                Text(
+                    "خطوط تعذّر فتح ملفاتها، فحُكم عليها بأسمائها: $unread، وهي باقية في القائمة.",
+                    fontSize = 12.sp,
+                    color = Soft,
                 )
             }
             Spacer(Modifier.height(24.dp))

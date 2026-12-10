@@ -71,22 +71,71 @@ class Fonts(context: Context) {
         save(list().filterNot { it.id == font.id })
     }
 
+    /** The script the face inside this file is written for; null when the file cannot be opened. */
+    fun scriptOf(font: ImportedFont): FontScript? = cachedScript(file(font))
+
     /**
-     * The families installed on the phone, read from the system's own font list. Android keeps that
-     * list from version 10; on an older phone this is empty, and the screen says so.
+     * The phone's own faces, each with the script read from its file. Read once per session and kept
+     * beside the answers already worked out, so opening the panel again does not re-read every file.
      */
-    fun systemFamilies(): List<String> {
+    fun systemFaces(): List<SystemFace> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
-        val names = LinkedHashSet<String>()
+        if (systemCache != null) return systemCache!!
+        val faces = LinkedHashMap<String, SystemFace>()
         runCatching {
             for (font in android.graphics.fonts.SystemFonts.getAvailableFonts()) {
                 val file: File = font.file ?: continue
                 val name = runCatching { familyName(file) }.getOrNull()
-                if (!name.isNullOrBlank()) names += name
+                if (name.isNullOrBlank()) continue
+                faces.getOrPut(name) { SystemFace(name, cachedScript(file)) }
             }
         }
-        return names.sorted()
+        val out = faces.values.sortedBy { it.name }
+        systemCache = out
+        return out
     }
+
+    private var systemCache: List<SystemFace>? = null
+
+    /**
+     * The script answer for a file, remembered by path, size and time so a large font is opened once.
+     * The answer is one of "a" (Arabic), "l" (Latin) or "?" (could not be read).
+     */
+    private fun cachedScript(file: File): FontScript? {
+        val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+        val stored = coverage().optString(key, "")
+        when (stored) {
+            "a" -> return FontScript.ARABIC
+            "l" -> return FontScript.LATIN
+            "?" -> return null
+        }
+        val script = FontCoverage.scriptOf(file)
+        val mark = when (script) {
+            FontScript.ARABIC -> "a"
+            FontScript.LATIN -> "l"
+            null -> "?"
+        }
+        coverage().put(key, mark)
+        prefs.edit().putString("coverage", coverage().toString()).apply()
+        return script
+    }
+
+    private var coverageJson: JSONObject? = null
+
+    private fun coverage(): JSONObject {
+        coverageJson?.let { return it }
+        val json = runCatching { JSONObject(prefs.getString("coverage", "{}") ?: "{}") }
+            .getOrDefault(JSONObject())
+        coverageJson = json
+        return json
+    }
+
+    /**
+     * The families installed on the phone, read from the system's own font list. Android keeps that
+     * list from version 10; on an older phone this is empty, and the screen says so.
+     */
+    fun systemFamilies(): List<String> = systemFaces().map { it.name }
+
 
     private fun save(fonts: List<ImportedFont>) {
         val array = JSONArray()
@@ -161,3 +210,13 @@ fun isArabicScript(name: String): Boolean = name.any {
     it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F' ||
         it in '\uFB50'..'\uFDFF' || it in '\uFE70'..'\uFEFF'
 }
+
+/** One of the phone's faces, and the script its file turned out to carry. */
+data class SystemFace(val name: String, val script: FontScript?)
+
+/**
+ * Which field a face belongs in. The glyphs inside the file decide; when the file cannot be read the
+ * name decides instead, so a face never drops out of both lists.
+ */
+fun fieldOf(script: FontScript?, name: String): FontScript =
+    script ?: if (isArabicScript(name)) FontScript.ARABIC else FontScript.LATIN
