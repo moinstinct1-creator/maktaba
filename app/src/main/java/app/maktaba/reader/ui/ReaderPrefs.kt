@@ -32,7 +32,7 @@ class ReaderPrefs(context: Context) {
     }
 
     fun chooseFontSize(value: Int) {
-        fontSize = value.coerceIn(14, 34)
+        fontSize = value.coerceIn(14, 44)
         prefs.edit().putInt("fontSize", fontSize).apply()
     }
 

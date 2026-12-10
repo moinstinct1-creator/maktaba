@@ -77,9 +77,9 @@ fun ReadiumReaderScreen(
     var failure by remember { mutableStateOf<String?>(null) }
     var tocOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
-    var bars by remember { mutableStateOf(true) }
     var fallbackNote by remember { mutableStateOf(true) }
     var stage by remember { mutableStateOf("يفتح الملف") }
+    var cssState by remember { mutableStateOf<String?>(null) }
     var opened by remember { mutableStateOf(false) }
 
     LaunchedEffect(bookId) {
@@ -102,6 +102,18 @@ fun ReadiumReaderScreen(
             failure = "تأخّر فتح الكتاب ولم يكتمل. أعد فتحه، فإن تكرّر فالملف هو السبب."
         } catch (t: Throwable) {
             failure = t.message ?: "تعذّر فتح الكتاب"
+        }
+    }
+
+    LaunchedEffect(settingsOpen) {
+        if (settingsOpen) cssState = handle.cssState()
+    }
+
+    // The bars are chrome, not furniture: they come back on a tap and leave on their own.
+    LaunchedEffect(handle.barsVisible) {
+        if (handle.barsVisible) {
+            delay(BARS_VISIBLE_MS)
+            handle.hideBars()
         }
     }
 
@@ -138,7 +150,17 @@ fun ReadiumReaderScreen(
 
         if (activity != null && error == null) {
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        // Pages re-lay out around the bars so no line hides under them. Scrolling
+                        // keeps its size, so the text never jumps under his eyes.
+                        if (prefs.layoutMode == "paged" && handle.barsVisible) {
+                            Modifier.padding(top = 56.dp, bottom = 48.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
                 factory = { ctx ->
                     FragmentContainerView(ctx).apply {
                         id = R.id.readium_host
@@ -159,7 +181,7 @@ fun ReadiumReaderScreen(
             )
         }
 
-        if (handle.ready && bars) {
+        if (handle.ready && handle.barsVisible) {
             Surface(
                 modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
@@ -284,9 +306,14 @@ fun ReadiumReaderScreen(
                             prefs.chooseFontSize(value.toInt())
                             handle.applyPreferences(prefs.toEpubPreferences())
                         },
-                        valueRange = 14f..34f,
-                        steps = 19,
+                        valueRange = 14f..44f,
+                        steps = 29,
                     )
+                    Text(
+                        text = "المطبَّق: ${(handle.appliedFontSize ?: 0.0).toInt()}٪",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
                     Text("تباعد الأسطر", style = MaterialTheme.typography.titleMedium)
                     Slider(
                         value = prefs.lineHeight,
@@ -335,16 +362,10 @@ fun ReadiumReaderScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = if (prefs.bookStyles) "أنماط الكتاب: مفعّلة" else "أنماط الكتاب: متجاهلة",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.clickable {
-                                prefs.chooseBookStyles(!prefs.bookStyles)
-                                handle.applyPreferences(prefs.toEpubPreferences())
-                            },
-                        )
-                    }
+                    Text(
+                        text = "تشخيص: ${cssState ?: "…"}",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
                     Spacer(Modifier.height(16.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(
@@ -374,6 +395,7 @@ private fun Failure(message: String, onClose: () -> Unit) {
     }
 }
 
+private const val BARS_VISIBLE_MS = 4_000L
 private const val OPEN_TIMEOUT_MS = 15_000L
 private const val NAVIGATOR_TIMEOUT_MS = 20_000L
 

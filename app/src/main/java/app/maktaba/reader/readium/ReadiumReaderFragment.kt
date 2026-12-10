@@ -1,6 +1,8 @@
 package app.maktaba.reader.readium
 
+import android.content.Context
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -12,6 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.maktaba.reader.R
 import app.maktaba.reader.ui.ReaderPrefs
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -35,7 +38,7 @@ class ReadiumReaderFragment : Fragment() {
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View = FrameLayout(requireContext()).apply { id = R.id.readium_nav_container }
+    ): View = TapFrameLayout(requireContext()).apply { id = R.id.readium_nav_container }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val bookId = requireArguments().getString(ARG_BOOK_ID) ?: return
@@ -50,6 +53,9 @@ class ReadiumReaderFragment : Fragment() {
             initialLocator = null,
             initialPreferences = prefs.toEpubPreferences(),
             configuration = EpubNavigatorFragment.Configuration {
+                // In scrolling mode a swipe past the end may turn to the next resource; the
+                // end-of-section watcher below does it on its own as well.
+                disablePageTurnsWhileScrolling = false
                 // The font files we ship in assets/fonts, exposed to the navigator.
                 servedAssets = listOf("fonts/.*")
 
@@ -78,7 +84,18 @@ class ReadiumReaderFragment : Fragment() {
         navigator = nav
         handle.attach(nav)
 
+        // A tap anywhere on the page shows or hides the bars. The container only watches the
+        // gesture; the navigator still receives every event.
+        (view as? TapFrameLayout)?.onTap = { handle.toggleBars() }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                nav.settings.collect { settings -> handle.appliedFontSize = settings.fontSize }
+            }
+        }
+
         watchForBlankPage(nav, handle, prefs)
+        watchScrollEnd(nav, handle, prefs)
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -116,6 +133,40 @@ class ReadiumReaderFragment : Fragment() {
     }
 
     /**
+     * Scroll mode shows one resource at a time, so the end of a section is a dead end unless
+     * something carries the reader into the next one. Watch the scroll position and, when it
+     * reaches the bottom, turn forward once. If there is nothing after it, stop asking.
+     */
+    private fun watchScrollEnd(nav: EpubNavigatorFragment, handle: ReadiumHandle, prefs: ReaderPrefs) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var atEnd = false
+                var refusals = 0
+                while (true) {
+                    delay(SCROLL_WATCH_MS)
+                    if (prefs.layoutMode != "scroll") {
+                        atEnd = false
+                        continue
+                    }
+                    val state = probeScrollEnd(nav) ?: continue
+                    if (state == 0) {
+                        atEnd = false
+                    } else if (!atEnd && refusals < MAX_REFUSALS) {
+                        atEnd = true
+                        if (!nav.goForward(true)) refusals++
+                    }
+                }
+            }
+        }
+    }
+
+    /** 1 when the visible document is scrolled to its end, 0 when it is not, null when unknown. */
+    private suspend fun probeScrollEnd(nav: EpubNavigatorFragment): Int? = runCatching {
+        val raw = nav.evaluateJavascript(SCROLL_PROBE) ?: return@runCatching null
+        raw.trim().trim('"').toIntOrNull()?.takeIf { it == 0 || it == 1 }
+    }.getOrNull()
+
+    /**
      * Counts painted glyph boxes in the navigator, looking inside its frames. Returns the count,
      * or null when the answer is unknown (no document, no text, bridge error). Only an exact zero
      * is treated as "nothing painted".
@@ -142,6 +193,34 @@ class ReadiumReaderFragment : Fragment() {
     companion object {
         private const val ARG_BOOK_ID = "bookId"
         private const val SETTLE_MS = 3000L
+        private const val SCROLL_WATCH_MS = 600L
+        private const val MAX_REFUSALS = 3
+
+        /** Returns 1 when the visible scrolling document has reached its end, 0 when it has not. */
+        private val SCROLL_PROBE = """
+            (function () {
+              var found = null;
+              function scan(w) {
+                try {
+                  var d = w.document;
+                  if (d && d.documentElement) {
+                    var el = d.scrollingElement || d.documentElement;
+                    var sh = el.scrollHeight || 0;
+                    var ch = w.innerHeight || el.clientHeight || 0;
+                    if (sh > ch + 8) {
+                      found = { top: (w.scrollY || el.scrollTop || 0), sh: sh, ch: ch };
+                    }
+                  }
+                } catch (e) {}
+                for (var i = 0; i < w.frames.length; i++) {
+                  try { scan(w.frames[i]); } catch (e) {}
+                }
+              }
+              scan(window);
+              if (!found) return 0;
+              return (found.top + found.ch >= found.sh - 8) ? 1 : 0;
+            })()
+        """.trimIndent()
 
         /**
          * Returns the number of painted glyph rectangles found in the navigator and its frames,
@@ -186,5 +265,42 @@ class ReadiumReaderFragment : Fragment() {
             ReadiumReaderFragment().apply {
                 arguments = Bundle().apply { putString(ARG_BOOK_ID, bookId) }
             }
+    }
+}
+
+/**
+ * A container that notices a tap without taking it: the gesture is passed on to the navigator,
+ * which needs every touch for paging and scrolling.
+ */
+private class TapFrameLayout(context: Context) : FrameLayout(context) {
+
+    var onTap: (() -> Unit)? = null
+
+    private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var downAt = 0L
+    private var moved = false
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                downAt = System.currentTimeMillis()
+                moved = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) moved = true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!moved && System.currentTimeMillis() - downAt < TAP_MS) onTap?.invoke()
+            }
+        }
+        return false
+    }
+
+    private companion object {
+        const val TAP_MS = 350L
     }
 }

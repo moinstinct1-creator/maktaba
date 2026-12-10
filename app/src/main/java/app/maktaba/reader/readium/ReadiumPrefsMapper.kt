@@ -17,13 +17,18 @@ const val AMIRI = "Amiri"
  */
 fun ReaderPrefs.toEpubPreferences(): EpubPreferences = EpubPreferences(
     fontFamily = FontFamily(AMIRI),
-    fontSize = fontSize.toDouble(),
+    // Readium takes a CSS percentage (100 = 100%), not points. Our stored value keeps the
+    // reader's old scale where 20 is the normal size, so 20 -> 100%.
+    fontSize = (fontSize * 5).toDouble(),
     lineHeight = lineHeight.toDouble(),
     pageMargins = 1.2,
     paragraphSpacing = 0.6,
     textAlign = TextAlign.JUSTIFY,
     hyphens = false,
-    publisherStyles = bookStyles,
+    // Readium applies our typography (font size, line height, spacing, alignment) only in its
+    // "advanced" mode, which is switched on when publisher styles are off. The old book-styles
+    // toggle belonged to the WebView engine and is not exposed in this reader.
+    publisherStyles = false,
     columnCount = ColumnCount.AUTO,
     scroll = layoutMode == "scroll",
     verticalText = false,

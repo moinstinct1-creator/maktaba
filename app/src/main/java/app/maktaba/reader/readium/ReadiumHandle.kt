@@ -20,6 +20,13 @@ class ReadiumHandle {
     var chapter by mutableStateOf("")
     var ready by mutableStateOf(false)
 
+    /** Whether the reading chrome (bars) is on screen. Hidden while reading. */
+    var barsVisible by mutableStateOf(true)
+        private set
+
+    /** The font size the navigator actually applied, in percent. Null until it reports one. */
+    var appliedFontSize by mutableStateOf<Double?>(null)
+
     /** True when the paged view painted no glyphs and we switched to scrolling ourselves. */
     var autoFellBack by mutableStateOf(false)
         private set
@@ -42,6 +49,18 @@ class ReadiumHandle {
 
     fun goTo(entry: TocEntry) { navigator?.go(entry.link, true) }
 
+    fun showBars() {
+        barsVisible = true
+    }
+
+    fun hideBars() {
+        barsVisible = false
+    }
+
+    fun toggleBars() {
+        barsVisible = !barsVisible
+    }
+
     fun markFellBack() {
         autoFellBack = true
     }
@@ -52,5 +71,23 @@ class ReadiumHandle {
 
     fun applyPreferences(preferences: EpubPreferences) {
         navigator?.submitPreferences(preferences)
+    }
+
+    /** What the document root actually received, so a setting that does nothing can be seen. */
+    suspend fun cssState(): String? = runCatching {
+        navigator?.evaluateJavascript(CSS_PROBE)?.trim()?.trim('"')
+    }.getOrNull()
+
+    private companion object {
+        val CSS_PROBE = """
+            (function () {
+              var d = document.documentElement;
+              var s = (d && d.getAttribute('style')) || '';
+              var f = s.match(/--USER__fontSize:[^;]*/);
+              var l = s.match(/--USER__lineHeight:[^;]*/);
+              return (f ? f[0] : 'fontSize:none') + ' / ' + (l ? l[0] : 'lineHeight:none')
+                + ' / ' + (s.indexOf('readium-advanced-on') >= 0 ? 'advanced:on' : 'advanced:off');
+            })()
+        """.trimIndent()
     }
 }
