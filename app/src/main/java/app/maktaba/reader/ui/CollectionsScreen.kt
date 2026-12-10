@@ -120,7 +120,7 @@ fun CollectionsScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .background(Panel, RoundedCornerShape(14.dp))
                             .clickable { open = collection }
                             .padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,

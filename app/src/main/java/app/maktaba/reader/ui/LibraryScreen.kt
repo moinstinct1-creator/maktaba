@@ -1,5 +1,6 @@
 package app.maktaba.reader.ui
 
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -270,6 +271,7 @@ fun LibraryScreen(
                 ) {
                     Image(
                         painter = painterResource(R.drawable.lockup),
+                        colorFilter = if (MaktabaPalette.night) ColorFilter.tint(MarkInk) else null,
                         contentDescription = "المكتبة",
                         modifier = Modifier.width(150.dp),
                     )
@@ -413,6 +415,7 @@ internal fun TopBar(
         // «المكتبة» set in the lettering of his own wordmark, not in a UI typeface.
         Image(
             painter = painterResource(R.drawable.wordmark),
+            colorFilter = if (MaktabaPalette.night) ColorFilter.tint(MarkInk) else null,
             contentDescription = "المكتبة",
             modifier = Modifier.height(26.dp),
         )
@@ -553,7 +556,7 @@ private fun BookRow(
         Modifier
             .fillMaxWidth()
             .background(
-                if (selected) terracottaWash(0.16f) else CreamDeep.copy(alpha = 0.38f),
+                if (selected) terracottaWash(0.16f) else Panel,
                 RoundedCornerShape(14.dp),
             )
             .combinedClickable(onClick = onOpen, onLongClick = onLongPress)

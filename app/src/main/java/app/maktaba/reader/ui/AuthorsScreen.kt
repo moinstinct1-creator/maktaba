@@ -83,7 +83,7 @@ fun AuthorsScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .background(Panel, RoundedCornerShape(14.dp))
                             .clickable { picked = name }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,

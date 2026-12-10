@@ -484,6 +484,7 @@ private fun SettingsSheet(session: ReaderSession, prefs: ReaderPrefs, onClose: (
             Spacer(Modifier.height(10.dp))
             Text("حجم الخط: ${prefs.fontSize}", style = MaterialTheme.typography.labelMedium, color = Muted)
             Slider(
+                colors = maktabaSliderColors(),
                 value = prefs.fontSize.toFloat(),
                 onValueChange = { prefs.chooseFontSize(it.roundToInt()) },
                 onValueChangeFinished = { session.applyPrefs() },
@@ -496,6 +497,7 @@ private fun SettingsSheet(session: ReaderSession, prefs: ReaderPrefs, onClose: (
                 color = Muted,
             )
             Slider(
+                colors = maktabaSliderColors(),
                 value = prefs.lineHeight,
                 onValueChange = { prefs.chooseLineHeight(it) },
                 onValueChangeFinished = { session.applyPrefs() },

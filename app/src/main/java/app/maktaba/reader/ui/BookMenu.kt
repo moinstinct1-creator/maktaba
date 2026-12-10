@@ -93,7 +93,7 @@ fun BookMenuHost(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = CreamDeep)
+                HorizontalDivider(color = Border)
                 Spacer(Modifier.height(4.dp))
 
                 when (mode) {
@@ -157,7 +157,7 @@ fun BookMenuHost(
                             }
                         }
                         Spacer(Modifier.height(4.dp))
-                        HorizontalDivider(color = CreamDeep)
+                        HorizontalDivider(color = Border)
                         Spacer(Modifier.height(4.dp))
                         MenuRow("حذف", Icons.Outlined.DeleteOutline, tint = Accent) {
                             askingDelete = true

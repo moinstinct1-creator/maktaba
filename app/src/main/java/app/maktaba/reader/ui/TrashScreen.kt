@@ -70,7 +70,7 @@ fun TrashScreen(
                         Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
-                            .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .background(Panel, RoundedCornerShape(14.dp))
                             .combinedClickable(
                                 onClick = { windows.restore(window.id) },
                                 onLongClick = { pending = window },

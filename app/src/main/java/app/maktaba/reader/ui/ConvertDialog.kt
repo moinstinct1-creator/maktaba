@@ -115,6 +115,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
 
                 Text("حجم الخط", style = MaterialTheme.typography.bodyMedium)
                 Slider(
+                    colors = maktabaSliderColors(),
                     value = look.sizePt,
                     onValueChange = { look = look.copy(sizePt = it) },
                     valueRange = 10f..24f,
@@ -122,6 +123,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
 
                 Text("سمك الخط", style = MaterialTheme.typography.bodyMedium)
                 Slider(
+                    colors = maktabaSliderColors(),
                     value = look.weight,
                     onValueChange = { look = look.copy(weight = it) },
                     valueRange = 0.6f..2f,
@@ -146,6 +148,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
 
                 Text("الهوامش", style = MaterialTheme.typography.bodyMedium)
                 Slider(
+                    colors = maktabaSliderColors(),
                     value = look.marginPt,
                     onValueChange = { look = look.copy(marginPt = it) },
                     valueRange = 24f..96f,
@@ -153,6 +156,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
 
                 Text("تباعد الأسطر", style = MaterialTheme.typography.bodyMedium)
                 Slider(
+                    colors = maktabaSliderColors(),
                     value = look.lineSpacing,
                     onValueChange = { look = look.copy(lineSpacing = it) },
                     valueRange = 1.2f..2.4f,

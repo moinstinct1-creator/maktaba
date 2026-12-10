@@ -61,6 +61,7 @@ import app.maktaba.reader.ui.Accent
 import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.ui.Cream
 import app.maktaba.reader.ui.CreamDeep
+import app.maktaba.reader.ui.MaktabaPalette
 import app.maktaba.reader.ui.Soft
 import app.maktaba.reader.ui.Terracotta
 import kotlinx.coroutines.Dispatchers
@@ -100,7 +101,7 @@ fun PdfReaderScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color(0xFF2A2A2A))
+                .background(if (MaktabaPalette.night) Cream else Color(0xFF2A2A2A))
                 .safeDrawingPadding(),
         ) {
             Text(
@@ -313,7 +314,7 @@ fun PdfReaderScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF2A2A2A))
+            .background(if (MaktabaPalette.night) Cream else Color(0xFF2A2A2A))
             // In full screen the page uses the whole screen, camera cutout and curved edges
             // included; otherwise it keeps the safe area.
             .then(if (prefs.fullscreen) Modifier else Modifier.safeDrawingPadding())

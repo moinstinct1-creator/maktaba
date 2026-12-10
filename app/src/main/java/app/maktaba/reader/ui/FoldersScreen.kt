@@ -201,7 +201,7 @@ private fun FolderRow(
         Modifier
             .fillMaxWidth()
             .padding(start = (depth * 16).dp, top = 2.dp, bottom = 2.dp)
-            .background(CreamDeep.copy(alpha = 0.40f), RoundedCornerShape(12.dp))
+            .background(Panel, RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onToggle, onLongClick = { onLongPress?.invoke() })
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

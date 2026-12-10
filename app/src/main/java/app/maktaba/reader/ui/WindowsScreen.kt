@@ -146,7 +146,7 @@ private fun WindowRow(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .background(Panel, RoundedCornerShape(14.dp))
             .combinedClickable(onClick = { onCheckedChange(!checked) }, onLongClick = onLongPress)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

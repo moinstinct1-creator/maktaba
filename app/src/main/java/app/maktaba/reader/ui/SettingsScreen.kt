@@ -136,7 +136,7 @@ fun SettingsScreen(
                     Modifier
                         .fillMaxWidth()
                         .padding(top = 10.dp)
-                        .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .background(Panel, RoundedCornerShape(14.dp))
                         .clickable { zonesOpen = true }
                         .padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -184,7 +184,7 @@ fun SettingsScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(CreamDeep.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .background(Panel, RoundedCornerShape(14.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
                 // These are the page's own settings, not something changed mid-sentence; the panel
@@ -256,7 +256,7 @@ fun SettingsScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .background(Panel, RoundedCornerShape(14.dp))
                     .clickable { fontsOpen = true }
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -268,7 +268,7 @@ fun SettingsScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .background(Panel, RoundedCornerShape(14.dp))
                     .clickable { onPlugins() }
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -366,7 +366,7 @@ private fun ZoneCard(zone: TouchZone, zones: ZonePrefs) {
     Column(
         Modifier
             .fillMaxWidth()
-            .background(CreamDeep.copy(alpha = 0.40f), RoundedCornerShape(14.dp))
+            .background(Panel, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Text(zone.label, fontSize = 16.sp, color = Charcoal)
@@ -380,7 +380,7 @@ private fun ZoneCard(zone: TouchZone, zones: ZonePrefs) {
                         color = if (zone.action == action) Cream else Charcoal,
                         modifier = Modifier
                             .background(
-                                if (zone.action == action) Terracotta else Cream,
+                                if (zone.action == action) Accent else Panel,
                                 RoundedCornerShape(9.dp),
                             )
                             .clickable { zones.setAction(zone.id, action) }
@@ -392,12 +392,14 @@ private fun ZoneCard(zone: TouchZone, zones: ZonePrefs) {
         Spacer(Modifier.height(4.dp))
         Text("العرض: ${zone.widthPercent}٪", fontSize = 12.sp, color = Soft)
         Slider(
+            colors = maktabaSliderColors(),
             value = zone.widthPercent.toFloat(),
             onValueChange = { zones.setSize(zone.id, it.toInt(), zone.heightPercent) },
             valueRange = 5f..100f,
         )
         Text("الارتفاع: ${zone.heightPercent}٪", fontSize = 12.sp, color = Soft)
         Slider(
+            colors = maktabaSliderColors(),
             value = zone.heightPercent.toFloat(),
             onValueChange = { zones.setSize(zone.id, zone.widthPercent, it.toInt()) },
             valueRange = 5f..100f,
@@ -416,7 +418,7 @@ private fun AppearanceRow(value: String, onPick: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .background(Panel, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -451,7 +453,7 @@ private fun SwitchRow(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .background(Panel, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.End,

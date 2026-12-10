@@ -156,7 +156,7 @@ private fun FontManagerRow(label: String, action: String, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
-            .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .background(Panel, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

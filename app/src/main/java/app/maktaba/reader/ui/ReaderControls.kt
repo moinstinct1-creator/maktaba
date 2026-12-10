@@ -1,6 +1,7 @@
 package app.maktaba.reader.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ fun ReaderGroup(title: String) {
 fun FontSizeControl(prefs: ReaderPrefs, appliedPercent: Int?, onChange: () -> Unit) {
     Text("حجم الخط", style = MaterialTheme.typography.bodyMedium)
     Slider(
+        colors = maktabaSliderColors(),
         value = prefs.fontSize.toFloat(),
         onValueChange = { value ->
             prefs.chooseFontSize(value.toInt())
@@ -69,6 +71,7 @@ fun FontSizeControl(prefs: ReaderPrefs, appliedPercent: Int?, onChange: () -> Un
 fun LineSpacingControl(prefs: ReaderPrefs, onChange: () -> Unit) {
     Text("تباعد الأسطر", style = MaterialTheme.typography.bodyMedium)
     Slider(
+        colors = maktabaSliderColors(),
         value = prefs.lineHeight,
         onValueChange = { value ->
             prefs.chooseLineHeight(value)
@@ -82,6 +85,7 @@ fun LineSpacingControl(prefs: ReaderPrefs, onChange: () -> Unit) {
 fun FontWeightControl(prefs: ReaderPrefs, onChange: () -> Unit) {
     Text("سمك الخط", style = MaterialTheme.typography.bodyMedium)
     Slider(
+        colors = maktabaSliderColors(),
         value = prefs.fontWeight,
         onValueChange = { value ->
             prefs.chooseFontWeight(value)
@@ -191,6 +195,7 @@ fun TextAlignControl(prefs: ReaderPrefs, onChange: () -> Unit) {
 fun MarginsControl(prefs: ReaderPrefs, onChange: () -> Unit) {
     Text("الهوامش", style = MaterialTheme.typography.bodyMedium)
     Slider(
+        colors = maktabaSliderColors(),
         value = prefs.pageMargins,
         onValueChange = { value ->
             prefs.choosePageMargins(value)
@@ -272,11 +277,9 @@ fun ChoiceField(
             Text(
                 shown,
                 style = MaterialTheme.typography.bodyMedium,
+                color = Charcoal,
                 modifier = Modifier
-                    .background(
-                        if (open) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surface,
-                    )
+                    .background(if (open) Panel else CreamDeep, RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
@@ -313,12 +316,16 @@ private fun ChoiceList(
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
+                        // A cell he can read: a surface of its own with the app's ink on it, and
+                        // the chosen one in his terracotta with the ground's colour, which turns
+                        // with the palette instead of staying black.
+                        color = if (current == value) Cream else Charcoal,
                         modifier = Modifier
                             .weight(1f)
                             .clickable { onPick(value) }
                             .background(
-                                if (current == value) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surface,
+                                if (current == value) Accent else Panel,
+                                RoundedCornerShape(10.dp),
                             )
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                     )

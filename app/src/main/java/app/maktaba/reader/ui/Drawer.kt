@@ -1,5 +1,6 @@
 package app.maktaba.reader.ui
 
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,6 +60,9 @@ fun MaktabaDrawer(
         // line under it, taken from his artwork rather than retyped.
         Image(
             painter = painterResource(R.drawable.lockup),
+            // At night his artwork's own brown sits on his brown ground at 1.07:1. The same shapes
+            // are drawn in beige instead; by day the artwork is untouched.
+            colorFilter = if (MaktabaPalette.night) ColorFilter.tint(MarkInk) else null,
             contentDescription = "المكتبة، تطبيق القراءة",
             modifier = Modifier
                 .width(150.dp)
@@ -77,7 +81,7 @@ fun MaktabaDrawer(
             }
         }
 
-        HorizontalDivider(color = CreamDeep, thickness = 1.dp)
+        HorizontalDivider(color = Border, thickness = 1.dp)
         DrawerRow("الإعدادات", Icons.Outlined.Settings, false, onSettings)
         Spacer(Modifier.height(18.dp))
     }

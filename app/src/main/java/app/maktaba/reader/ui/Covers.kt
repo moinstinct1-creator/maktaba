@@ -93,7 +93,7 @@ fun Cover(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .border(1.dp, CreamDeep, RoundedCornerShape(3.dp))
+                    .border(1.dp, Border, RoundedCornerShape(3.dp))
                     .padding(horizontal = 9.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
