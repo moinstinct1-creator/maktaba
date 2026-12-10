@@ -36,6 +36,7 @@ import app.maktaba.reader.ui.BookMenuHost
 import app.maktaba.reader.ui.CollectionsScreen
 import app.maktaba.reader.ui.WindowsScreen
 import app.maktaba.reader.ui.FoldersScreen
+import app.maktaba.reader.ui.FormatsScreen
 import app.maktaba.reader.ui.SettingsScreen
 import app.maktaba.reader.ui.ZonePrefs
 import app.maktaba.reader.ui.TrashScreen
@@ -298,6 +299,16 @@ private fun App(
                     windowId == "trash" -> {
                         BackHandler { windowId = null }
                         TrashScreen(windows, onMenu = openDrawer)
+                    }
+                    windowId == "formats" -> {
+                        BackHandler { windowId = null }
+                        FormatsScreen(
+                            library = library,
+                            onOpen = { openBook = it },
+                            onLongPress = { bookMenu = it },
+                            onMenu = openDrawer,
+                        )
+                        BookMenuHost(library, bookMenu) { bookMenu = null }
                     }
                     windowId == "settings" -> {
                         BackHandler { windowId = null }
