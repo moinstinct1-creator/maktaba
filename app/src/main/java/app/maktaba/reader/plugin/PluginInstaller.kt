@@ -35,7 +35,7 @@ object PluginInstaller {
 
             ZipFile(temp).use { zip ->
                 val manifestEntry = zip.getEntry("plugin.json")
-                    ?: return Result.failure(IllegalArgumentException("الملف مش إضافة: مفيش plugin.json"))
+                    ?: return Result.failure(IllegalArgumentException("الملف ليس إضافة: لا يوجد plugin.json"))
                 val manifest = zip.getInputStream(manifestEntry).use { it.readBytes().toString(Charsets.UTF_8) }
                 val json = JSONObject(manifest)
 
@@ -44,11 +44,11 @@ object PluginInstaller {
                     return Result.failure(IllegalArgumentException("معرّف الإضافة غير صالح"))
                 }
                 if (json.optInt("api", 0) != API_VERSION) {
-                    return Result.failure(IllegalArgumentException("الإضافة دي لنسخة تانية من البرنامج"))
+                    return Result.failure(IllegalArgumentException("هذه الإضافة لنسخة أخرى من البرنامج"))
                 }
                 val entry = json.optString("entry", "main.js")
                 if (zip.getEntry(entry) == null) {
-                    return Result.failure(IllegalArgumentException("ملف التشغيل $entry مش موجود"))
+                    return Result.failure(IllegalArgumentException("ملف التشغيل $entry غير موجود"))
                 }
 
                 val declared = json.optJSONArray("capabilities")

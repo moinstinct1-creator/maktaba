@@ -251,7 +251,7 @@ fun ReaderScreen(
                                 // nothing to do: the text is on screen anyway
                             }
                         }) { Text("انسخ التفاصيل", color = Color.White) }
-                        TextButton(onClick = onClose) { Text("اقفل", color = Color.White) }
+                        TextButton(onClick = onClose) { Text("إغلاق", color = Color.White) }
                     }
                 }
             }
@@ -333,17 +333,15 @@ private fun BottomBar(session: ReaderSession, onSettings: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                // Only when the two numbers agree; the engine sometimes reports a
-                // position where a page number belongs, and "6309 / 1" helps nobody.
-                if (session.total in 1..5000 && session.page in 1..session.total)
-                    "${session.page} / ${session.total}" else "",
+                // Pages of the section on screen. The engine's own "location"
+                // numbers are 1024-character blocks, not pages.
+                if (session.page in 1..session.total && session.total > 1)
+                    "صفحة ${session.page} من ${session.total}" else "",
                 style = MaterialTheme.typography.labelMedium,
                 color = Muted,
-                // Latin order: an RTL paragraph would render this as "249 / 1".
-                textDirection = TextDirection.Ltr,
             )
             IconButton(onClick = { session.turnPage(next = false) }) {
-                Icon(Icons.Filled.ChevronLeft, contentDescription = "الصفحة اللي فاتت", tint = Ink)
+                Icon(Icons.Filled.ChevronLeft, contentDescription = "الصفحة السابقة", tint = Ink)
             }
             Spacer(Modifier.width(4.dp))
             Box(Modifier.weight(1f)) {
@@ -356,7 +354,7 @@ private fun BottomBar(session: ReaderSession, onSettings: () -> Unit) {
                 color = Muted,
             )
             IconButton(onClick = { session.turnPage(next = true) }) {
-                Icon(Icons.Filled.ChevronRight, contentDescription = "الصفحة اللي جاية", tint = Ink)
+                Icon(Icons.Filled.ChevronRight, contentDescription = "الصفحة التالية", tint = Ink)
             }
             IconButton(onClick = onSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = "الإعدادات", tint = Ink)
@@ -384,11 +382,11 @@ private fun TocSheet(session: ReaderSession, onClose: () -> Unit) {
                     color = Ink,
                 )
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onClose) { Text("اقفل") }
+                TextButton(onClick = onClose) { Text("إغلاق") }
             }
             if (session.toc.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("الكتاب ده مفيش فيه فهرس", color = Muted)
+                    Text("لا فهرس في هذا الكتاب", color = Muted)
                 }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
@@ -443,7 +441,7 @@ private fun SettingsSheet(session: ReaderSession, prefs: ReaderPrefs, onClose: (
                 modifier = Modifier.padding(bottom = 8.dp),
             )
             ChoiceRow(
-                label = "وضع الرسم",
+                label = "وضع التصيير",
                 options = listOf("hw" to "عادي", "sw" to "بديل"),
                 selected = prefs.renderMode,
                 onSelect = { prefs.chooseRenderMode(it); session.applyRenderMode() },

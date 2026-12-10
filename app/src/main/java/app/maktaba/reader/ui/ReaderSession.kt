@@ -40,7 +40,7 @@ class ReaderSession(
     var total by mutableStateOf(0)
     var rtl by mutableStateOf(true)
     var failure by mutableStateOf<String?>(null)
-    var status by mutableStateOf("بنفتح الصفحة")
+    var status by mutableStateOf("تُفتح الصفحة")
     var framePath by mutableStateOf("-")
     var pageProbe by mutableStateOf("-")
     var panel by mutableStateOf<PluginPanel?>(null)
@@ -61,7 +61,7 @@ class ReaderSession(
     suspend fun load() {
         val found = library.book(bookId)
         if (found == null) {
-            failure = "الكتاب مش موجود في المكتبة"
+            failure = "الكتاب ليس في المكتبة"
             return
         }
         book = found
@@ -73,12 +73,12 @@ class ReaderSession(
         library.touch(bookId)
         val file = library.bookFile(found)
         if (!file.isFile || file.length() < 1024L) {
-            failure = "ملف الكتاب مش موجود على التليفون. امسحه من المكتبة وضيفه تاني."
+            failure = "ملف الكتاب ليس على الهاتف. احذفه من المكتبة ثم أضفه مرة أخرى."
             library.note("open: missing file ${found.fileName} len=${file.length()}")
             return
         }
         loaded = true
-        status = "الصفحة بتفتح"
+        status = "تُفتح الصفحة"
         library.note("open: ${found.fileName} ${file.length()} bytes")
         // The page may have finished before the book lookup did.
         if (pageFinished) openInPage()
@@ -97,7 +97,7 @@ class ReaderSession(
         pageFinished = false
         openSent = false
         ready = false
-        status = "الصفحة بتفتح"
+        status = "تُفتح الصفحة"
     }
 
     fun onPageStarted(url: String) {
@@ -212,7 +212,7 @@ class ReaderSession(
         failure = if (value != null && value.contains("undefined")) {
             engineFailure()
         } else {
-            "الكتاب ما فتحش. اقفل الصفحة وافتحه تاني."
+            "لم يُفتح الكتاب. أغلق الصفحة ثم افتحه مرة أخرى."
         }
         library.note("watchdog: ${failure}")
     }
@@ -245,7 +245,7 @@ class ReaderSession(
     private fun engineFailure(): String {
         val detail = (lastConsole ?: "").trim().take(180)
         val engine = "WebView " + webViewVersion()
-        val base = "محرّك القراءة ما اشتغلش على التليفون."
+        val base = "لم يعمل محرّك القراءة على الهاتف."
         val tail = if (detail.isEmpty()) engine else "$engine\n$detail"
         return "$base\n$tail"
     }
@@ -293,15 +293,15 @@ class ReaderSession(
         openInPage()
     }
 
-    private fun onProgress(cfi: String, value: Float, current: Int, all: Int, isRtl: Boolean) {
+    private fun onProgress(cfi: String, value: Float, pageInSection: Int, pagesInSection: Int, isRtl: Boolean) {
         fraction = value
-        page = current
-        total = all
+        page = pageInSection
+        total = pagesInSection
         rtl = isRtl
         saveJob?.cancel()
         saveJob = scope.launch {
             delay(700)
-            library.saveProgress(bookId, cfi, value, current, all)
+            library.saveProgress(bookId, cfi, value, pageInSection, pagesInSection)
         }
     }
 
@@ -311,7 +311,7 @@ class ReaderSession(
         override fun onReady(title: String, author: String, toc: String) {
             this@ReaderSession.ready = true
             this@ReaderSession.failure = null
-            this@ReaderSession.status = "الكتاب اتفتح"
+            this@ReaderSession.status = "فُتح الكتاب"
             if (title.isNotBlank()) this@ReaderSession.title = title
             this@ReaderSession.toc = parseToc(toc)
             library.note("ready: ${this@ReaderSession.title}")
@@ -332,7 +332,7 @@ class ReaderSession(
             // What he sees while it loads, in plain words, without pressing anything.
             if (message.startsWith("frame: ")) {
                 framePath = when {
-                    message.contains("src") -> "عادي"
+                    message.contains("src") -> "العادي"
                     message.contains("srcdoc") -> "بديل srcdoc"
                     message.contains("write") -> "كتابة مباشرة"
                     else -> message
@@ -340,14 +340,14 @@ class ReaderSession(
             }
             if (message.startsWith("page: ")) pageProbe = message.removePrefix("page: ")
             status = when {
-                message.startsWith("frame: src") -> "الصفحة بتفتح - المسار العادي"
-                message.startsWith("frame: srcdoc") -> "الصفحة بتفتح - مسار بديل"
-                message.startsWith("frame: write") -> "الصفحة بتفتح - كتابة مباشرة"
-                message == "read:start" -> "بنقرا الكتاب"
-                message == "read:done" -> "الكتاب اتقرا، بنجهّز الصفحات"
-                message == "view:open" -> "بنفتح صفحات الكتاب"
-                message == "view:opened" -> "الصفحات اتفتحت، بنرتّبها"
-                message == "view:init" -> "بنحسب الصفحة الأولى"
+                message.startsWith("frame: src") -> "تُفتح الصفحة، والمسار عادي"
+                message.startsWith("frame: srcdoc") -> "تُفتح الصفحة، والمسار بديل"
+                message.startsWith("frame: write") -> "تُفتح الصفحة، والكتابة مباشرة"
+                message == "read:start" -> "يُقرأ الكتاب"
+                message == "read:done" -> "قُرئ الكتاب، وتُجهَّز الصفحات"
+                message == "view:open" -> "تُفتح صفحات الكتاب"
+                message == "view:opened" -> "فُتحت الصفحات، وتُرتب"
+                message == "view:init" -> "تُحسب الصفحة الأولى"
                 message == "view:inited" -> "الصفحة الأولى جاهزة"
                 else -> status
             }

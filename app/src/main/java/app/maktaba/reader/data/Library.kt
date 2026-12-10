@@ -63,7 +63,7 @@ class Library(private val context: Context) {
             if (input == null) {
                 file.delete()
                 return@withContext Result.failure(
-                    ImportError("مش قادر أفتح الملف ده. جرّب تختاره من مدير الملفات.")
+                    ImportError("تعذّر فتح هذا الملف. اختره من مدير الملفات.")
                 )
             }
             input.use { source ->
@@ -72,13 +72,13 @@ class Library(private val context: Context) {
 
             if (file.length() < 1024L) {
                 file.delete()
-                return@withContext Result.failure(ImportError("الملف فاضي أو مش كتاب."))
+                return@withContext Result.failure(ImportError("الملف فارغ أو ليس كتابًا."))
             }
 
             if (!EpubParser.isEpub(file)) {
                 file.delete()
                 return@withContext Result.failure(
-                    ImportError("مش كتاب EPUB. المكتبة بتفتح كتب EPUB بس.")
+                    ImportError("ليس كتاب EPUB. المكتبة تفتح كتب EPUB فقط.")
                 )
             }
 
@@ -107,7 +107,7 @@ class Library(private val context: Context) {
             Result.failure(e)
         } catch (e: Exception) {
             file.delete()
-            Result.failure(ImportError("حصلت مشكلة وأنا بنسخ الملف. جرّب تاني."))
+            Result.failure(ImportError("تعذّر نسخ الملف. حاول مرة أخرى."))
         }
     }
 

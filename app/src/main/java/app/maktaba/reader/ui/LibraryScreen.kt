@@ -82,10 +82,10 @@ fun LibraryScreen(
                 }
             }
             message = when {
-                done == 1 && bad.isEmpty() -> "تمّت إضافة الكتاب"
-                done > 1 && bad.isEmpty() -> "تمّت إضافة $done كتب"
-                done == 1 -> "تمّت إضافة كتاب، وفيه ملف مفتحش"
-                done > 1 -> "تمّت إضافة $done كتب، وفيه ملفات مفتحتش"
+                done == 1 && bad.isEmpty() -> "أُضيف الكتاب"
+                done > 1 && bad.isEmpty() -> "أُضيف $done كتب"
+                done == 1 -> "أُضيف كتاب، وتعذّر فتح ملف"
+                done > 1 -> "أُضيف $done كتب، وتعذّر فتح ملفات"
                 else -> null
             }
             rejected = bad
@@ -151,12 +151,12 @@ fun LibraryScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(horizontal = 32.dp),
                 ) {
-                    Text("مفيش كتب لسه", style = MaterialTheme.typography.titleMedium, color = Ink)
+                    Text("لا كتب في المكتبة بعد", style = MaterialTheme.typography.titleMedium, color = Ink)
                     Spacer(Modifier.height(8.dp))
-                    Text("اضغط + واختار ملف EPUB من تليفونك", color = Muted)
+                    Text("اضغط + واختر ملف EPUB من هاتفك", color = Muted)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "أو من مدير الملفات: اضغط على الكتاب واختار «افتح بـ» ← المكتبة",
+                        "أو من مدير الملفات: اضغط الكتاب واختر «فتح باستخدام» ← المكتبة",
                         color = Muted,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -189,8 +189,8 @@ fun LibraryScreen(
     pendingDelete?.let { book ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("تحذف الكتاب؟") },
-            text = { Text("«${book.title}» هيتشال من المكتبة، والملف اللي جوّه البرنامج هيتمسح.") },
+            title = { Text("أتحذف الكتاب؟") },
+            text = { Text("يُزال «${book.title}» من المكتبة، ويُحذف ملفه من البرنامج.") },
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch { library.delete(book) }
@@ -198,7 +198,7 @@ fun LibraryScreen(
                 }) { Text("احذف") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("سيبها") }
+                TextButton(onClick = { pendingDelete = null }) { Text("إلغاء") }
             },
         )
     }
@@ -247,7 +247,7 @@ private fun ImportProblems(
                 Spacer(Modifier.height(8.dp))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("تمام") }
+                TextButton(onClick = onDismiss) { Text("حسنًا") }
             }
         }
     }
@@ -274,7 +274,7 @@ private fun ContinueCard(book: Book, onOpen: (String) -> Unit) {
         )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text("كمّل قراءة", style = MaterialTheme.typography.labelSmall, color = Muted)
+            Text("متابعة القراءة", style = MaterialTheme.typography.labelSmall, color = Muted)
             Text(
                 book.title,
                 style = MaterialTheme.typography.titleMedium,

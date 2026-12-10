@@ -145,12 +145,21 @@ const onRelocate = e => {
     const detail = e.detail || {}
     const location = detail.location || {}
     if (detail.cfi) state.cfi = detail.cfi
+    // Pages, not locations. `location` counts 1024-character blocks, which is why
+    // the counter read "1 / 249" for a short novel. The renderer knows the pages
+    // of the section on screen, and `fraction` is the place in the whole book.
+    let page = 0
+    let pages = 0
+    try {
+        page = Number(state.view?.renderer?.page || 0)
+        pages = Number(state.view?.renderer?.pages || 0)
+    } catch (e) { /* only the counter is lost */ }
     post(
         'progress',
         String(detail.cfi || ''),
         Number(detail.fraction || 0),
-        Number(location.current || 0),
-        Number(location.total || 0),
+        page,
+        pages,
         state.rtl ? 1 : 0,
     )
     // What is actually on the page: if the text is there but the picture is not,

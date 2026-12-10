@@ -50,8 +50,8 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
             scope.launch {
                 val result = library.installPlugin(uri)
                 message = result.fold(
-                    onSuccess = { "تمّت إضافة ${it.name}" },
-                    onFailure = { it.message ?: "تعذّرت إضافة الإضافة" },
+                    onSuccess = { "أُضيفت ${it.name}" },
+                    onFailure = { it.message ?: "لم تُضَف الإضافة" },
                 )
             }
         }
@@ -81,8 +81,8 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
         }
 
         Text(
-            "الإضافة ملف واحد بتنزّله من برّه وتفتحه من هنا. كل إضافة بتقول إيه اللي عايزة توصله، " +
-                "وإنت اللي بتشغّلها أو تقفلها. مفيش إضافة بتشوف كتبك غير بالصلاحيات اللي بتوافق عليها.",
+            "الإضافة ملف واحد تنزّله من خارج البرنامج وتفتحه من هنا. وكل إضافة تُبيّن ما تريد " +
+                "الوصول إليه، وأنت تشغّلها أو تُغلقها. ولا إضافة ترى كتبك إلا بالصلاحيات التي توافق عليها.",
             Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
             style = MaterialTheme.typography.bodySmall,
             color = Muted,
@@ -103,9 +103,9 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("مفيش إضافات مركّبة", style = MaterialTheme.typography.titleMedium, color = Ink)
+                Text("لا إضافات مركّبة", style = MaterialTheme.typography.titleMedium, color = Ink)
                 Spacer(Modifier.height(6.dp))
-                Text("لمّا تنزّل إضافة، اضغط «أضف إضافة» واختار الملف", color = Muted)
+                Text("إذا نزّلت إضافة، فاضغط «أضف إضافة» واختر الملف", color = Muted)
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -118,7 +118,7 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
                         onRemove = {
                             scope.launch {
                                 library.removePlugin(plugin.id)
-                                message = "اتشالت ${plugin.name}"
+                                message = "أُزيلت ${plugin.name}"
                             }
                         },
                     )
@@ -156,7 +156,7 @@ private fun PluginRow(plugin: Plugin, onToggle: (Boolean) -> Unit, onRemove: () 
                 )
             }
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = onRemove) { Text("شيلها", color = Color0) }
+                TextButton(onClick = onRemove) { Text("أزلها", color = Color0) }
             }
         }
     }
