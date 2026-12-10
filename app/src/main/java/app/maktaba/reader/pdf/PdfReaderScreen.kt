@@ -85,7 +85,7 @@ fun PdfReaderScreen(
     // only what a page image can obey: the direction pages turn, whether they turn with movement,
     // the size lock, and the full screen. It reads the same saved values the book reader does.
     val rtl = app.maktaba.reader.ui.isRightToLeft(prefs.direction)
-    val vertical = prefs.layoutMode == "scroll"
+    val vertical = prefs.pdfVertical
     val scope = rememberCoroutineScope()
     var book by remember(bookId) { mutableStateOf<Book?>(null) }
     LaunchedEffect(bookId) {
@@ -223,13 +223,16 @@ fun PdfReaderScreen(
         }
     }
 
+    LaunchedEffect(page) {
+        // A page turn under the lock keeps the size he is reading at and centres the new page. The
+        // size is never re-applied by a re-measure: that is what threw the page back to fitted
+        // whenever the bars came and went.
+        if (locked && lockedZoom > 1f) zoom = lockedZoom
+        panX = 0f
+        panY = 0f
+    }
+
     LaunchedEffect(page, viewWidth) {
-        // A page turn under the lock keeps the size and centres the new page.
-        if (locked) {
-            zoom = lockedZoom
-            panX = 0f
-            panY = 0f
-        }
         if (renderer != null) render(page)
         if (pages > 0) {
             library.saveProgress(
@@ -260,7 +263,9 @@ fun PdfReaderScreen(
                         subtitle = "يثبّت حجم الصفحة وهي تُقلَّب",
                         checked = locked,
                     ) { on ->
-                        if (on) lockedZoom = zoom
+                        // The size held is the one he is looking at when the lock is switched on; if
+                        // the page is still fitted, the first pinch decides it.
+                        if (on && zoom > 1f) lockedZoom = zoom
                         locked = on
                     }
                     PageSettingRow(
@@ -268,6 +273,11 @@ fun PdfReaderScreen(
                         subtitle = "تنتقل الصفحة بحركة لا فجأة",
                         checked = prefs.animatedTurns,
                     ) { prefs.chooseAnimatedTurns(it) }
+                    PageSettingRow(
+                        title = "التمرير الرأسي",
+                        subtitle = "تتحرّك الصفحة صعودًا ونزولًا، وتُقلَّب عند آخرها",
+                        checked = prefs.pdfVertical,
+                    ) { prefs.choosePdfVertical(it) }
                     PageSettingRow(
                         title = "ملء الشاشة",
                         subtitle = "تشغل الصفحة الشاشة كلها",
@@ -346,6 +356,7 @@ fun PdfReaderScreen(
                                     panY = 0f
                                 } else {
                                     zoom = next
+                                    if (locked) lockedZoom = next
                                     panX += pan.x
                                     panY += pan.y
                                 }
@@ -381,20 +392,55 @@ fun PdfReaderScreen(
                     // One finger: it moves the page while it is larger than the screen, and turns
                     // it when it is not. Under the lock the size is kept, so a sideways drag still
                     // turns and an up-and-down drag still scrolls the page he is looking at.
-                    .pointerInput(zoom, rtl, locked, vertical) {
+                    .pointerInput(zoom, rtl, locked, vertical, page) {
                         var travelledX = 0f
                         var travelledY = 0f
+                        var past = 0f
                         detectDragGestures(
                             onDragStart = {
                                 travelledX = 0f
                                 travelledY = 0f
+                                past = 0f
                             },
                             onDragEnd = {
                                 val threshold = 56.dp.toPx()
                                 val sideways = kotlin.math.abs(travelledX) > threshold &&
                                     kotlin.math.abs(travelledX) > kotlin.math.abs(travelledY)
-                                val canTurn = !vertical && sideways && (locked || zoom <= 1f)
-                                if (canTurn) {
+                                val upright = kotlin.math.abs(travelledY) > threshold &&
+                                    kotlin.math.abs(travelledY) > kotlin.math.abs(travelledX)
+                                if (vertical) {
+                                    // Up and down: the page moves under his finger while it is larger
+                                    // than the screen, and it turns when he keeps pulling past its
+                                    // end. The new page starts where the pull was heading — the top
+                                    // when he pulled up, the bottom when he pulled down — so he can
+                                    // carry on reading the same way.
+                                    val limitY = ((zoom - 1f) * viewHeight / 2f).coerceAtLeast(0f)
+                                    when {
+                                        zoom > 1f && past < -threshold -> {
+                                            if (page < pages - 1) {
+                                                page++
+                                                panY = limitY
+                                            } else {
+                                                barsVisible = true
+                                            }
+                                        }
+                                        zoom > 1f && past > threshold -> {
+                                            if (page > 0) {
+                                                page--
+                                                panY = -limitY
+                                            } else {
+                                                barsVisible = true
+                                            }
+                                        }
+                                        zoom <= 1f && upright -> {
+                                            if (travelledY < 0) {
+                                                if (page < pages - 1) page++ else barsVisible = true
+                                            } else {
+                                                if (page > 0) page-- else barsVisible = true
+                                            }
+                                        }
+                                    }
+                                } else if (sideways && (locked || zoom <= 1f)) {
                                     turn(if (rtl) travelledX > 0 else travelledX < 0)
                                 }
                             },
@@ -402,9 +448,17 @@ fun PdfReaderScreen(
                             travelledX += dragAmount.x
                             travelledY += dragAmount.y
                             if (zoom > 1f) {
-                                panX += dragAmount.x
-                                panY += dragAmount.y
-                                clampPan()
+                                if (vertical) {
+                                    val limitY = ((zoom - 1f) * viewHeight / 2f).coerceAtLeast(0f)
+                                    val wanted = panY + dragAmount.y
+                                    val clamped = wanted.coerceIn(-limitY, limitY)
+                                    past += wanted - clamped
+                                    panY = clamped
+                                } else {
+                                    panX += dragAmount.x
+                                    panY += dragAmount.y
+                                    clampPan()
+                                }
                             }
                             change.consume()
                         }

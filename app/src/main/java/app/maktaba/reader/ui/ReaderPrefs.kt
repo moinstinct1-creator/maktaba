@@ -29,6 +29,12 @@ class ReaderPrefs(context: Context) {
         private set
     var customShift by mutableStateOf(prefs.getInt("customShift", 0))
         private set
+    /**
+     * How a page of a document turns: sideways by swipe, or up and down inside the page. Kept apart
+     * from the book reader's own mode, so a choice he makes for a PDF never changes his books.
+     */
+    var pdfVertical by mutableStateOf(prefs.getBoolean("pdfVertical", false))
+        private set
     /** The app's own appearance: "auto" follows the phone, "day" and "night" hold one palette. */
     var appNight by mutableStateOf(prefs.getString("appNight", "auto") ?: "auto")
         private set
@@ -69,6 +75,11 @@ class ReaderPrefs(context: Context) {
     fun chooseAppNight(value: String) {
         appNight = value
         prefs.edit().putString("appNight", value).apply()
+    }
+
+    fun choosePdfVertical(value: Boolean) {
+        pdfVertical = value
+        prefs.edit().putBoolean("pdfVertical", value).apply()
     }
 
     fun chooseCustomPage(value: Int) {
