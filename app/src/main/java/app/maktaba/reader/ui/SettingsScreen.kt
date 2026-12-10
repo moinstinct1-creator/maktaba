@@ -65,6 +65,12 @@ fun SettingsScreen(
     var turning by remember { mutableStateOf(false) }
     var zonesOpen by remember { mutableStateOf(false) }
     var fontsOpen by remember { mutableStateOf(false) }
+    var coloursOpen by remember { mutableStateOf(false) }
+
+    if (coloursOpen) {
+        CustomColoursScreen(prefs = prefs, onBack = { coloursOpen = false })
+        return
+    }
 
     if (fontsOpen) {
         FontsScreen(prefs = prefs, onMenu = onMenu, onBack = { fontsOpen = false })
@@ -234,6 +240,17 @@ fun SettingsScreen(
                 LineSpacingControl(prefs) {}
                 ReaderGroup("المظهر")
                 ThemeControl(prefs) {}
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .clickable { coloursOpen = true }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("ألوان القراءة", fontSize = 15.sp, color = Charcoal, modifier = Modifier.weight(1f))
+                    Text("‹", fontSize = 18.sp, color = Soft)
+                }
             }
             Spacer(Modifier.height(10.dp))
             Row(

@@ -99,5 +99,8 @@ val Charcoal: Color get() = if (MaktabaPalette.night) Color(0xFFF3E7D3) else Col
 /** The quieter ink: a second line, a hint, a count. */
 val Soft: Color get() = if (MaktabaPalette.night) Color(0xFFC0AE96) else Color(0xFF8A8175)
 
+/** A warning, kept legible on either ground: the only colour that is not his. */
+val Warn: Color get() = if (MaktabaPalette.night) Color(0xFFF0A8A0) else Color(0xFF9B2C1E)
+
 /** The read part of a book's progress bar, measured from his own library design. */
 val BookProgress: Color get() = if (MaktabaPalette.night) Color(0xFFD9A97A) else Color(0xFF5B421E)

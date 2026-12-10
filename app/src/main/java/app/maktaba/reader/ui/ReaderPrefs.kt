@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.maktaba.reader.data.FontScript
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 class ReaderPrefs(context: Context) {
 
@@ -17,6 +18,16 @@ class ReaderPrefs(context: Context) {
      * picks by hand stays picked.
      */
     var theme by mutableStateOf(prefs.getString("theme", "auto") ?: "auto")
+        private set
+    /**
+     * His own reading colours, picked by hand: the page and the writing, as ARGB. The strip below
+     * moves both of them together along lightness, so the pair he set keeps its relation.
+     */
+    var customPage by mutableStateOf(prefs.getInt("customPage", 0xFFF8F2E4.toInt()))
+        private set
+    var customText by mutableStateOf(prefs.getInt("customText", 0xFF2C2620.toInt()))
+        private set
+    var customShift by mutableStateOf(prefs.getInt("customShift", 0))
         private set
     /** The app's own appearance: "auto" follows the phone, "day" and "night" hold one palette. */
     var appNight by mutableStateOf(prefs.getString("appNight", "auto") ?: "auto")
@@ -58,6 +69,21 @@ class ReaderPrefs(context: Context) {
     fun chooseAppNight(value: String) {
         appNight = value
         prefs.edit().putString("appNight", value).apply()
+    }
+
+    fun chooseCustomPage(value: Int) {
+        customPage = value
+        prefs.edit().putInt("customPage", value).apply()
+    }
+
+    fun chooseCustomText(value: Int) {
+        customText = value
+        prefs.edit().putInt("customText", value).apply()
+    }
+
+    fun chooseCustomShift(value: Int) {
+        customShift = value.coerceIn(-SHIFT_LIMIT, SHIFT_LIMIT)
+        prefs.edit().putInt("customShift", customShift).apply()
     }
 
     fun chooseTheme(value: String) {
@@ -214,3 +240,82 @@ fun ReaderPrefs.readerTheme(): String = when (theme) {
     "auto" -> if (MaktabaPalette.night) "night" else "day"
     else -> theme
 }
+
+/** How far the strip can move a colour either way, in percent of lightness. */
+const val SHIFT_LIMIT = 30
+
+/** His colour with its lightness moved and its hue and saturation kept exactly as he picked them. */
+fun shiftedColour(argb: Int, percent: Int): Int {
+    if (percent == 0) return argb
+    val hsl = toHsl(argb)
+    return fromHsl(hsl[0], hsl[1], (hsl[2] + percent / 100f).coerceIn(0f, 1f))
+}
+
+/** Red, green and blue as hue, saturation and lightness. Written out here so the shift does not
+ *  depend on a platform call that is not available on every phone he may carry. */
+private fun toHsl(argb: Int): FloatArray {
+    val r = ((argb shr 16) and 0xFF) / 255f
+    val g = ((argb shr 8) and 0xFF) / 255f
+    val b = (argb and 0xFF) / 255f
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val l = (max + min) / 2f
+    if (max == min) return floatArrayOf(0f, 0f, l)
+    val d = max - min
+    val s = if (l > 0.5f) d / (2f - max - min) else d / (max + min)
+    val h = when (max) {
+        r -> (g - b) / d + if (g < b) 6f else 0f
+        g -> (b - r) / d + 2f
+        else -> (r - g) / d + 4f
+    } * 60f
+    return floatArrayOf(h, s, l)
+}
+
+private fun fromHsl(hue: Float, saturation: Float, lightness: Float): Int {
+    fun part(p: Float, q: Float, t0: Float): Float {
+        var t = t0
+        if (t < 0f) t += 1f
+        if (t > 1f) t -= 1f
+        return when {
+            t < 1f / 6f -> p + (q - p) * 6f * t
+            t < 1f / 2f -> q
+            t < 2f / 3f -> p + (q - p) * (2f / 3f - t) * 6f
+            else -> p
+        }
+    }
+    val h = hue / 360f
+    val q = if (lightness < 0.5f) lightness * (1f + saturation) else lightness + saturation - lightness * saturation
+    val p = 2f * lightness - q
+    val r = (part(p, q, h + 1f / 3f) * 255f).roundToInt().coerceIn(0, 255)
+    val g = (part(p, q, h) * 255f).roundToInt().coerceIn(0, 255)
+    val b = (part(p, q, h - 1f / 3f) * 255f).roundToInt().coerceIn(0, 255)
+    return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+}
+
+fun ReaderPrefs.customPageColour(): Int = shiftedColour(customPage, customShift)
+
+fun ReaderPrefs.customTextColour(): Int = shiftedColour(customText, customShift)
+
+/** How bright a colour is to the eye, 0 for black and 1 for white. */
+fun luminanceOf(argb: Int): Double {
+    fun channel(value: Int): Double {
+        val c = value / 255.0
+        return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+    }
+    val r = channel((argb shr 16) and 0xFF)
+    val g = channel((argb shr 8) and 0xFF)
+    val b = channel(argb and 0xFF)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/** How far apart two colours are, the way the eye feels it. 1 is invisible, 21 is black on white. */
+fun contrastRatio(a: Int, b: Int): Double {
+    val la = luminanceOf(a)
+    val lb = luminanceOf(b)
+    val hi = maxOf(la, lb)
+    val lo = minOf(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+}
+
+/** Whether a colour is dark enough that the engine should treat the page as a dark one. */
+fun isDarkColour(argb: Int): Boolean = luminanceOf(argb) < 0.35

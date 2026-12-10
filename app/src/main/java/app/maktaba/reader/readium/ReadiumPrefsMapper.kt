@@ -1,8 +1,12 @@
 package app.maktaba.reader.readium
 
 import app.maktaba.reader.ui.ReaderPrefs
+import app.maktaba.reader.ui.customPageColour
+import app.maktaba.reader.ui.customTextColour
+import app.maktaba.reader.ui.isDarkColour
 import app.maktaba.reader.ui.readerTheme
 import org.readium.r2.navigator.epub.EpubPreferences
+import org.readium.r2.navigator.preferences.Color
 import org.readium.r2.navigator.preferences.ColumnCount
 import org.readium.r2.navigator.preferences.FontFamily
 import org.readium.r2.navigator.preferences.TextAlign
@@ -64,8 +68,16 @@ fun ReaderPrefs.toEpubPreferences(): EpubPreferences = EpubPreferences(
     theme = when (readerTheme()) {
         "night" -> Theme.DARK
         "sepia" -> Theme.SEPIA
+        // His own page: the engine is told which of its two appearances is nearer, only so that the
+        // small things it colours itself (a link, an image filter) are not jarring; the page and the
+        // writing themselves come from the two colours below, which he picked.
+        "custom" -> if (isDarkColour(customPageColour())) Theme.DARK else Theme.LIGHT
         else -> Theme.LIGHT
     },
+    // The engine takes a page colour and a writing colour of its own; they are applied to the page
+    // itself, so the bands around the page can use the very same numbers.
+    backgroundColor = if (readerTheme() == "custom") Color(customPageColour()) else null,
+    textColor = if (readerTheme() == "custom") Color(customTextColour()) else null,
     readingProgression = when (direction) {
         "rtl" -> ReadingProgression.RTL
         "ltr" -> ReadingProgression.LTR

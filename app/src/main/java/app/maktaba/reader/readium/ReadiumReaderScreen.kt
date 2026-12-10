@@ -62,7 +62,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.commit
@@ -72,6 +75,8 @@ import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
 import org.readium.r2.navigator.preferences.Theme
 import app.maktaba.reader.ui.Accent
+import app.maktaba.reader.ui.CustomColoursScreen
+import app.maktaba.reader.ui.customPageColour
 import app.maktaba.reader.ui.MaktabaPalette
 import app.maktaba.reader.ui.readerTheme
 import app.maktaba.reader.ui.Charcoal
@@ -138,11 +143,13 @@ fun ReadiumReaderScreen(
     var marksOpen by remember { mutableStateOf(false) }
     var goToPageOpen by remember { mutableStateOf(false) }
     var markNote by remember { mutableStateOf<String?>(null) }
+    var coloursOpen by remember { mutableStateOf(false) }
 
     // One place where a change becomes a command to the engine, whichever surface wrote the value.
     val apply: () -> Unit = { handle.applyPreferences(prefs.toEpubPreferences()) }
     val prefsKey = listOf(
         prefs.layoutMode, prefs.fontSize, prefs.lineHeight, prefs.theme, MaktabaPalette.night,
+        prefs.customPage, prefs.customText, prefs.customShift,
         prefs.direction, prefs.fontWeight, prefs.fontArabic, prefs.fontLatin, prefs.textAlign, prefs.pageMargins,
     ).joinToString("|")
     var appliedKey by remember { mutableStateOf<String?>(null) }
@@ -234,7 +241,7 @@ fun ReadiumReaderScreen(
                     }
                 }
                 ZoneAction.Theme -> {
-                    val order = listOf("auto", "day", "sepia", "night")
+                    val order = listOf("auto", "day", "sepia", "night", "custom")
                     val next = order[(order.indexOf(prefs.theme).coerceAtLeast(0) + 1) % order.size]
                     prefs.chooseTheme(next)
                 }
@@ -305,6 +312,9 @@ fun ReadiumReaderScreen(
         when (prefs.readerTheme()) {
             "night" -> Theme.DARK.backgroundColor
             "sepia" -> Theme.SEPIA.backgroundColor
+            // His own page: the band takes the very value the page is painted with, so his two
+            // colours cannot leave a seam either.
+            "custom" -> prefs.customPageColour()
             else -> Theme.LIGHT.backgroundColor
         },
     )
@@ -647,6 +657,17 @@ fun ReadiumReaderScreen(
         }
     }
 
+    if (coloursOpen) {
+        Dialog(
+            onDismissRequest = { coloursOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(Modifier.fillMaxSize()) {
+                CustomColoursScreen(prefs) { coloursOpen = false }
+            }
+        }
+    }
+
     if (settingsOpen) {
         Dialog(onDismissRequest = { settingsOpen = false }) {
             Surface(shape = MaterialTheme.shapes.large) {
@@ -689,6 +710,24 @@ fun ReadiumReaderScreen(
                     }
                     ReaderGroup("المظهر")
                     ThemeControl(prefs, apply)
+                    // The fourth choice opens its own page: his two colours and the strip that moves
+                    // them. It sits here as well as in الإعدادات, so it is where he is when he wants it.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { coloursOpen = true }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "ألوان القراءة",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("‹", fontSize = 18.sp, color = Soft)
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(

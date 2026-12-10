@@ -228,7 +228,7 @@ fun DirectionControl(prefs: ReaderPrefs, onChange: () -> Unit) {
 fun ThemeControl(prefs: ReaderPrefs, onChange: () -> Unit) {
     ChoiceField(
         null,
-        listOf("auto" to "تلقائي", "day" to "نهار", "sepia" to "ورقي", "night" to "ليل"),
+        listOf("auto" to "تلقائي", "day" to "نهار", "sepia" to "ورقي", "night" to "ليل", "custom" to "لوني"),
         prefs.theme,
     ) { value ->
         prefs.chooseTheme(value)
