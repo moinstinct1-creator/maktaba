@@ -64,7 +64,6 @@ private data class Rejected(val name: String, val reason: String)
 fun LibraryScreen(
     library: Library,
     onOpen: (String) -> Unit,
-    onPlugins: () -> Unit,
     onMenu: () -> Unit,
     outsideFailure: String? = null,
     onDismissOutsideFailure: () -> Unit = {},
@@ -109,7 +108,6 @@ fun LibraryScreen(
     ) {
         TopBar(
             onMenu = onMenu,
-            onPlugins = onPlugins,
             title = "يُقرأ",
             onAdd = { picker.launch(arrayOf("*/*")) },
         )
@@ -196,7 +194,6 @@ fun LibraryScreen(
 @Composable
 internal fun TopBar(
     onMenu: () -> Unit,
-    onPlugins: () -> Unit,
     title: String,
     onAdd: (() -> Unit)? = null,
 ) {
@@ -221,15 +218,6 @@ internal fun TopBar(
         Spacer(Modifier.width(10.dp))
         Text(title, fontSize = 15.sp, color = Terracotta)
         Spacer(Modifier.weight(1f))
-        Text(
-            "الإضافات",
-            fontSize = 14.sp,
-            color = Charcoal,
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onPlugins)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-        )
         if (onAdd != null) {
             Spacer(Modifier.width(6.dp))
             Box(
@@ -411,7 +399,6 @@ private fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
 fun WindowPage(
     window: Window,
     onMenu: () -> Unit,
-    onPlugins: () -> Unit,
 ) {
     Column(
         Modifier
@@ -419,7 +406,7 @@ fun WindowPage(
             .background(Cream)
             .systemBarsPadding(),
     ) {
-        TopBar(onMenu = onMenu, onPlugins = onPlugins, title = window.label)
+        TopBar(onMenu = onMenu, title = window.label)
         Column(
             Modifier
                 .fillMaxSize()

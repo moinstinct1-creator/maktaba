@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.sp
 fun TrashScreen(
     windows: WindowPrefs,
     onMenu: () -> Unit,
-    onPlugins: () -> Unit,
 ) {
     var pending by remember { mutableStateOf<Window?>(null) }
 
@@ -51,7 +50,7 @@ fun TrashScreen(
             .background(Cream)
             .systemBarsPadding(),
     ) {
-        TopBar(onMenu = onMenu, onPlugins = onPlugins, title = "المحذوفات")
+        TopBar(onMenu = onMenu, title = "المحذوفات")
 
         val trashed = windows.trashed
         if (trashed.isEmpty()) {

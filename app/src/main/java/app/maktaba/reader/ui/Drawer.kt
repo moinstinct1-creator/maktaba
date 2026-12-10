@@ -17,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -33,7 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * The drawer: the windows he keeps, in his order, then الإضافات and الإعدادات below the divider.
+ * The drawer: the windows he keeps, in his order, then الإعدادات below the divider. الإضافات is not
+ * here; it lives inside settings.
  * The names of the built-in windows are the ones he wrote on his design; a window he creates shows
  * the name he typed.
  */
@@ -42,7 +42,6 @@ fun MaktabaDrawer(
     windows: List<Window>,
     currentId: String?,
     onPick: (Window) -> Unit,
-    onPlugins: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -97,7 +96,6 @@ fun MaktabaDrawer(
         }
 
         HorizontalDivider(color = CreamDeep, thickness = 1.dp)
-        DrawerRow("الإضافات", Icons.Outlined.Extension, false, onPlugins)
         DrawerRow("الإعدادات", Icons.Outlined.Settings, false, onSettings)
         Spacer(Modifier.height(18.dp))
     }

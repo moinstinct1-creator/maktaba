@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -64,7 +65,7 @@ fun SettingsScreen(
             .background(Cream)
             .systemBarsPadding(),
     ) {
-        TopBar(onMenu = onMenu, onPlugins = onPlugins, title = "الإعدادات")
+        TopBar(onMenu = onMenu, title = "الإعدادات")
 
         Column(
             Modifier
@@ -110,6 +111,29 @@ fun SettingsScreen(
                     onLongPress = {
                         if (!window.builtIn && !window.home) deleting = window
                     },
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .clickable { onPlugins() }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    "الإضافات",
+                    fontSize = 17.sp,
+                    color = Charcoal,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    Icons.Outlined.Extension,
+                    contentDescription = null,
+                    tint = Charcoal,
+                    modifier = Modifier.size(22.dp),
                 )
             }
             Spacer(Modifier.height(24.dp))

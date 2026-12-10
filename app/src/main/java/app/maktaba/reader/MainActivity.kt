@@ -143,11 +143,6 @@ private fun App(
                                 windowId = picked.id
                                 scope.launch { drawerState.close() }
                             },
-                            onPlugins = {
-                                windowId = null
-                                showPlugins = true
-                                scope.launch { drawerState.close() }
-                            },
                             onSettings = {
                                 windowId = "settings"
                                 scope.launch { drawerState.close() }
@@ -162,7 +157,7 @@ private fun App(
                 when {
                     windowId == "trash" -> {
                         BackHandler { windowId = null }
-                        TrashScreen(windows, onMenu = openDrawer, onPlugins = openPlugins)
+                        TrashScreen(windows, onMenu = openDrawer)
                     }
                     windowId == "settings" -> {
                         BackHandler { windowId = null }
@@ -171,18 +166,13 @@ private fun App(
                     current == null || current.home -> LibraryScreen(
                         library = library,
                         onOpen = { openBook = it },
-                        onPlugins = openPlugins,
                         onMenu = openDrawer,
                         outsideFailure = handedFailure,
                         onDismissOutsideFailure = onHandedFailureDismissed,
                     )
                     else -> {
                         BackHandler { windowId = null }
-                        WindowPage(
-                            window = current,
-                            onMenu = openDrawer,
-                            onPlugins = openPlugins,
-                        )
+                        WindowPage(window = current, onMenu = openDrawer)
                     }
                 }
             }
