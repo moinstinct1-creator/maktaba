@@ -8,8 +8,12 @@ import org.readium.r2.navigator.preferences.TextAlign
 import org.readium.r2.navigator.preferences.Theme
 import org.readium.r2.navigator.preferences.ReadingProgression
 
-/** The font we ship in assets/fonts and register with the navigator. */
+/** The fonts we ship in assets/fonts and register with the navigator. */
 const val AMIRI = "Amiri"
+
+/** Two faces for Latin text, beside Amiri for Arabic: a serif and a sans. */
+const val GARAMOND = "EB Garamond"
+const val INTER_LATIN = "Inter"
 
 /**
  * Our own settings, expressed as Readium preferences. Direction is the important one: an Arabic
@@ -19,6 +23,8 @@ fun ReaderPrefs.toEpubPreferences(): EpubPreferences = EpubPreferences(
     fontFamily = when (fontFamily) {
         "serif" -> FontFamily.SERIF
         "sans" -> FontFamily.SANS_SERIF
+        "garamond" -> FontFamily(GARAMOND)
+        "inter" -> FontFamily(INTER_LATIN)
         else -> FontFamily(AMIRI)
     },
     fontWeight = fontWeight.toDouble(),

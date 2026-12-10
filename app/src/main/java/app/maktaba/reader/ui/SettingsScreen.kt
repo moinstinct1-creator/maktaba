@@ -47,25 +47,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * A window is made from three things he gives: its name, what it is for, and the shape of its symbol.
- * The creator asks for all three, so a window can never be blank.
- */
-private const val CAN_CREATE_WINDOWS = true
-
-/**
  * Settings, and the window set it controls: every window with a check that shows or hides it in the
  * drawer, and a long press on a window he made to move it to «المحذوفات».
  */
 @Composable
 fun SettingsScreen(
-    windows: WindowPrefs,
     prefs: ReaderPrefs,
     zones: ZonePrefs,
     onMenu: () -> Unit,
     onPlugins: () -> Unit,
 ) {
-    var adding by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<Window?>(null) }
     var turning by remember { mutableStateOf(false) }
     var zonesOpen by remember { mutableStateOf(false) }
 
@@ -113,7 +104,8 @@ fun SettingsScreen(
                 Spacer(Modifier.height(10.dp))
                 SwitchRow(
                     title = "تقليب متحرك",
-                    subtitle = "قم بعرض التقليب المتحرك عند التقليب بواسطة أزرار الصوت وباللمس",
+                    // His own line, in his own words.
+                    subtitle = "قلِّب الصفحة باللمس أو أزرار الصوت",
                     checked = prefs.animatedTurns,
                     onChange = { prefs.chooseAnimatedTurns(it) },
                 )
@@ -156,46 +148,6 @@ fun SettingsScreen(
                 .padding(horizontal = 18.dp),
         ) {
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "النوافذ",
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Charcoal,
-                    modifier = Modifier.weight(1f),
-                )
-                if (CAN_CREATE_WINDOWS) {
-                    Box(
-                        Modifier
-                            .size(38.dp)
-                            .background(CreamDeep, CircleShape)
-                            .clickable { adding = true },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = "إضافة نافذة",
-                            tint = Charcoal,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(Words.WINDOWS_SUBTITLE, fontSize = 13.sp, color = Soft)
-            Spacer(Modifier.height(14.dp))
-
-            windows.windows.filterNot { it.trashed }.forEach { window ->
-                WindowRow(
-                    window = window,
-                    checked = window.shown,
-                    onCheckedChange = { windows.setShown(window.id, it) },
-                    onLongPress = {
-                        if (!window.builtIn && !window.home) deleting = window
-                    },
-                )
-            }
-            Spacer(Modifier.height(18.dp))
             Text(
                 "القراءة",
                 fontSize = 19.sp,
@@ -251,6 +203,17 @@ fun SettingsScreen(
                         ),
                     )
                 }
+                // The reader's own panel carries these three groups; they are here as well, reading
+                // and writing the same saved values, so a value can never disagree with itself.
+                Spacer(Modifier.height(14.dp))
+                ReaderGroup("الخط")
+                FontSizeControl(prefs, null) {}
+                FontWeightControl(prefs) {}
+                FontFamilyControl(prefs) {}
+                ReaderGroup("الصفحة")
+                LineSpacingControl(prefs) {}
+                ReaderGroup("المظهر")
+                ThemeControl(prefs) {}
             }
             Spacer(Modifier.height(18.dp))
             Row(
@@ -277,76 +240,6 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
-    }
-
-    if (adding) {
-        AddWindowDialog(
-            onDismiss = { adding = false },
-            onCreate = { name, what, icon ->
-                windows.add(name, what, icon)
-                adding = false
-            },
-        )
-    }
-
-    deleting?.let { window ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            containerColor = Cream,
-            title = { Text(Words.deleteQuestion(window.label), color = Charcoal) },
-            confirmButton = {
-                TextButton(onClick = {
-                    windows.trash(window.id)
-                    deleting = null
-                }) { Text(Words.DELETE, color = Terracotta) }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text(Words.CANCEL, color = Charcoal) }
-            },
-        )
-    }
-}
-
-@Composable
-private fun WindowRow(
-    window: Window,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    onLongPress: () -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-            .combinedClickable(onClick = { onCheckedChange(!checked) }, onLongClick = onLongPress)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.End,
-    ) {
-        Text(
-            window.label,
-            fontSize = 17.sp,
-            color = Charcoal,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            WindowIcons.of(window.icon),
-            contentDescription = null,
-            tint = if (checked) Terracotta else Soft,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(10.dp))
-        Checkbox(
-            checked = checked,
-            onCheckedChange = { onCheckedChange(it) },
-            enabled = !window.home,
-            colors = CheckboxDefaults.colors(
-                checkedColor = Terracotta,
-                uncheckedColor = Soft,
-                checkmarkColor = Cream,
-            ),
-        )
     }
 }
 
@@ -470,82 +363,4 @@ private fun SwitchRow(
             ),
         )
     }
-}
-
-/** A name he types and a symbol he picks. Provisional words: «رمز» is not his yet. */
-@Composable
-private fun AddWindowDialog(
-    onDismiss: () -> Unit,
-    onCreate: (String, String, String) -> Unit,
-) {
-    var name by remember { mutableStateOf("") }
-    var what by remember { mutableStateOf("") }
-    var icon by remember { mutableStateOf(WindowIcons.all.first().first) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Cream,
-        title = { Text(Words.ADD_WINDOW, color = Charcoal) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(Words.WINDOW_NAME) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = what,
-                    onValueChange = { what = it },
-                    label = { Text(Words.WINDOW_FUNCTION) },
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(14.dp))
-                Text(Words.ICON, fontSize = 13.sp, color = Soft)
-                Spacer(Modifier.height(8.dp))
-                WindowIcons.all.chunked(5).forEach { row ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        row.forEach { (key, vector) ->
-                            val chosen = key == icon
-                            Box(
-                                Modifier
-                                    .size(44.dp)
-                                    .background(
-                                        if (chosen) Terracotta else CreamDeep,
-                                        RoundedCornerShape(12.dp),
-                                    )
-                                    .clickable { icon = key },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    vector,
-                                    contentDescription = null,
-                                    tint = if (chosen) Cream else Charcoal,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onCreate(name, what, icon) },
-                enabled = name.isNotBlank() && what.isNotBlank(),
-            ) { Text(Words.ADD, color = if (name.isNotBlank() && what.isNotBlank()) Terracotta else Soft) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(Words.CANCEL, color = Charcoal) }
-        },
-    )
 }

@@ -59,6 +59,22 @@ class ReadiumReaderFragment : Fragment() {
                 // The font files we ship in assets/fonts, exposed to the navigator.
                 servedAssets = listOf("fonts/.*")
 
+                addFontFamilyDeclaration(FontFamily(GARAMOND)) {
+                    addFontFace {
+                        addSource("fonts/EBGaramond.ttf", preload = false)
+                        setFontStyle(FontStyle.NORMAL)
+                        setFontWeight(FontWeight.NORMAL)
+                    }
+                }
+
+                addFontFamilyDeclaration(FontFamily(INTER_LATIN)) {
+                    addFontFace {
+                        addSource("fonts/Inter.ttf", preload = false)
+                        setFontStyle(FontStyle.NORMAL)
+                        setFontWeight(FontWeight.NORMAL)
+                    }
+                }
+
                 addFontFamilyDeclaration(FontFamily(AMIRI)) {
                     addFontFace {
                         addSource("fonts/Amiri-Regular.ttf", preload = true)

@@ -74,7 +74,13 @@ fun FontWeightControl(prefs: ReaderPrefs, onChange: () -> Unit) {
 fun FontFamilyControl(prefs: ReaderPrefs, onChange: () -> Unit) {
     Text("نوع الخط", style = MaterialTheme.typography.bodyMedium)
     Choices(
-        options = listOf("amiri" to "أميري", "serif" to "نسخي", "sans" to "بلا زخرفة"),
+        options = listOf(
+            "amiri" to "أميري",
+            "serif" to "نسخي",
+            "sans" to "بلا زخرفة",
+            "garamond" to "جاراموند",
+            "inter" to "إنتر",
+        ),
         current = prefs.fontFamily,
     ) { value ->
         prefs.chooseFontFamily(value)
@@ -149,19 +155,25 @@ private fun Choices(
     onPick: (String) -> Unit,
 ) {
     Column {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.forEach { (value, label) ->
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .clickable { onPick(value) }
-                        .background(
-                            if (current == value) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surface,
-                        )
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
+        // Three to a row, so a list that grows never runs off the edge of the screen.
+        options.chunked(3).forEach { row ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(vertical = 2.dp),
+            ) {
+                row.forEach { (value, label) ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier
+                            .clickable { onPick(value) }
+                            .background(
+                                if (current == value) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surface,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }

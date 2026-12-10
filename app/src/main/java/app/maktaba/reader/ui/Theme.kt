@@ -34,4 +34,7 @@ val Cream = Color(0xFFF8F2E4)
 val CreamDeep = Color(0xFFEFE3C8)
 val Terracotta = Color(0xFFC0633C)
 val Charcoal = Color(0xFF2C2620)
+
+/** The read part of a book's progress bar, measured from his own library design. */
+val BookProgress = Color(0xFF5B421E)
 val Soft = Color(0xFF8A8175)

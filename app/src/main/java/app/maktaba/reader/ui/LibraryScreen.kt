@@ -48,7 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -324,7 +327,7 @@ private fun ContinueCard(book: Book, onOpen: (String) -> Unit) {
                     color = Charcoal,
                 )
                 Spacer(Modifier.width(10.dp))
-                ProgressLine(book.fraction, Modifier.weight(1f))
+                ProgressLine(book.fraction, Modifier.weight(1f), track = Cream)
             }
         }
         Spacer(Modifier.width(14.dp))
@@ -399,37 +402,41 @@ internal fun BookCell(book: Book, onOpen: () -> Unit, onLongPress: () -> Unit) {
     }
 }
 
-/** A thin line with a bead at the reading position, as on his design. */
+/**
+ * His progress bar, as he drew it: a thin capsule of pale cream, and the read part a capsule of the
+ * same weight at the reading start, so the bar reads as one piece and not as a line with a bead on
+ * it. The shelf sits on cream and the «متابعة القراءة» card on a deeper cream, so the track is the
+ * lighter of the two in each place.
+ */
 @Composable
-private fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
+private fun ProgressLine(
+    fraction: Float,
+    modifier: Modifier = Modifier,
+    track: Color = CreamDeep,
+) {
     val safe = fraction.coerceIn(0f, 1f)
-    Canvas(modifier.height(10.dp)) {
-        val y = size.height / 2f
-        val stroke = 2.dp.toPx()
-        drawLine(
-            color = CreamDeep,
-            start = Offset(0f, y),
-            end = Offset(size.width, y),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
+    Canvas(modifier.height(BAR_HEIGHT)) {
+        val height = size.height
+        val radius = height / 2f
+        drawRoundRect(
+            color = track,
+            size = Size(size.width, height),
+            cornerRadius = CornerRadius(radius, radius),
         )
         if (safe > 0f) {
-            val x = size.width * safe
-            drawLine(
-                color = Charcoal,
-                start = Offset(0f, y),
-                end = Offset(x, y),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
-            drawCircle(
-                color = Charcoal,
-                radius = 3.5.dp.toPx(),
-                center = Offset(x.coerceIn(3.5.dp.toPx(), size.width - 3.5.dp.toPx()), y),
+            // Never thinner than its own height: a page read is a mark, not a sliver.
+            val filled = (size.width * safe).coerceAtLeast(height)
+            drawRoundRect(
+                color = BookProgress,
+                topLeft = Offset(size.width - filled, 0f),
+                size = Size(filled, height),
+                cornerRadius = CornerRadius(radius, radius),
             )
         }
     }
 }
+
+private val BAR_HEIGHT = 4.dp
 
 /**
  * The page a window opens. A window he made carries the name he typed in the top bar and the words

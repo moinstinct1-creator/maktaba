@@ -104,7 +104,6 @@ fun ReadiumReaderScreen(
     var settingsOpen by remember { mutableStateOf(false) }
     var fallbackNote by remember { mutableStateOf(true) }
     var stage by remember { mutableStateOf("يفتح الملف") }
-    var cssState by remember { mutableStateOf<String?>(null) }
     var opened by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -168,10 +167,6 @@ fun ReadiumReaderScreen(
         } catch (t: Throwable) {
             failure = t.message ?: "تعذّر فتح الكتاب"
         }
-    }
-
-    LaunchedEffect(settingsOpen) {
-        if (settingsOpen) cssState = handle.cssState()
     }
 
     // A new search starts on a clean page: the marks of the last one are taken off first.
@@ -585,11 +580,6 @@ fun ReadiumReaderScreen(
                     LineSpacingControl(prefs, apply)
                     ReaderGroup("المظهر")
                     ThemeControl(prefs, apply)
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "تشخيص: ${cssState ?: "…"}",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(

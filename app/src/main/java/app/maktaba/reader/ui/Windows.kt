@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Window
 import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,7 @@ object WindowIcons {
         "note" to Icons.Outlined.StickyNote2,
         "search" to Icons.Outlined.Search,
         "list" to Icons.Outlined.FormatListBulleted,
+        "window" to Icons.Outlined.Window,
     )
 
     fun of(key: String): ImageVector =
@@ -200,10 +202,19 @@ class WindowPrefs(context: Context) {
         Window(id = "formats", label = "الصيغ", icon = "layers", shown = "formats" !in hidden, builtIn = true),
         Window(id = "folders", label = "المجلدات", icon = "folder", shown = "folders" !in hidden, builtIn = true),
         Window(id = "trash", label = "المحذوفات", icon = "delete", shown = "trash" !in hidden, builtIn = true),
+        // The window that manages the windows: what the drawer shows, and making a new one.
+        Window(id = "windows", label = "النوافذ", icon = "window", shown = true, builtIn = true),
     )
 
     private fun normalise(list: List<Window>): List<Window> {
         val withHome = if (list.any { it.home }) list else list + builtIns(emptySet()).first()
-        return withHome.map { if (it.home) it.copy(shown = true) else it }.distinctBy { it.id }
+        // A window added in a later build is missing from what an older build saved; it is put
+        // back once, and after that his choice about it is the one that counts.
+        val withWindows = if (withHome.any { it.id == "windows" }) {
+            withHome
+        } else {
+            withHome + builtIns(emptySet()).first { it.id == "windows" }
+        }
+        return withWindows.map { if (it.home) it.copy(shown = true) else it }.distinctBy { it.id }
     }
 }

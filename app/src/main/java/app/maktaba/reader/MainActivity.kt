@@ -28,6 +28,7 @@ import app.maktaba.reader.ui.AuthorsScreen
 import app.maktaba.reader.ui.BookListScreen
 import app.maktaba.reader.ui.BookMenuHost
 import app.maktaba.reader.ui.CollectionsScreen
+import app.maktaba.reader.ui.WindowsScreen
 import app.maktaba.reader.ui.FoldersScreen
 import app.maktaba.reader.ui.SettingsScreen
 import app.maktaba.reader.ui.ZonePrefs
@@ -236,6 +237,10 @@ private fun App(
                         )
                         BookMenuHost(library, bookMenu) { bookMenu = null }
                     }
+                    windowId == "windows" -> {
+                        BackHandler { windowId = null }
+                        WindowsScreen(windows = windows, onMenu = openDrawer)
+                    }
                     windowId == "collections" -> {
                         BackHandler { windowId = null }
                         CollectionsScreen(
@@ -267,7 +272,6 @@ private fun App(
                     windowId == "settings" -> {
                         BackHandler { windowId = null }
                         SettingsScreen(
-                            windows = windows,
                             prefs = prefs,
                             zones = zones,
                             onMenu = openDrawer,
