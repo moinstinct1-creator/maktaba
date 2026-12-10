@@ -1,0 +1,183 @@
+package app.maktaba.reader.ui
+
+import android.content.Context
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.Label
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * One window in the drawer. The built-in ones carry the names he wrote on his design; the ones he
+ * creates carry the name he types. A window he has not described yet opens a plain page with its
+ * name and icon and nothing else.
+ */
+data class Window(
+    val id: String,
+    val label: String,
+    val icon: String,
+    val shown: Boolean,
+    val builtIn: Boolean,
+    val home: Boolean = false,
+)
+
+/** The icons he can choose from when he adds a window. Keys are stored, so they must never change. */
+object WindowIcons {
+    val all: List<Pair<String, ImageVector>> = listOf(
+        "book" to Icons.Outlined.MenuBook,
+        "star" to Icons.Outlined.StarBorder,
+        "schedule" to Icons.Outlined.Schedule,
+        "done" to Icons.Outlined.DoneAll,
+        "person" to Icons.Outlined.PersonOutline,
+        "library" to Icons.Outlined.LibraryBooks,
+        "layers" to Icons.Outlined.Layers,
+        "folder" to Icons.Outlined.FolderOpen,
+        "delete" to Icons.Outlined.DeleteOutline,
+        "label" to Icons.Outlined.Label,
+        "bookmark" to Icons.Outlined.BookmarkBorder,
+        "note" to Icons.Outlined.StickyNote2,
+        "search" to Icons.Outlined.Search,
+        "list" to Icons.Outlined.FormatListBulleted,
+    )
+
+    fun of(key: String): ImageVector =
+        all.firstOrNull { it.first == key }?.second ?: Icons.Outlined.MenuBook
+}
+
+/**
+ * The window set: which windows exist, which of them the drawer shows, and which icon each one
+ * carries. Saved as JSON, so a window he creates is still there after a restart.
+ *
+ * «يُقرأ» is the window the app opens on. It is always shown and cannot be removed, so the app can
+ * never start with nothing to show. The built-in windows can be hidden but not deleted; a window he
+ * creates can be deleted.
+ */
+class WindowPrefs(context: Context) {
+
+    private val prefs = context.applicationContext.getSharedPreferences("windows", Context.MODE_PRIVATE)
+
+    var windows by mutableStateOf(read())
+        private set
+
+    val shown: List<Window> get() = windows.filter { it.shown }
+
+    fun byId(id: String?): Window? = windows.firstOrNull { it.id == id } ?: windows.firstOrNull { it.home }
+
+    fun setShown(id: String, shown: Boolean) {
+        if (shown) return
+        windows = windows.map { if (it.id == id && !it.home) it.copy(shown = false) else it }
+        save()
+    }
+
+    fun add(label: String, icon: String): Window? {
+        val name = label.trim()
+        if (name.isEmpty()) return null
+        val window = Window(
+            id = "w-" + System.currentTimeMillis().toString(36),
+            label = name,
+            icon = icon,
+            shown = true,
+            builtIn = false,
+        )
+        windows = windows + window
+        save()
+        return window
+    }
+
+    /** Only a window he created can be deleted; the built-in ones can be hidden instead. */
+    fun delete(id: String) {
+        windows = windows.filterNot { it.id == id && !it.builtIn }
+        save()
+    }
+
+    private fun save() {
+        val array = JSONArray()
+        for (window in windows) {
+            array.put(
+                JSONObject()
+                    .put("id", window.id)
+                    .put("label", window.label)
+                    .put("icon", window.icon)
+                    .put("shown", window.shown)
+                    .put("builtIn", window.builtIn)
+                    .put("home", window.home),
+            )
+        }
+        prefs.edit().putString("set", array.toString()).apply()
+    }
+
+    private fun read(): List<Window> {
+        val saved = prefs.getString("set", null)
+        if (saved != null) {
+            runCatching {
+                val array = JSONArray(saved)
+                val out = ArrayList<Window>()
+                for (i in 0 until array.length()) {
+                    val o = array.getJSONObject(i)
+                    out += Window(
+                        id = o.getString("id"),
+                        label = o.getString("label"),
+                        icon = o.optString("icon", "book"),
+                        shown = o.optBoolean("shown", true),
+                        builtIn = o.optBoolean("builtIn", false),
+                        home = o.optBoolean("home", false),
+                    )
+                }
+                if (out.isNotEmpty()) return normalise(out)
+            }
+        }
+        return normalise(builtIns(hidden = oldHidden()))
+    }
+
+    /** 0.3.5 saved a comma-separated list of the windows he had turned off; keep his choice. */
+    private fun oldHidden(): Set<String> {
+        val old = prefs.getString("shown", null) ?: return emptySet()
+        val names = old.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val map = mapOf(
+            "Reading" to "reading",
+            "Favorites" to "favorites",
+            "ReadLater" to "later",
+            "Finished" to "finished",
+            "Authors" to "authors",
+            "Collections" to "collections",
+            "Formats" to "formats",
+            "Folders" to "folders",
+            "Trash" to "trash",
+        )
+        val kept = map.filterValues { it in names }.keys
+        return map.filterKeys { it !in kept }.values.toSet()
+    }
+
+    private fun builtIns(hidden: Set<String>): List<Window> = listOf(
+        Window("reading", "يُقرأ", "book", true, builtIn = true, home = true),
+        Window("favorites", "المفضلة", "star", "favorites" !in hidden, builtIn = true),
+        Window("later", "لاحقًا", "schedule", "later" !in hidden, builtIn = true),
+        Window("finished", "المقروء", "done", "finished" !in hidden, builtIn = true),
+        Window("authors", "المؤلفون", "person", "authors" !in hidden, builtIn = true),
+        Window("collections", "المجموعات", "library", "collections" !in hidden, builtIn = true),
+        Window("formats", "الصيغ", "layers", "formats" !in hidden, builtIn = true),
+        Window("folders", "المجلدات", "folder", "folders" !in hidden, builtIn = true),
+        Window("trash", "المحذوفات", "delete", "trash" !in hidden, builtIn = true),
+    )
+
+    private fun normalise(list: List<Window>): List<Window> {
+        val withHome = if (list.any { it.home }) list else list + builtIns(emptySet()).first()
+        return withHome.map { if (it.home) it.copy(shown = true) else it }.distinctBy { it.id }
+    }
+}

@@ -13,19 +13,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.DoneAll
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.PersonOutline
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -34,39 +28,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * The drawer's destinations, in his own words and his own order. Nothing is invented here: the
- * names are the ones written on his design, and a destination without a screen behind it opens an
- * empty page carrying its name until he says what it should do.
+ * The drawer: the windows he keeps, in his order, then الإضافات and الإعدادات below the divider.
+ * The names of the built-in windows are the ones he wrote on his design; a window he creates shows
+ * the name he typed.
  */
-enum class Destination(val label: String, val icon: ImageVector) {
-    Reading("يُقرأ", Icons.Outlined.MenuBook),
-    Favorites("المفضلة", Icons.Outlined.StarBorder),
-    ReadLater("لاحقًا", Icons.Outlined.Schedule),
-    Finished("المقروء", Icons.Outlined.DoneAll),
-    Authors("المؤلفون", Icons.Outlined.PersonOutline),
-    Collections("المجموعات", Icons.Outlined.LibraryBooks),
-    Formats("الصيغ", Icons.Outlined.Layers),
-    Folders("المجلدات", Icons.Outlined.FolderOpen),
-    Trash("المحذوفات", Icons.Outlined.DeleteOutline),
-    Plugins("الإضافات", Icons.Outlined.Extension),
-    Settings("الإعدادات", Icons.Outlined.Settings);
-
-    /** Windows he can add to or remove from the drawer from settings. */
-    val isWindow: Boolean get() = this != Plugins && this != Settings
-
-    /** The window the app opens on; it is always in the drawer. */
-    val isHome: Boolean get() = this == Reading
-}
-
 @Composable
 fun MaktabaDrawer(
-    current: Destination,
-    shown: List<Destination>,
-    onPick: (Destination) -> Unit,
+    windows: List<Window>,
+    currentId: String?,
+    onPick: (Window) -> Unit,
+    onPlugins: () -> Unit,
+    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -107,24 +84,27 @@ fun MaktabaDrawer(
             }
         }
 
-        shown.filter { it.isWindow }.forEach { destination ->
-            DrawerRow(destination, destination == current) { onPick(destination) }
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            windows.filter { it.shown }.forEach { window ->
+                DrawerRow(window.label, WindowIcons.of(window.icon), window.id == currentId) {
+                    onPick(window)
+                }
+            }
         }
 
-        Spacer(Modifier.weight(1f))
         HorizontalDivider(color = CreamDeep, thickness = 1.dp)
-        DrawerRow(Destination.Plugins, current == Destination.Plugins) {
-            onPick(Destination.Plugins)
-        }
-        DrawerRow(Destination.Settings, current == Destination.Settings) {
-            onPick(Destination.Settings)
-        }
+        DrawerRow("الإضافات", Icons.Outlined.Extension, false, onPlugins)
+        DrawerRow("الإعدادات", Icons.Outlined.Settings, false, onSettings)
         Spacer(Modifier.height(18.dp))
     }
 }
 
 @Composable
-private fun DrawerRow(destination: Destination, active: Boolean, onClick: () -> Unit) {
+private fun DrawerRow(label: String, icon: ImageVector, active: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -139,15 +119,15 @@ private fun DrawerRow(destination: Destination, active: Boolean, onClick: () -> 
         horizontalArrangement = Arrangement.End,
     ) {
         Text(
-            destination.label,
+            label,
             fontSize = 17.sp,
             color = Charcoal,
             modifier = Modifier.weight(1f),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+            textAlign = TextAlign.Start,
         )
         Spacer(Modifier.width(14.dp))
         Icon(
-            destination.icon,
+            icon,
             contentDescription = null,
             tint = if (active) Terracotta else Charcoal,
             modifier = Modifier.size(24.dp),

@@ -402,12 +402,12 @@ private fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
 }
 
 /**
- * A destination he has named but not yet described. It says its own name and nothing else,
- * so nothing is invented on his behalf.
+ * A window he has named but not yet described. It says its own name and its own icon and nothing
+ * else, so nothing is invented on his behalf.
  */
 @Composable
-fun EmptyDestinationScreen(
-    label: String,
+fun EmptyWindowScreen(
+    window: Window,
     onMenu: () -> Unit,
     onPlugins: () -> Unit,
 ) {
@@ -417,8 +417,26 @@ fun EmptyDestinationScreen(
             .background(Cream)
             .systemBarsPadding(),
     ) {
-        TopBar(onMenu = onMenu, onPlugins = onPlugins, title = label)
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        TopBar(onMenu = onMenu, onPlugins = onPlugins, title = window.label)
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier
+                    .size(72.dp)
+                    .background(CreamDeep, RoundedCornerShape(22.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    WindowIcons.of(window.icon),
+                    contentDescription = null,
+                    tint = Terracotta,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
             Text("لا شيء هنا بعد", fontSize = 15.sp, color = Soft)
         }
     }

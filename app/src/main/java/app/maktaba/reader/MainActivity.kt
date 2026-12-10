@@ -20,8 +20,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
-import app.maktaba.reader.ui.Destination
-import app.maktaba.reader.ui.EmptyDestinationScreen
+import app.maktaba.reader.ui.EmptyWindowScreen
 import app.maktaba.reader.ui.MaktabaDrawer
 import app.maktaba.reader.ui.SettingsScreen
 import app.maktaba.reader.ui.WindowPrefs
@@ -108,7 +107,7 @@ private fun App(
 ) {
     var openBook by remember { mutableStateOf<String?>(null) }
     var showPlugins by remember { mutableStateOf(false) }
-    var destination by remember { mutableStateOf<Destination?>(null) }
+    var windowId by remember { mutableStateOf<String?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -137,26 +136,34 @@ private fun App(
                         drawerShape = androidx.compose.foundation.shape.RoundedCornerShape(0.dp),
                     ) {
                         MaktabaDrawer(
-                            current = destination ?: Destination.Reading,
-                            shown = windows.shown,
+                            windows = windows.windows,
+                            currentId = windowId,
                             onPick = { picked ->
-                                if (picked == Destination.Plugins) {
-                                    destination = null
-                                    showPlugins = true
-                                } else {
-                                    destination = picked
-                                }
+                                windowId = picked.id
+                                scope.launch { drawerState.close() }
+                            },
+                            onPlugins = {
+                                windowId = null
+                                showPlugins = true
+                                scope.launch { drawerState.close() }
+                            },
+                            onSettings = {
+                                windowId = "settings"
                                 scope.launch { drawerState.close() }
                             },
                         )
                     }
                 },
             ) {
-                val current = destination
+                val current = windows.byId(windowId)
                 val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
                 val openPlugins: () -> Unit = { showPlugins = true }
                 when {
-                    current == null || current == Destination.Reading -> LibraryScreen(
+                    windowId == "settings" -> {
+                        BackHandler { windowId = null }
+                        SettingsScreen(windows, onMenu = openDrawer, onPlugins = openPlugins)
+                    }
+                    current == null || current.home -> LibraryScreen(
                         library = library,
                         onOpen = { openBook = it },
                         onPlugins = openPlugins,
@@ -164,14 +171,10 @@ private fun App(
                         outsideFailure = handedFailure,
                         onDismissOutsideFailure = onHandedFailureDismissed,
                     )
-                    current == Destination.Settings -> {
-                        BackHandler { destination = null }
-                        SettingsScreen(windows, onMenu = openDrawer, onPlugins = openPlugins)
-                    }
                     else -> {
-                        BackHandler { destination = null }
-                        EmptyDestinationScreen(
-                            label = current.label,
+                        BackHandler { windowId = null }
+                        EmptyWindowScreen(
+                            window = current,
                             onMenu = openDrawer,
                             onPlugins = openPlugins,
                         )
