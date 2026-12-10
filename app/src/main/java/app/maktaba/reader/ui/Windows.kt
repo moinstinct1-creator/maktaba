@@ -31,10 +31,13 @@ import org.json.JSONObject
 data class Window(
     val id: String,
     val label: String,
+    /** What the window is for, in his own words. Empty on the built-in windows he has not described. */
+    val description: String = "",
     val icon: String,
     val shown: Boolean,
     val builtIn: Boolean,
     val home: Boolean = false,
+    val trashed: Boolean = false,
 )
 
 /** The icons he can choose from when he adds a window. Keys are stored, so they must never change. */
@@ -75,7 +78,10 @@ class WindowPrefs(context: Context) {
     var windows by mutableStateOf(read())
         private set
 
-    val shown: List<Window> get() = windows.filter { it.shown }
+    val shown: List<Window> get() = windows.filter { it.shown && !it.trashed }
+
+    /** Windows he deleted. They are out of the drawer but not gone; «المحذوفات» brings them back. */
+    val trashed: List<Window> get() = windows.filter { it.trashed }
 
     fun byId(id: String?): Window? = windows.firstOrNull { it.id == id } ?: windows.firstOrNull { it.home }
 
@@ -85,12 +91,14 @@ class WindowPrefs(context: Context) {
         save()
     }
 
-    fun add(label: String, icon: String): Window? {
+    fun add(label: String, description: String, icon: String): Window? {
         val name = label.trim()
-        if (name.isEmpty()) return null
+        val what = description.trim()
+        if (name.isEmpty() || what.isEmpty()) return null
         val window = Window(
             id = "w-" + System.currentTimeMillis().toString(36),
             label = name,
+            description = what,
             icon = icon,
             shown = true,
             builtIn = false,
@@ -100,9 +108,23 @@ class WindowPrefs(context: Context) {
         return window
     }
 
-    /** Only a window he created can be deleted; the built-in ones can be hidden instead. */
-    fun delete(id: String) {
-        windows = windows.filterNot { it.id == id && !it.builtIn }
+    /**
+     * Deleting a window moves it to «المحذوفات», where it can be brought back. Nothing he deletes
+     * from settings is gone until he deletes it a second time from the trash.
+     */
+    fun trash(id: String) {
+        windows = windows.map { if (it.id == id && !it.home) it.copy(trashed = true) else it }
+        save()
+    }
+
+    fun restore(id: String) {
+        windows = windows.map { if (it.id == id) it.copy(trashed = false, shown = true) else it }
+        save()
+    }
+
+    /** Only from «المحذوفات», and only after he has seen the warning. */
+    fun deletePermanently(id: String) {
+        windows = windows.filterNot { it.id == id && !it.home }
         save()
     }
 
@@ -113,10 +135,12 @@ class WindowPrefs(context: Context) {
                 JSONObject()
                     .put("id", window.id)
                     .put("label", window.label)
+                    .put("description", window.description)
                     .put("icon", window.icon)
                     .put("shown", window.shown)
                     .put("builtIn", window.builtIn)
-                    .put("home", window.home),
+                    .put("home", window.home)
+                    .put("trashed", window.trashed),
             )
         }
         prefs.edit().putString("set", array.toString()).apply()
@@ -133,10 +157,12 @@ class WindowPrefs(context: Context) {
                     out += Window(
                         id = o.getString("id"),
                         label = o.getString("label"),
+                        description = o.optString("description", ""),
                         icon = o.optString("icon", "book"),
                         shown = o.optBoolean("shown", true),
                         builtIn = o.optBoolean("builtIn", false),
                         home = o.optBoolean("home", false),
+                        trashed = o.optBoolean("trashed", false),
                     )
                 }
                 if (out.isNotEmpty()) return normalise(out)
@@ -165,15 +191,15 @@ class WindowPrefs(context: Context) {
     }
 
     private fun builtIns(hidden: Set<String>): List<Window> = listOf(
-        Window("reading", "يُقرأ", "book", true, builtIn = true, home = true),
-        Window("favorites", "المفضلة", "star", "favorites" !in hidden, builtIn = true),
-        Window("later", "لاحقًا", "schedule", "later" !in hidden, builtIn = true),
-        Window("finished", "المقروء", "done", "finished" !in hidden, builtIn = true),
-        Window("authors", "المؤلفون", "person", "authors" !in hidden, builtIn = true),
-        Window("collections", "المجموعات", "library", "collections" !in hidden, builtIn = true),
-        Window("formats", "الصيغ", "layers", "formats" !in hidden, builtIn = true),
-        Window("folders", "المجلدات", "folder", "folders" !in hidden, builtIn = true),
-        Window("trash", "المحذوفات", "delete", "trash" !in hidden, builtIn = true),
+        Window(id = "reading", label = "يُقرأ", icon = "book", shown = true, builtIn = true, home = true),
+        Window(id = "favorites", label = "المفضلة", icon = "star", shown = "favorites" !in hidden, builtIn = true),
+        Window(id = "later", label = "لاحقًا", icon = "schedule", shown = "later" !in hidden, builtIn = true),
+        Window(id = "finished", label = "المقروء", icon = "done", shown = "finished" !in hidden, builtIn = true),
+        Window(id = "authors", label = "المؤلفون", icon = "person", shown = "authors" !in hidden, builtIn = true),
+        Window(id = "collections", label = "المجموعات", icon = "library", shown = "collections" !in hidden, builtIn = true),
+        Window(id = "formats", label = "الصيغ", icon = "layers", shown = "formats" !in hidden, builtIn = true),
+        Window(id = "folders", label = "المجلدات", icon = "folder", shown = "folders" !in hidden, builtIn = true),
+        Window(id = "trash", label = "المحذوفات", icon = "delete", shown = "trash" !in hidden, builtIn = true),
     )
 
     private fun normalise(list: List<Window>): List<Window> {

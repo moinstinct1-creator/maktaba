@@ -20,9 +20,10 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
-import app.maktaba.reader.ui.EmptyWindowScreen
+import app.maktaba.reader.ui.WindowPage
 import app.maktaba.reader.ui.MaktabaDrawer
 import app.maktaba.reader.ui.SettingsScreen
+import app.maktaba.reader.ui.TrashScreen
 import app.maktaba.reader.ui.WindowPrefs
 import app.maktaba.reader.ui.Cream
 import androidx.fragment.app.FragmentActivity
@@ -159,6 +160,10 @@ private fun App(
                 val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
                 val openPlugins: () -> Unit = { showPlugins = true }
                 when {
+                    windowId == "trash" -> {
+                        BackHandler { windowId = null }
+                        TrashScreen(windows, onMenu = openDrawer, onPlugins = openPlugins)
+                    }
                     windowId == "settings" -> {
                         BackHandler { windowId = null }
                         SettingsScreen(windows, onMenu = openDrawer, onPlugins = openPlugins)
@@ -173,7 +178,7 @@ private fun App(
                     )
                     else -> {
                         BackHandler { windowId = null }
-                        EmptyWindowScreen(
+                        WindowPage(
                             window = current,
                             onMenu = openDrawer,
                             onPlugins = openPlugins,

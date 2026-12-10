@@ -40,9 +40,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
+ * A window is made from three things he gives: its name, what it is for, and the shape of its symbol.
+ * The creator asks for all three, so a window can never be blank.
+ */
+private const val CAN_CREATE_WINDOWS = true
+
+/**
  * Settings, and the window set it controls: every window with a check that shows or hides it in the
- * drawer, a plus that creates a new one, and a long press on a window he created to delete it.
- * Hiding is reversible; deleting a window he created is not, so it asks first.
+ * drawer, and a long press on a window he made to move it to «المحذوفات».
  */
 @Composable
 fun SettingsScreen(
@@ -76,31 +81,35 @@ fun SettingsScreen(
                     color = Charcoal,
                     modifier = Modifier.weight(1f),
                 )
-                Box(
-                    Modifier
-                        .size(38.dp)
-                        .background(CreamDeep, CircleShape)
-                        .clickable { adding = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Filled.Add,
-                        contentDescription = "أضف نافذة",
-                        tint = Charcoal,
-                        modifier = Modifier.size(20.dp),
-                    )
+                if (CAN_CREATE_WINDOWS) {
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .background(CreamDeep, CircleShape)
+                            .clickable { adding = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = "إضافة نافذة",
+                            tint = Charcoal,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(4.dp))
-            Text("اختر ما يظهر في القائمة", fontSize = 13.sp, color = Soft)
+            Text(Words.WINDOWS_SUBTITLE, fontSize = 13.sp, color = Soft)
             Spacer(Modifier.height(14.dp))
 
-            windows.windows.forEach { window ->
+            windows.windows.filterNot { it.trashed }.forEach { window ->
                 WindowRow(
                     window = window,
                     checked = window.shown,
                     onCheckedChange = { windows.setShown(window.id, it) },
-                    onLongPress = { if (!window.builtIn) deleting = window },
+                    onLongPress = {
+                        if (!window.builtIn && !window.home) deleting = window
+                    },
                 )
             }
             Spacer(Modifier.height(24.dp))
@@ -110,8 +119,8 @@ fun SettingsScreen(
     if (adding) {
         AddWindowDialog(
             onDismiss = { adding = false },
-            onCreate = { name, icon ->
-                windows.add(name, icon)
+            onCreate = { name, what, icon ->
+                windows.add(name, what, icon)
                 adding = false
             },
         )
@@ -121,16 +130,15 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { deleting = null },
             containerColor = Cream,
-            title = { Text("حذف «${window.label}»؟", color = Charcoal) },
-            text = { Text("تُحذف هذه النافذة من القائمة نهائيًا.", color = Charcoal) },
+            title = { Text(Words.deleteQuestion(window.label), color = Charcoal) },
             confirmButton = {
                 TextButton(onClick = {
-                    windows.delete(window.id)
+                    windows.trash(window.id)
                     deleting = null
-                }) { Text("حذف", color = Terracotta) }
+                }) { Text(Words.DELETE, color = Terracotta) }
             },
             dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text("إلغاء", color = Charcoal) }
+                TextButton(onClick = { deleting = null }) { Text(Words.CANCEL, color = Charcoal) }
             },
         )
     }
@@ -153,12 +161,12 @@ private fun WindowRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.End,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(window.label, fontSize = 17.sp, color = Charcoal)
-            if (window.home) {
-                Text("نافذة البداية", fontSize = 12.sp, color = Soft)
-            }
-        }
+        Text(
+            window.label,
+            fontSize = 17.sp,
+            color = Charcoal,
+            modifier = Modifier.weight(1f),
+        )
         Icon(
             WindowIcons.of(window.icon),
             contentDescription = null,
@@ -179,30 +187,40 @@ private fun WindowRow(
     }
 }
 
-/** A name he types and an icon he picks; nothing is created until both are there. */
+/** A name he types and a symbol he picks. Provisional words: «رمز» is not his yet. */
 @Composable
 private fun AddWindowDialog(
     onDismiss: () -> Unit,
-    onCreate: (String, String) -> Unit,
+    onCreate: (String, String, String) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
+    var what by remember { mutableStateOf("") }
     var icon by remember { mutableStateOf(WindowIcons.all.first().first) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Cream,
-        title = { Text("نافذة جديدة", color = Charcoal) },
+        title = { Text(Words.ADD_WINDOW, color = Charcoal) },
         text = {
             Column {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("اسم النافذة") },
+                    label = { Text(Words.WINDOW_NAME) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = what,
+                    onValueChange = { what = it },
+                    label = { Text(Words.WINDOW_FUNCTION) },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(14.dp))
-                Text("الأيقونة", fontSize = 13.sp, color = Soft)
+                Text(Words.ICON, fontSize = 13.sp, color = Soft)
                 Spacer(Modifier.height(8.dp))
                 WindowIcons.all.chunked(5).forEach { row ->
                     Row(
@@ -237,12 +255,12 @@ private fun AddWindowDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onCreate(name, icon) },
-                enabled = name.isNotBlank(),
-            ) { Text("إضافة", color = if (name.isNotBlank()) Terracotta else Soft) }
+                onClick = { onCreate(name, what, icon) },
+                enabled = name.isNotBlank() && what.isNotBlank(),
+            ) { Text(Words.ADD, color = if (name.isNotBlank() && what.isNotBlank()) Terracotta else Soft) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء", color = Charcoal) }
+            TextButton(onClick = onDismiss) { Text(Words.CANCEL, color = Charcoal) }
         },
     )
 }

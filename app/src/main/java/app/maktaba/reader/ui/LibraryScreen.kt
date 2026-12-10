@@ -49,6 +49,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.maktaba.reader.data.Book
@@ -402,11 +403,12 @@ private fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
 }
 
 /**
- * A window he has named but not yet described. It says its own name and its own icon and nothing
- * else, so nothing is invented on his behalf.
+ * The page a window opens. A window he made carries the name he typed in the top bar and the words
+ * he wrote about what it is for; nothing else is put there. A built-in window he has not described
+ * yet carries its name and its symbol, and no sentence of ours.
  */
 @Composable
-fun EmptyWindowScreen(
+fun WindowPage(
     window: Window,
     onMenu: () -> Unit,
     onPlugins: () -> Unit,
@@ -419,7 +421,9 @@ fun EmptyWindowScreen(
     ) {
         TopBar(onMenu = onMenu, onPlugins = onPlugins, title = window.label)
         Column(
-            Modifier.fillMaxSize(),
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 32.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -436,8 +440,16 @@ fun EmptyWindowScreen(
                     modifier = Modifier.size(34.dp),
                 )
             }
-            Spacer(Modifier.height(16.dp))
-            Text("لا شيء هنا بعد", fontSize = 15.sp, color = Soft)
+            if (window.description.isNotBlank()) {
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    window.description,
+                    fontSize = 16.sp,
+                    color = Charcoal,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 26.sp,
+                )
+            }
         }
     }
 }
