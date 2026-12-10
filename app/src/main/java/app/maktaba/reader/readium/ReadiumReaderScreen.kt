@@ -95,6 +95,11 @@ import app.maktaba.reader.ui.FontWeightControl
 import app.maktaba.reader.ui.LineSpacingControl
 import app.maktaba.reader.ui.ReaderGroup
 import app.maktaba.reader.ui.ReaderPrefs
+import app.maktaba.reader.ui.ReaderBottomBar
+import app.maktaba.reader.ui.ReaderTopBar
+import app.maktaba.reader.ui.RULER_HEIGHT
+import app.maktaba.reader.ui.ProgressRuler
+import app.maktaba.reader.ui.percent
 import app.maktaba.reader.ui.ThemeControl
 import app.maktaba.reader.ui.ZoneAction
 import app.maktaba.reader.ui.ZonePrefs
@@ -395,26 +400,15 @@ fun ReadiumReaderScreen(
         }
 
         if (handle.ready && handle.barsVisible) {
-            Surface(
+            ReaderTopBar(
+                title = handle.chapter.ifBlank { title },
+                onBack = onClose,
+                container = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                content = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
-                    .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
-                    }
-                    Text(
-                        text = handle.chapter.ifBlank { title },
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f),
-                    )
+                actions = {
                     IconButton(onClick = { marksOpen = true }) {
                         Icon(Icons.Filled.BookmarkBorder, contentDescription = "الإشارات المرجعية")
                     }
@@ -427,8 +421,8 @@ fun ReadiumReaderScreen(
                     IconButton(onClick = { settingsOpen = true }) {
                         Icon(Icons.Filled.Settings, contentDescription = "الإعدادات")
                     }
-                }
-            }
+                },
+            )
 
             if (handle.autoFellBack && fallbackNote) {
                 Surface(
@@ -446,51 +440,22 @@ fun ReadiumReaderScreen(
                 }
             }
 
-            Surface(
+            ReaderBottomBar(
+                position = handle.position,
+                total = handle.pages ?: 0,
+                fraction = handle.fraction,
+                rtl = handle.rtl,
+                onTurn = { forward ->
+                    if (forward) handle.next(prefs.animatedTurns) else handle.prev(prefs.animatedTurns)
+                },
+                onGoToPage = { goToPageOpen = true },
+                container = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                content = MaterialTheme.colorScheme.onSurface,
+                quiet = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
-                    .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .padding(start = 10.dp, end = 10.dp, bottom = RULER_HEIGHT),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    // The right side holds the page before this one in an Arabic book.
-                    IconButton(
-                        onClick = {
-                            if (handle.rtl) handle.prev(prefs.animatedTurns)
-                            else handle.next(prefs.animatedTurns)
-                        },
-                    ) {
-                        Icon(Icons.Filled.ChevronRight, contentDescription = "السابق")
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        val total = handle.pages
-                        if (total != null && total > 1 && handle.position > 0) {
-                            Text(
-                                text = "الصفحة ${handle.position} من $total",
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.clickable { goToPageOpen = true },
-                            )
-                        }
-                        Text(
-                            text = percent(handle.fraction),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (handle.rtl) handle.next(prefs.animatedTurns)
-                            else handle.prev(prefs.animatedTurns)
-                        },
-                    ) {
-                        Icon(Icons.Filled.ChevronLeft, contentDescription = "التالي")
-                    }
-                }
-            }
+            )
         }
 
         if (markNote != null) {
@@ -771,85 +736,6 @@ fun ReadiumReaderScreen(
     }
 }
 
-/**
- * His progress bar: one thin line at the bottom edge, a small mark every twentieth of the way, and
- * a bead where he is. The bead is his handle: he drags it to another place in the file, and it
- * grows while the bars are on screen so he can see what to take hold of. Overlay only: it is drawn
- * above the page and takes no room from it.
- */
-@Composable
-private fun ProgressRuler(
-    fraction: Float,
-    big: Boolean,
-    onSeek: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var dragging by remember { mutableStateOf<Float?>(null) }
-    val seek = rememberUpdatedState(onSeek)
-    val shown = (dragging ?: fraction).coerceIn(0f, 1f)
-    Canvas(
-        modifier
-            .height(RULER_HEIGHT)
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val width = size.width.toFloat().takeIf { it > 0f } ?: return@detectTapGestures
-                    seek.value((offset.x / width).coerceIn(0f, 1f))
-                }
-            }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        val width = size.width.toFloat().takeIf { it > 0f } ?: 1f
-                        dragging = (offset.x / width).coerceIn(0f, 1f)
-                    },
-                    onDrag = { change, _ ->
-                        val width = size.width.toFloat().takeIf { it > 0f } ?: 1f
-                        dragging = (change.position.x / width).coerceIn(0f, 1f)
-                        change.consume()
-                    },
-                    onDragEnd = {
-                        val target = dragging
-                        dragging = null
-                        if (target != null) seek.value(target)
-                    },
-                    onDragCancel = { dragging = null },
-                )
-            },
-    ) {
-        val y = size.height - 5.dp.toPx()
-        val hair = 1.dp.toPx()
-        drawLine(
-            color = Charcoal.copy(alpha = 0.28f),
-            start = Offset(0f, y),
-            end = Offset(size.width, y),
-            strokeWidth = hair,
-        )
-        val marks = 20
-        for (i in 0..marks) {
-            val x = size.width * i / marks
-            val tall = i == 0 || i == marks || i % 5 == 0
-            val half = if (tall) 4.dp.toPx() else 2.dp.toPx()
-            drawLine(
-                color = Charcoal.copy(alpha = if (tall) 0.45f else 0.25f),
-                start = Offset(x, y - half),
-                end = Offset(x, y + half),
-                strokeWidth = hair,
-            )
-        }
-        // A bead he can see and take hold of: small while he reads, larger while the bars are up.
-        val radius = when {
-            dragging != null -> 8.dp.toPx()
-            big -> 6.dp.toPx()
-            else -> 3.5.dp.toPx()
-        }
-        drawCircle(
-            color = Accent,
-            radius = radius,
-            center = Offset(size.width * shown, y),
-        )
-    }
-}
-
 @Composable
 private fun Failure(message: String, onClose: () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -864,8 +750,6 @@ private fun Failure(message: String, onClose: () -> Unit) {
         }
     }
 }
-
-private val RULER_HEIGHT = 30.dp
 
 /** The reading page's own bottom margin, kept even when the system bars are hidden. */
 private val PAGE_SAFE_MARGIN = 8.dp
@@ -888,10 +772,6 @@ private const val FINISHED_FRACTION = 0.99f
 private const val OPEN_TIMEOUT_MS = 15_000L
 private const val NAVIGATOR_TIMEOUT_MS = 20_000L
 
-private fun percent(fraction: Float): String {
-    val safe = fraction.coerceIn(0f, 1f)
-    return NumberFormat.getPercentInstance(Locale.US).format(safe.toDouble())
-}
 
 /**
  * «اذهب إلى صفحة»: he types a page and lands on it. A number past the end takes him to the last
