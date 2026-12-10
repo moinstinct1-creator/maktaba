@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Book::class, Plugin::class, Folder::class, Collection::class, CollectionBook::class],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class MaktabaDatabase : RoomDatabase() {
@@ -83,12 +83,22 @@ abstract class MaktabaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * A book can now carry the file it came from. Nothing that exists gains one: a book added
+         * before this stays as it was, and only a DOCX brought in from now on keeps its original.
+         */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN originalFile TEXT")
+            }
+        }
+
         fun get(context: Context): MaktabaDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 MaktabaDatabase::class.java,
                 "maktaba.db",
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
         }
     }
 }

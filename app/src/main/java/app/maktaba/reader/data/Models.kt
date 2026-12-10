@@ -34,6 +34,11 @@ data class Book(
      * out without touching the file or the reading position; opening it again brings it back.
      */
     @ColumnInfo(defaultValue = "1") val inReading: Boolean = true,
+    /**
+     * The file he brought in, kept beside the book as it was. A DOCX becomes an EPUB to be read,
+     * but the original stays untouched in the app's own folder, and deleting the book deletes both.
+     */
+    val originalFile: String? = null,
 )
 
 /** A collection he made: a name and the books he put in it. */

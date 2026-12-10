@@ -201,6 +201,9 @@ class Library(private val context: Context) {
             // The library reads EPUB. A book in another format is turned into one here, so the
             // reader never has to know it came from anywhere else.
             val ext = displayName(uri).substringAfterLast('.', "").lowercase()
+            // The file he picked, kept beside the book when the book had to be turned into
+            // something else to be read.
+            var keptOriginal: String? = null
             if (ext == "fb2" || ext == "cbz" || ext == "cbr") {
                 val source = file.readBytes()
                 val converted = when (ext) {
@@ -235,6 +238,12 @@ class Library(private val context: Context) {
                     file.delete()
                     return@withContext Result.failure(ImportError("ملف DOCX لا يحوي نصًّا، فلم يُضَف."))
                 }
+                // His document is kept exactly as it came, so nothing is lost even if the shape the
+                // converter built leaves something out. It sits beside the EPUB, same folder.
+                val kept = File(booksDir, "$id.docx")
+                runCatching { kept.writeBytes(source) }
+                    .onSuccess { keptOriginal = kept.name }
+                    .onFailure { kept.delete() }
                 file.writeBytes(converted)
             }
 
@@ -312,6 +321,7 @@ class Library(private val context: Context) {
                 relativePath = relativePath,
                 description = meta.description,
                 originalName = displayName(uri),
+                originalFile = keptOriginal,
             )
             db.books().put(book)
             Result.success(book)
@@ -326,6 +336,8 @@ class Library(private val context: Context) {
 
     suspend fun delete(book: Book) = withContext(Dispatchers.IO) {
         bookFile(book).delete()
+        // The file he brought in goes with the book, so nothing is left behind unseen.
+        book.originalFile?.let { File(booksDir, it).delete() }
         book.coverFile?.let { File(it).delete() }
         db.books().delete(book.id)
     }
