@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,7 +72,7 @@ fun CollectionsScreen(
             Modifier
                 .fillMaxSize()
                 .background(Cream)
-                .systemBarsPadding(),
+                .safeDrawingPadding(),
         ) {
             TopBar(onMenu = onMenu, title = open!!.name, onBack = { open = null })
             val shown = inside.orEmpty()
@@ -98,7 +98,7 @@ fun CollectionsScreen(
         Modifier
             .fillMaxSize()
             .background(Cream)
-            .systemBarsPadding(),
+            .safeDrawingPadding(),
     ) {
         TopBar(onMenu = onMenu, title = "المجموعات", onAdd = { adding = true })
         if (collections.isEmpty()) {

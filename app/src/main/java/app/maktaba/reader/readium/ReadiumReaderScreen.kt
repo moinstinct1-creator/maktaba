@@ -7,6 +7,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -247,7 +255,7 @@ fun ReadiumReaderScreen(
     // the moment the book is closed, whatever the setting says afterwards.
     val rootView = LocalView.current
     LaunchedEffect(prefs.fullscreen, rootView) {
-        val window = (rootView.context as? android.app.Activity)?.window ?: return@LaunchedEffect
+        val window = rootView.context.findActivity()?.window ?: return@LaunchedEffect
         val controller = androidx.core.view.WindowCompat.getInsetsController(window, rootView)
         if (prefs.fullscreen) {
             controller.systemBarsBehavior =
@@ -260,7 +268,7 @@ fun ReadiumReaderScreen(
 
     DisposableEffect(bookId) {
         onDispose {
-            val window = (rootView.context as? android.app.Activity)?.window
+            val window = rootView.context.findActivity()?.window
             if (window != null) {
                 androidx.core.view.WindowCompat.getInsetsController(window, rootView)
                     .show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
@@ -296,7 +304,15 @@ fun ReadiumReaderScreen(
             AndroidView(
                 // The bars float above the page and never change its size, so the text cannot
                 // jump when they appear or leave.
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    // The camera cutout and the curved edges never eat a line: the page keeps the
+                    // safe area at the top and bottom, and a margin of its own that stays when the
+                    // bars are hidden in full screen and the insets fall away.
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical),
+                    )
+                    .padding(vertical = PAGE_SAFE_MARGIN),
                 factory = { ctx ->
                     FragmentContainerView(ctx).apply {
                         id = R.id.readium_host
@@ -319,7 +335,10 @@ fun ReadiumReaderScreen(
 
         if (handle.ready && handle.barsVisible) {
             Surface(
-                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
             ) {
                 Row(
@@ -381,10 +400,18 @@ fun ReadiumReaderScreen(
                     IconButton(onClick = { handle.prev(prefs.animatedTurns) }) {
                         Icon(Icons.Filled.ChevronRight, contentDescription = "السابق")
                     }
-                    Text(
-                        text = percent(handle.fraction),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (handle.pages > 0 && handle.position > 0) {
+                            Text(
+                                text = "الصفحة ${handle.position} من ${handle.pages}",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        Text(
+                            text = percent(handle.fraction),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
                     IconButton(onClick = { handle.next(prefs.animatedTurns) }) {
                         Icon(Icons.Filled.ChevronLeft, contentDescription = "التالي")
                     }
@@ -414,10 +441,14 @@ fun ReadiumReaderScreen(
         if (handle.ready) {
             ProgressRuler(
                 fraction = handle.fraction,
+                big = handle.barsVisible,
+                onSeek = { handle.goToFraction(it) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .navigationBarsPadding(),
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom),
+                    ),
             )
         }
     }
@@ -627,12 +658,49 @@ fun ReadiumReaderScreen(
 
 /**
  * His progress bar: one thin line at the bottom edge, a small mark every twentieth of the way, and
- * a bead where he is. Overlay only: it is drawn above the page and takes no room from it.
+ * a bead where he is. The bead is his handle: he drags it to another place in the file, and it
+ * grows while the bars are on screen so he can see what to take hold of. Overlay only: it is drawn
+ * above the page and takes no room from it.
  */
 @Composable
-private fun ProgressRuler(fraction: Float, modifier: Modifier = Modifier) {
-    val safe = fraction.coerceIn(0f, 1f)
-    Canvas(modifier.height(RULER_HEIGHT)) {
+private fun ProgressRuler(
+    fraction: Float,
+    big: Boolean,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val seek = rememberUpdatedState(onSeek)
+    val shown = (dragging ?: fraction).coerceIn(0f, 1f)
+    Canvas(
+        modifier
+            .height(RULER_HEIGHT)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val width = size.width.toFloat().takeIf { it > 0f } ?: return@detectTapGestures
+                    seek.value((offset.x / width).coerceIn(0f, 1f))
+                }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        val width = size.width.toFloat().takeIf { it > 0f } ?: 1f
+                        dragging = (offset.x / width).coerceIn(0f, 1f)
+                    },
+                    onDrag = { change, _ ->
+                        val width = size.width.toFloat().takeIf { it > 0f } ?: 1f
+                        dragging = (change.position.x / width).coerceIn(0f, 1f)
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        val target = dragging
+                        dragging = null
+                        if (target != null) seek.value(target)
+                    },
+                    onDragCancel = { dragging = null },
+                )
+            },
+    ) {
         val y = size.height - 5.dp.toPx()
         val hair = 1.dp.toPx()
         drawLine(
@@ -653,10 +721,16 @@ private fun ProgressRuler(fraction: Float, modifier: Modifier = Modifier) {
                 strokeWidth = hair,
             )
         }
+        // A bead he can see and take hold of: small while he reads, larger while the bars are up.
+        val radius = when {
+            dragging != null -> 8.dp.toPx()
+            big -> 6.dp.toPx()
+            else -> 3.5.dp.toPx()
+        }
         drawCircle(
             color = Terracotta,
-            radius = 3.5.dp.toPx(),
-            center = Offset(size.width * safe, y),
+            radius = radius,
+            center = Offset(size.width * shown, y),
         )
     }
 }
@@ -676,7 +750,20 @@ private fun Failure(message: String, onClose: () -> Unit) {
     }
 }
 
-private val RULER_HEIGHT = 16.dp
+private val RULER_HEIGHT = 30.dp
+
+/** The reading page's own top and bottom margin, kept even when the system bars are hidden. */
+private val PAGE_SAFE_MARGIN = 18.dp
+
+/** The activity a view lives in, through whatever context wrappers sit between them. */
+private fun android.content.Context.findActivity(): android.app.Activity? {
+    var context: android.content.Context? = this
+    while (context is android.content.ContextWrapper) {
+        if (context is android.app.Activity) return context
+        context = context.baseContext
+    }
+    return null
+}
 
 private const val BARS_VISIBLE_MS = 4_000L
 private const val MARK_NOTE_MS = 2_000L

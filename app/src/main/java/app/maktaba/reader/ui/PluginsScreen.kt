@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,7 +61,7 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
         Modifier
             .fillMaxSize()
             .background(Cream)
-            .systemBarsPadding()
+            .safeDrawingPadding()
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 6.dp, end = 12.dp, top = 8.dp),

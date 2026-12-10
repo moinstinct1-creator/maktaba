@@ -26,6 +26,7 @@ import org.readium.r2.navigator.epub.css.FontStyle
 import org.readium.r2.navigator.epub.css.FontWeight
 import org.readium.r2.navigator.preferences.FontFamily
 import org.readium.r2.shared.publication.Link
+import org.readium.r2.shared.publication.services.positions
 
 /**
  * Hosts the Readium EPUB navigator. The navigator is a Fragment, so it needs a Fragment host of
@@ -118,6 +119,12 @@ class ReadiumReaderFragment : Fragment() {
         handOverFontStack(nav, handle, prefs)
         watchForBlankPage(nav, handle, prefs)
         watchScrollPull(nav, handle, prefs)
+
+        // The engine's own page list, for the page count on the bottom bar and for the ruler.
+        viewLifecycleOwner.lifecycleScope.launch {
+            val counted = runCatching { publication.positions() }.getOrNull()
+            if (!counted.isNullOrEmpty()) handle.setPositions(counted)
+        }
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {

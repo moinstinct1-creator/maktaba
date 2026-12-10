@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.maktaba.reader.data.Fonts
 import app.maktaba.reader.data.isArabicScript
@@ -32,10 +35,13 @@ import app.maktaba.reader.readium.INTER_LATIN
  */
 @Composable
 fun ReaderGroup(title: String) {
+    // A group title has to read as a title: darker and larger than the rows under it.
     Text(
         title,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
+        style = MaterialTheme.typography.titleLarge,
+        color = Charcoal,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
     )
 }
 
@@ -108,11 +114,11 @@ fun FontFamilyControl(prefs: ReaderPrefs, onChange: () -> Unit) {
         imported.filter { !isArabicScript(it) }.map { "own:$it" to it } +
         system.filter { !isArabicScript(it) }.map { "sys:$it" to it }
 
-    ChoiceField("العربي", arabic, prefs.fontArabic) { value ->
+    ChoiceField("العربي", arabic, prefs.fontArabic, columns = 2) { value ->
         prefs.chooseFontArabic(value)
         onChange()
     }
-    ChoiceField("اللاتيني", latin, prefs.fontLatin) { value ->
+    ChoiceField("اللاتيني", latin, prefs.fontLatin, columns = 2) { value ->
         prefs.chooseFontLatin(value)
         onChange()
     }
@@ -188,6 +194,7 @@ fun ChoiceField(
     label: String?,
     options: List<Pair<String, String>>,
     current: String,
+    columns: Int = 3,
     onPick: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -222,7 +229,7 @@ fun ChoiceField(
             )
         }
         if (open) {
-            ChoiceList(options, current) { value ->
+            ChoiceList(options, current, columns) { value ->
                 onPick(value)
                 open = false
             }
@@ -234,28 +241,37 @@ fun ChoiceField(
 private fun ChoiceList(
     options: List<Pair<String, String>>,
     current: String,
+    columns: Int,
     onPick: (String) -> Unit,
 ) {
     Column {
-        // Three to a row, so a list that grows never runs off the edge of the screen.
-        options.chunked(3).forEach { row ->
+        // Every cell takes the same share of the row, and a name that is too long is cut short
+        // with an ellipsis instead of being broken one letter to a line.
+        options.chunked(columns).forEach { row ->
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(vertical = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
             ) {
                 row.forEach { (value, label) ->
                     Text(
                         text = label,
                         style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
+                            .weight(1f)
                             .clickable { onPick(value) }
                             .background(
                                 if (current == value) MaterialTheme.colorScheme.primaryContainer
                                 else MaterialTheme.colorScheme.surface,
                             )
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

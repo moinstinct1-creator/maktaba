@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -112,7 +112,7 @@ fun LibraryScreen(
         Modifier
             .fillMaxSize()
             .background(Cream)
-            .systemBarsPadding(),
+            .safeDrawingPadding(),
     ) {
         TopBar(
             onMenu = onMenu,
@@ -452,7 +452,7 @@ fun WindowPage(
         Modifier
             .fillMaxSize()
             .background(Cream)
-            .systemBarsPadding(),
+            .safeDrawingPadding(),
     ) {
         TopBar(onMenu = onMenu, title = window.label)
         Column(

@@ -16,13 +16,32 @@ data class TocEntry(val label: String, val depth: Int, val link: Link)
 class ReadiumHandle {
     var toc by mutableStateOf<List<TocEntry>>(emptyList())
     var fraction by mutableStateOf(0f)
-    var position by mutableStateOf(0)
     var chapter by mutableStateOf("")
     var ready by mutableStateOf(false)
 
     /** Where the reader is now: the file part it shows and how far into it, as the engine reports. */
     var href by mutableStateOf<String?>(null)
     var progression by mutableStateOf(0.0)
+
+    /** Which page of the file he is on, and how many pages the file holds. 0 means not counted yet. */
+    var position by mutableStateOf(0)
+    var pages by mutableStateOf(0)
+    private var positions: List<org.readium.r2.shared.publication.Locator> = emptyList()
+
+    /** The engine's own page list, kept so a drag on the ruler can land on a page and not between. */
+    fun setPositions(list: List<org.readium.r2.shared.publication.Locator>) {
+        positions = list
+        pages = list.size
+    }
+
+    /** A drag on the ruler: go to that page of the file. */
+    fun goToFraction(fraction: Float) {
+        val nav = navigator ?: return
+        if (positions.isEmpty()) return
+        val safe = fraction.coerceIn(0f, 1f)
+        val index = Math.round(safe * (positions.size - 1))
+        nav.go(positions[index.coerceIn(0, positions.size - 1)], false)
+    }
 
     /** Set by the screen: a touch on the page, in fractions of its width and height. */
     var onTapAt: ((Float, Float) -> Unit)? = null
