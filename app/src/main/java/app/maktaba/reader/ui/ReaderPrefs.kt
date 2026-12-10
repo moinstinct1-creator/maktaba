@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.maktaba.reader.data.FontScript
 import org.json.JSONObject
 
 class ReaderPrefs(context: Context) {
@@ -117,6 +118,38 @@ class ReaderPrefs(context: Context) {
         return if (old == "garamond" || old == "inter") old else "garamond"
     }
 
+    /**
+     * The faces each field shows. He chooses them himself in «إدارة الخطوط»; until he does, the four
+     * faces we ship are what both fields offer.
+     */
+    var shownArabic by mutableStateOf(storedShown("shownArabic", DEFAULT_ARABIC))
+        private set
+    var shownLatin by mutableStateOf(storedShown("shownLatin", DEFAULT_LATIN))
+        private set
+
+    fun shownFor(script: FontScript): List<String> =
+        if (script == FontScript.ARABIC) shownArabic else shownLatin
+
+    fun addShown(script: FontScript, value: String) {
+        if (value in shownFor(script)) return
+        saveShown(script, shownFor(script) + value)
+    }
+
+    fun removeShown(script: FontScript, value: String) {
+        saveShown(script, shownFor(script).filterNot { it == value })
+    }
+
+    private fun saveShown(script: FontScript, list: List<String>) {
+        val key = if (script == FontScript.ARABIC) "shownArabic" else "shownLatin"
+        prefs.edit().putString(key, list.joinToString("\n")).apply()
+        if (script == FontScript.ARABIC) shownArabic = list else shownLatin = list
+    }
+
+    private fun storedShown(key: String, fallback: List<String>): List<String> {
+        val raw = prefs.getString(key, null) ?: return fallback
+        return raw.split('\n').filter { it.isNotBlank() }
+    }
+
     fun chooseTextAlign(value: String) {
         textAlign = value
         prefs.edit().putString("textAlign", value).apply()
@@ -144,4 +177,9 @@ class ReaderPrefs(context: Context) {
         .put("direction", direction)
         .put("bookStyles", bookStyles)
         .toString()
+
+    companion object {
+        val DEFAULT_ARABIC = listOf("amiri", "serif", "sans")
+        val DEFAULT_LATIN = listOf("garamond", "inter")
+    }
 }

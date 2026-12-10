@@ -180,7 +180,7 @@ fun FontsScreen(
                 // A face whose file cannot be opened is not hidden: it stays in the list, and its
                 // name is what places it.
                 Text(
-                    "خطوط تعذّر فتح ملفاتها، فحُكم عليها بأسمائها: $unread، وهي باقية في القائمة.",
+                    "خطوط تعذّر فتح ملفاتها، وحُكم عليها بأسمائها: $unread.",
                     fontSize = 12.sp,
                     color = Soft,
                 )

@@ -25,6 +25,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.maktaba.reader.data.Fonts
 import app.maktaba.reader.data.FontScript
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.maktaba.reader.data.fieldOf
 import app.maktaba.reader.readium.GARAMOND
 import app.maktaba.reader.readium.INTER_LATIN
@@ -89,46 +91,90 @@ fun FontWeightControl(prefs: ReaderPrefs, onChange: () -> Unit) {
     )
 }
 
+/** The name a stored face is shown under. */
+fun fontLabel(value: String): String = when {
+    value == "amiri" -> "أميري"
+    value == "serif" -> "نسخي"
+    value == "sans" -> "بلا زخرفة"
+    value == "garamond" -> GARAMOND
+    value == "inter" -> INTER_LATIN
+    value.startsWith("own:") -> value.removePrefix("own:")
+    value.startsWith("sys:") -> value.removePrefix("sys:")
+    else -> value
+}
+
+/** Every face that belongs to a script: the ones we ship, his own, and the phone's. */
+suspend fun availableFaces(fonts: Fonts, script: FontScript): List<String> =
+    withContext(Dispatchers.IO) {
+        val shipped = if (script == FontScript.ARABIC) ReaderPrefs.DEFAULT_ARABIC
+        else ReaderPrefs.DEFAULT_LATIN
+        val own = runCatching {
+            fonts.list()
+                .filter { fieldOf(fonts.scriptOf(it), it.name) == script }
+                .map { "own:${it.name}" }
+        }.getOrDefault(emptyList())
+        val system = runCatching {
+            fonts.systemFaces()
+                .filter { fieldOf(it.script, it.name) == script }
+                .map { "sys:${it.name}" }
+        }.getOrDefault(emptyList())
+        shipped + own + system
+    }
+
 /**
- * The font, in two fields: one for the Arabic face and one for the Latin. Tapping a field opens the
- * faces that belong to that script, so the two lists never mix.
+ * The font, in two fields: one for the Arabic face and one for the Latin. Each field shows the faces
+ * he put in it, and its last cell opens «إدارة الخطوط» where he adds and removes them.
  */
 @Composable
 fun FontFamilyControl(prefs: ReaderPrefs, onChange: () -> Unit) {
     val context = LocalContext.current
     val fonts = remember { Fonts(context) }
-    // Faces he brought in and the ones already on the phone are read once, when the panel opens.
-    // Each face carries the script its own file turned out to hold, not the one its name suggests.
-    val imported by produceState(emptyList<Pair<String, FontScript>>()) {
-        value = runCatching {
-            fonts.list().map { it.name to fieldOf(fonts.scriptOf(it), it.name) }
-        }.getOrDefault(emptyList())
-    }
-    val system by produceState(emptyList<Pair<String, FontScript>>()) {
-        value = runCatching {
-            fonts.systemFaces().map { it.name to fieldOf(it.script, it.name) }
-        }.getOrDefault(emptyList())
-    }
+    var managing by remember { mutableStateOf<FontScript?>(null) }
 
     Text("نوع الخط", style = MaterialTheme.typography.bodyMedium)
 
-    // The Arabic faces keep Arabic names; a Latin face is named in its own Latin letters.
-    val arabic = listOf("amiri" to "أميري", "serif" to "نسخي", "sans" to "بلا زخرفة") +
-        imported.filter { it.second == FontScript.ARABIC }.map { "own:${it.first}" to it.first } +
-        system.filter { it.second == FontScript.ARABIC }.map { "sys:${it.first}" to it.first }
-    val latin = listOf("garamond" to GARAMOND, "inter" to INTER_LATIN) +
-        imported.filter { it.second == FontScript.LATIN }.map { "own:${it.first}" to it.first } +
-        system.filter { it.second == FontScript.LATIN }.map { "sys:${it.first}" to it.first }
+    FontField(prefs, fonts, FontScript.ARABIC, "العربي", "أضف إلى العربي", onChange) { managing = it }
+    FontField(prefs, fonts, FontScript.LATIN, "اللاتيني", "أضف إلى اللاتيني", onChange) { managing = it }
 
-    ChoiceField("العربي", arabic, prefs.fontArabic, columns = 2) { value ->
-        prefs.chooseFontArabic(value)
-        onChange()
-    }
-    ChoiceField("اللاتيني", latin, prefs.fontLatin, columns = 2) { value ->
-        prefs.chooseFontLatin(value)
-        onChange()
+    managing?.let { script ->
+        FontManagerDialog(
+            prefs = prefs,
+            fonts = fonts,
+            script = script,
+            onClose = {
+                managing = null
+                onChange()
+            },
+        )
     }
 }
+
+@Composable
+private fun FontField(
+    prefs: ReaderPrefs,
+    fonts: Fonts,
+    script: FontScript,
+    label: String,
+    addLabel: String,
+    onChange: () -> Unit,
+    onManage: (FontScript) -> Unit,
+) {
+    val current = if (script == FontScript.ARABIC) prefs.fontArabic else prefs.fontLatin
+    val shown = prefs.shownFor(script)
+    // A face chosen somewhere else stays visible even before he adds it to this field.
+    val values = if (current.isNotBlank() && current !in shown) listOf(current) + shown else shown
+    val options = values.map { it to fontLabel(it) } + ("manage" to addLabel)
+    ChoiceField(label, options, current, columns = 2) { value ->
+        if (value == "manage") {
+            onManage(script)
+        } else {
+            if (script == FontScript.ARABIC) prefs.chooseFontArabic(value)
+            else prefs.chooseFontLatin(value)
+            onChange()
+        }
+    }
+}
+
 @Composable
 fun TextAlignControl(prefs: ReaderPrefs, onChange: () -> Unit) {
     ChoiceField(
