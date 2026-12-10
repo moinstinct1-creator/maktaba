@@ -252,7 +252,7 @@ class View {
     }
     async load(src, afterLoad, beforeRender) {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
-        return new Promise(resolve => {
+        const loaded = new Promise(resolve => {
             this.#iframe.addEventListener('load', () => {
                 const doc = this.document
                 afterLoad?.(doc)
@@ -279,8 +279,20 @@ class View {
 
                 resolve()
             }, { once: true })
-            this.#iframe.src = src
         })
+        this.#iframe.src = src
+        // A blob: frame that never loads leaves the reader blank with nothing to
+        // report. After a few seconds, hand the same document over as srcdoc
+        // instead, which goes through a different path in the browser.
+        const rescue = setTimeout(async () => {
+            try {
+                const text = await (await fetch(src)).text()
+                this.#iframe.removeAttribute('src')
+                this.#iframe.srcdoc = text
+            } catch (e) { /* nothing else to try; the app reports the stall */ }
+        }, 4000)
+        await loaded
+        clearTimeout(rescue)
     }
     render(layout) {
         if (!layout) return

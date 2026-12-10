@@ -243,6 +243,7 @@ const startPlugins = () => {
 }
 
 const open = async (url, cfi, prefsJson, pluginsJson) => {
+    const stage = name => post('log', name)
     try {
         if (prefsJson) Object.assign(state.prefs, JSON.parse(prefsJson))
         if (pluginsJson) {
@@ -260,8 +261,10 @@ const open = async (url, cfi, prefsJson, pluginsJson) => {
         }
         for (const el of Array.from(document.body.querySelectorAll('foliate-view'))) el.remove()
 
+        stage('read:start')
         const book = await makeBook(url)
         state.book = book
+        stage('read:done')
         const { progression, content } = decideDirection(book)
         book.dir = progression
         state.rtl = content === 'rtl'
@@ -275,7 +278,9 @@ const open = async (url, cfi, prefsJson, pluginsJson) => {
         const view = document.createElement('foliate-view')
         state.view = view
         document.body.append(view)
+        stage('view:open')
         await view.open(book)
+        stage('view:opened')
 
         view.addEventListener('relocate', onRelocate)
         try {
@@ -285,7 +290,9 @@ const open = async (url, cfi, prefsJson, pluginsJson) => {
             fail(e)
         }
 
+        stage('view:init')
         await view.init({ lastLocation: state.cfi })
+        stage('view:inited')
 
         state.ready = true
         post('ready', labelOf(book.metadata?.title), labelOf(book.metadata?.author),

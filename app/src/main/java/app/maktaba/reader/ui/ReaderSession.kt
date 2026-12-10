@@ -51,6 +51,7 @@ class ReaderSession(
     private var pageHref: String? = null
     private var pageError: String? = null
     private var readerType: String? = null
+    private var readerState: String? = null
     private var readyFlag: String? = null
     private var readyState: String? = null
     private val marks = ArrayList<String>()
@@ -106,9 +107,7 @@ class ReaderSession(
         pageFinished = true
         status = "الصفحة اشتغلت، بنجهّز المحرّك"
         mark("page finished")
-        probe("typeof window.Reader") { value -> readerType = value }
-        probe("typeof window.ReaderReady") { value -> readyFlag = value }
-        probe("document.readyState") { value -> readyState = value }
+        probeValues()
         openInPage()
         scope.launch { checkEngine() }
     }
@@ -148,9 +147,10 @@ class ReaderSession(
         }
         sb.append("page: ").append(pageHref ?: "-").append("\n")
         pageError?.let { sb.append("page error: ").append(it).append("\n") }
-        sb.append("Reader=").append(readerType ?: "-")
-        sb.append(" ReaderReady=").append(readyFlag ?: "-")
-        sb.append(" readyState=").append(readyState ?: "-").append("\n")
+        sb.append("ReaderReady=").append(readyFlag ?: "-").append("\n")
+        sb.append("Reader keys=").append(readerType ?: "-").append("\n")
+        sb.append("Reader state=").append(readerState ?: "-").append("\n")
+        sb.append("readyState=").append(readyState ?: "-").append("\n")
         lastConsole?.let { sb.append("console: ").append(it.take(220)).append("\n") }
         for (line in marks) sb.append("· ").append(line).append("\n")
         return sb.toString().trim()
@@ -185,12 +185,12 @@ class ReaderSession(
         delay(3500)
         if (ready || failure != null) return
         var answer: String? = null
-        probe("typeof window.ReaderReady") { value -> answer = value; readyFlag = value }
-        probe("typeof window.Reader") { value -> readerType = value }
+        probeValues()
+        probe("String(window.ReaderReady)") { value -> answer = value }
         delay(1200)
         if (ready || failure != null) return
         val value = answer ?: return
-        if (value.contains("undefined")) {
+        if (value.contains("undefined") || value.contains("false")) {
             status = "المحرّك ما اشتغلش"
             failure = engineFailure()
         } else {
@@ -214,6 +214,20 @@ class ReaderSession(
         }
         library.note("watchdog: ${failure}")
     }
+
+    /** The values themselves, not their types: a report of types says nothing. */
+    private fun probeValues() {
+        probe("String(window.ReaderReady)") { value -> readyFlag = plain(value) }
+        probe("window.Reader ? Object.keys(window.Reader).join(',') : 'none'") { value ->
+            readerType = plain(value)
+        }
+        probe("window.Reader && window.Reader.state ? window.Reader.state() : 'none'") { value ->
+            readerState = plain(value)
+        }
+        probe("document.readyState") { value -> readyState = plain(value) }
+    }
+
+    private fun plain(value: String): String = value.trim().removeSurrounding("\"")
 
     private fun probe(script: String, then: (String) -> Unit) {
         val web: WebView? = webView
@@ -291,7 +305,10 @@ class ReaderSession(
             failure = message
         }
 
-        override fun onLog(message: String) = Unit
+        override fun onLog(message: String) {
+            mark("js: $message")
+            library.note("js: $message")
+        }
 
         override fun onPluginPanel(pluginId: String, title: String, html: String) {
             panel = PluginPanel(pluginId, title, html)
