@@ -1,0 +1,360 @@
+// المكتبة reader layer: a thin bridge between the Android app and foliate-js.
+// foliate-js owns pagination and EPUB parsing; this file owns preferences,
+// direction, the styles injected into the book, and the messages to Kotlin.
+
+import { makeBook } from './foliate/view.js'
+import { loadPlugins } from './plugins.js'
+
+const ANDROID = window.Android
+const post = (name, ...args) => {
+    try {
+        if (ANDROID && typeof ANDROID[name] === 'function') ANDROID[name](...args)
+    } catch (e) {
+        console.error('bridge', e)
+    }
+}
+const fail = e => post('error', String(e && e.message ? e.message : e))
+window.addEventListener('error', e => fail(e.message || e.error))
+window.addEventListener('unhandledrejection', e => fail(e.reason))
+
+const THEMES = {
+    day: { bg: '#FBF7EE', fg: '#1A1A1A', link: '#7A5B2E' },
+    sepia: { bg: '#F2E7CE', fg: '#3A2E1C', link: '#6B4B1E' },
+    night: { bg: '#101010', fg: '#C7C7C7', link: '#8FB3D9' },
+}
+
+const state = {
+    prefs: {
+        theme: 'day',
+        fontSize: 20,
+        lineHeight: 1.9,
+        direction: 'auto',
+        bookStyles: false,
+    },
+    view: null,
+    book: null,
+    url: null,
+    cfi: null,
+    rtl: false,
+    ready: false,
+    plugins: [],
+    selectionCallbacks: [],
+    lastSelection: '',
+}
+
+const labelOf = x => {
+    if (!x) return ''
+    if (typeof x === 'string') return x
+    const keys = Object.keys(x)
+    return keys.length ? String(x[keys[0]]) : ''
+}
+
+const tocOf = book => {
+    const out = []
+    const walk = (items, depth) => {
+        for (const item of items || []) {
+            out.push({ label: labelOf(item.label), href: item.href || '', depth })
+            if (item.subitems) walk(item.subitems, depth + 1)
+        }
+    }
+    walk(book.toc, 0)
+    return out
+}
+
+const isRtlLanguage = lang => /^(ar|fa|he|ur|ps|ckb|sd|ug)/i.test(String(lang || ''))
+
+const decideDir = book => {
+    const pref = state.prefs.direction
+    if (pref === 'rtl' || pref === 'ltr') return pref
+    if (book.dir === 'rtl' || book.dir === 'ltr') return book.dir
+    return isRtlLanguage(book.metadata?.language) ? 'rtl' : 'ltr'
+}
+
+// Line height never drops below the floor: Arabic marks sit above and below the
+// baseline and get clipped by tight leading.
+const buildCSS = () => {
+    const theme = THEMES[state.prefs.theme] || THEMES.day
+    const lineHeight = Math.max(1.75, Number(state.prefs.lineHeight) || 1.9)
+    const fontSize = Math.max(12, Math.min(48, Number(state.prefs.fontSize) || 20))
+    const dir = state.rtl ? 'rtl' : 'ltr'
+    return `
+@namespace epub "http://www.idpf.org/2007/ops";
+@font-face {
+    font-family: 'Amiri';
+    font-weight: normal;
+    font-style: normal;
+    src: url('/assets/fonts/Amiri-Regular.ttf') format('truetype');
+}
+@font-face {
+    font-family: 'Amiri';
+    font-weight: bold;
+    font-style: normal;
+    src: url('/assets/fonts/Amiri-Bold.ttf') format('truetype');
+}
+html {
+    background: ${theme.bg} !important;
+}
+body {
+    background: ${theme.bg} !important;
+    color: ${theme.fg} !important;
+    direction: ${dir} !important;
+    unicode-bidi: plaintext;
+    font-family: 'Amiri', serif !important;
+    font-size: ${fontSize}px !important;
+    line-height: ${lineHeight} !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    -webkit-hyphens: manual !important;
+    hyphens: manual !important;
+}
+p, li, blockquote, dd, dt, td, th, div, span, section, article {
+    line-height: ${lineHeight} !important;
+    -webkit-hyphens: manual !important;
+    hyphens: manual !important;
+}
+p {
+    margin: 0 0 ${(fontSize * 0.55).toFixed(1)}px 0 !important;
+    text-indent: 0 !important;
+}
+h1, h2, h3, h4, h5, h6 {
+    color: ${theme.fg} !important;
+    line-height: 1.7 !important;
+    margin: ${(fontSize * 0.7).toFixed(1)}px 0 ${(fontSize * 0.4).toFixed(1)}px 0 !important;
+}
+a { color: ${theme.link} !important; }
+img, svg, image { max-width: 100% !important; height: auto !important; }
+pre { white-space: pre-wrap !important; }
+::selection { background: rgba(128, 110, 60, .3); }
+`
+}
+
+const applyThemeToShell = () => {
+    const theme = THEMES[state.prefs.theme] || THEMES.day
+    document.documentElement.style.background = theme.bg
+    document.body.style.background = theme.bg
+}
+
+const onRelocate = e => {
+    const detail = e.detail || {}
+    const location = detail.location || {}
+    if (detail.cfi) state.cfi = detail.cfi
+    post(
+        'progress',
+        String(detail.cfi || ''),
+        Number(detail.fraction || 0),
+        Number(location.current || 0),
+        Number(location.total || 0),
+        state.rtl ? 1 : 0,
+    )
+}
+
+
+// ---- plugin context -------------------------------------------------------
+
+const contentsOf = () => {
+    try {
+        return state.view?.renderer?.getContents?.() || []
+    } catch (e) {
+        return []
+    }
+}
+
+const getSelection = () => {
+    for (const { doc } of contentsOf()) {
+        try {
+            const selection = doc.getSelection?.()
+            const text = selection ? String(selection) : ''
+            if (text && text.trim()) return text.trim()
+        } catch (e) { /* frame gone */ }
+    }
+    return ''
+}
+
+const pageText = () => {
+    const { doc } = contentsOf()[0] || {}
+    if (!doc || !doc.body) return ''
+    return String(doc.body.innerText || doc.body.textContent || '').trim()
+}
+
+const chapterText = () => {
+    const label = state.book?.toc ? labelOf(state.book.toc[0]?.label) : ''
+    return label
+}
+
+const pollSelection = () => {
+    if (!state.selectionCallbacks.length) return
+    const text = getSelection()
+    if (text === state.lastSelection) return
+    state.lastSelection = text
+    for (const callback of state.selectionCallbacks) {
+        try {
+            callback(text)
+        } catch (e) {
+            fail(e)
+        }
+    }
+}
+setInterval(pollSelection, 400)
+
+const pluginContext = () => ({
+    info: {
+        title: labelOf(state.book?.metadata?.title),
+        author: labelOf(state.book?.metadata?.author),
+        rtl: state.rtl,
+    },
+    log: message => post('log', String(message)),
+    getSelection,
+    onSelection: (id, callback) => {
+        if (typeof callback === 'function') state.selectionCallbacks.push(callback)
+    },
+    pageText,
+    chapterText,
+    next: () => move('next'),
+    prev: () => move('prev'),
+    goToHref: href => {
+        if (state.view) state.view.goTo(href).catch(fail)
+    },
+    panel: (id, title, html) => post('pluginPanel', String(id), String(title), String(html)),
+    closePanel: id => post('pluginClose', String(id)),
+    storeGet: (id, key) => {
+        try {
+            return ANDROID?.pluginStoreGet?.(String(id), String(key)) ?? null
+        } catch (e) {
+            return null
+        }
+    },
+    storeSet: (id, key, value) => {
+        try {
+            ANDROID?.pluginStoreSet?.(String(id), String(key), String(value))
+        } catch (e) { /* ignore */ }
+    },
+})
+
+const startPlugins = () => {
+    state.selectionCallbacks = []
+    loadPlugins(state.plugins, pluginContext())
+}
+
+const open = async (url, cfi, prefsJson, pluginsJson) => {
+    try {
+        if (prefsJson) Object.assign(state.prefs, JSON.parse(prefsJson))
+        if (pluginsJson) {
+            try { state.plugins = JSON.parse(pluginsJson) || [] } catch (e) { state.plugins = [] }
+        }
+        state.url = url
+        state.cfi = cfi || null
+        state.ready = false
+        applyThemeToShell()
+
+        if (state.view) {
+            try { state.view.close() } catch (e) { /* already gone */ }
+            state.view.remove()
+            state.view = null
+        }
+        for (const el of Array.from(document.body.querySelectorAll('foliate-view'))) el.remove()
+
+        const book = await makeBook(url)
+        state.book = book
+        const dir = decideDir(book)
+        book.dir = dir
+        state.rtl = dir === 'rtl'
+
+        if (!state.prefs.bookStyles && book.transformTarget) {
+            book.transformTarget.addEventListener('data', ({ detail }) => {
+                if (detail && detail.type === 'text/css') detail.data = Promise.resolve('')
+            })
+        }
+
+        const view = document.createElement('foliate-view')
+        state.view = view
+        document.body.append(view)
+        await view.open(book)
+
+        view.addEventListener('relocate', onRelocate)
+        try {
+            view.renderer.setAttribute('margin', '10px')
+            view.renderer.setStyles(buildCSS())
+        } catch (e) {
+            fail(e)
+        }
+
+        await view.init({ lastLocation: state.cfi })
+
+        state.ready = true
+        post('ready', labelOf(book.metadata?.title), labelOf(book.metadata?.author),
+            JSON.stringify(tocOf(book)))
+        startPlugins()
+    } catch (e) {
+        fail('open: ' + (e && e.message ? e.message : e))
+    }
+}
+
+const reopen = async () => {
+    if (!state.url) return
+    const cfi = state.cfi
+    await open(state.url, cfi, JSON.stringify(state.prefs))
+}
+
+const applyPrefs = json => {
+    let next
+    try { next = JSON.parse(json) } catch (e) { return }
+    const relayout = next.direction !== state.prefs.direction
+        || next.bookStyles !== state.prefs.bookStyles
+    Object.assign(state.prefs, next)
+    applyThemeToShell()
+    if (!state.view) return
+    if (relayout) { reopen(); return }
+    try {
+        state.view.renderer.setStyles(buildCSS())
+        state.view.renderer.render()
+    } catch (e) {
+        fail(e)
+    }
+}
+
+const move = action => {
+    if (!state.view || !state.ready) return
+    try {
+        const result = state.view[action]()
+        if (result && result.catch) result.catch(fail)
+    } catch (e) {
+        fail(e)
+    }
+}
+
+window.Reader = {
+    open,
+    applyPrefs,
+    setPlugins: json => {
+        try { state.plugins = JSON.parse(json) || [] } catch (e) { state.plugins = [] }
+        startPlugins()
+    },
+    next: () => move('next'),
+    prev: () => move('prev'),
+    goLeft: () => move('goLeft'),
+    goRight: () => move('goRight'),
+    tap: zone => {
+        if (zone === 0) move('goLeft')
+        else if (zone === 2) move('goRight')
+    },
+    swipe: dx => {
+        if (dx < 0) move('goLeft')
+        else move('goRight')
+    },
+    goToHref: href => {
+        if (!state.view || !href) return
+        state.view.goTo(href).catch(fail)
+    },
+    goToFraction: fraction => {
+        if (!state.view) return
+        state.view.goToFraction(Number(fraction)).catch(fail)
+    },
+    state: () => JSON.stringify({
+        rtl: state.rtl,
+        ready: state.ready,
+        cfi: state.cfi,
+        title: labelOf(state.book?.metadata?.title),
+    }),
+}
+
+post('pageLoaded')
