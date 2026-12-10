@@ -2,6 +2,7 @@ package app.maktaba.reader
 
 import android.content.Intent
 import android.net.Uri
+import android.view.KeyEvent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -34,6 +35,7 @@ import app.maktaba.reader.data.Library
 import app.maktaba.reader.ui.LibraryScreen
 import app.maktaba.reader.ui.MaktabaTheme
 import app.maktaba.reader.ui.PluginsScreen
+import app.maktaba.reader.readium.ReadiumSession
 import app.maktaba.reader.ui.ReaderPrefs
 import app.maktaba.reader.readium.ReadiumReaderScreen
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
@@ -42,6 +44,8 @@ import kotlinx.coroutines.launch
 class MainActivity : FragmentActivity() {
 
     private lateinit var library: Library
+    private lateinit var prefs: ReaderPrefs
+    private var currentBook: String? = null
     private var handedBook by mutableStateOf<String?>(null)
     private var handedFailure by mutableStateOf<String?>(null)
 
@@ -55,7 +59,7 @@ class MainActivity : FragmentActivity() {
         }
         super.onCreate(savedInstanceState)
         library = Library(applicationContext)
-        val prefs = ReaderPrefs(applicationContext)
+        prefs = ReaderPrefs(applicationContext)
         val windows = WindowPrefs(applicationContext)
         setContent {
             MaktabaTheme {
@@ -64,6 +68,7 @@ class MainActivity : FragmentActivity() {
                     prefs = prefs,
                     windows = windows,
                     handedBook = handedBook,
+                    onBookShown = { currentBook = it },
                     handedFailure = handedFailure,
                     onHandedBookTaken = { handedBook = null },
                     onHandedFailureDismissed = { handedFailure = null },
@@ -71,6 +76,28 @@ class MainActivity : FragmentActivity() {
             }
         }
         if (savedInstanceState == null) takeBookFrom(intent)
+    }
+
+    /**
+     * The volume keys turn the page while a book is open, when he has that switched on. They keep
+     * their normal job everywhere else in the app.
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val bookId = currentBook
+        if (bookId != null && ::prefs.isInitialized && prefs.volumeKeys) {
+            val handle = ReadiumSession.handle(bookId)
+            when (keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    handle.next(prefs.animatedTurns)
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    handle.prev(prefs.animatedTurns)
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -104,6 +131,7 @@ private fun App(
     prefs: ReaderPrefs,
     windows: WindowPrefs,
     handedBook: String?,
+    onBookShown: (String?) -> Unit,
     handedFailure: String?,
     onHandedBookTaken: () -> Unit,
     onHandedFailureDismissed: () -> Unit,
@@ -119,6 +147,8 @@ private fun App(
         openBook = handed
         onHandedBookTaken()
     }
+
+    LaunchedEffect(openBook) { onBookShown(openBook) }
 
     val book = openBook
     when {

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -205,6 +206,7 @@ internal fun TopBar(
     onMenu: () -> Unit,
     title: String,
     onAdd: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
 ) {
     Row(
         Modifier
@@ -212,16 +214,29 @@ internal fun TopBar(
             .padding(start = 10.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            Icons.Filled.Menu,
-            contentDescription = "القائمة",
-            tint = Charcoal,
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClick = onMenu)
-                .padding(8.dp)
-                .size(22.dp),
-        )
+        if (onBack != null) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "رجوع",
+                tint = Charcoal,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onBack)
+                    .padding(8.dp)
+                    .size(22.dp),
+            )
+        } else {
+            Icon(
+                Icons.Filled.Menu,
+                contentDescription = "القائمة",
+                tint = Charcoal,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onMenu)
+                    .padding(8.dp)
+                    .size(22.dp),
+            )
+        }
         Spacer(Modifier.weight(1f))
         // «المكتبة» set in the lettering of his own wordmark, not in a UI typeface.
         Image(

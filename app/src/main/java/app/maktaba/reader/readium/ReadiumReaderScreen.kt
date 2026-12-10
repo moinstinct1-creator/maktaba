@@ -310,14 +310,14 @@ fun ReadiumReaderScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(onClick = { handle.prev() }) {
+                    IconButton(onClick = { handle.prev(prefs.animatedTurns) }) {
                         Icon(Icons.Filled.ChevronRight, contentDescription = "السابق")
                     }
                     Text(
                         text = percent(handle.fraction),
                         style = MaterialTheme.typography.labelLarge,
                     )
-                    IconButton(onClick = { handle.next() }) {
+                    IconButton(onClick = { handle.next(prefs.animatedTurns) }) {
                         Icon(Icons.Filled.ChevronLeft, contentDescription = "التالي")
                     }
                 }

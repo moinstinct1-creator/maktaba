@@ -59,6 +59,40 @@ fun SettingsScreen(
 ) {
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Window?>(null) }
+    var turning by remember { mutableStateOf(false) }
+
+    if (turning) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Cream)
+                .systemBarsPadding(),
+        ) {
+            TopBar(onMenu = onMenu, title = "التقليب ومؤشر الصفحات", onBack = { turning = false })
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp),
+            ) {
+                Spacer(Modifier.height(10.dp))
+                SwitchRow(
+                    title = "تقليب متحرك",
+                    subtitle = "قم بعرض التقليب المتحرك عند التقليب بواسطة أزرار الصوت وباللمس",
+                    checked = prefs.animatedTurns,
+                    onChange = { prefs.chooseAnimatedTurns(it) },
+                )
+                SwitchRow(
+                    title = "أزرار الصوت",
+                    subtitle = "استخدم أزرار الصوت لقلب الصفحات",
+                    checked = prefs.volumeKeys,
+                    onChange = { prefs.chooseVolumeKeys(it) },
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+        return
+    }
 
     Column(
         Modifier
@@ -130,6 +164,17 @@ fun SettingsScreen(
             ) {
                 // These are the page's own settings, not something changed mid-sentence; the panel
                 // at the reader keeps what he changes while reading.
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { turning = true }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("التقليب ومؤشر الصفحات", fontSize = 16.sp, color = Charcoal, modifier = Modifier.weight(1f))
+                    Text("‹", fontSize = 20.sp, color = Soft)
+                }
+                Spacer(Modifier.height(6.dp))
                 LayoutModeControl(prefs) {}
                 Spacer(Modifier.height(10.dp))
                 DirectionControl(prefs) {}
@@ -249,6 +294,39 @@ private fun WindowRow(
             checked = checked,
             onCheckedChange = { onCheckedChange(it) },
             enabled = !window.home,
+            colors = CheckboxDefaults.colors(
+                checkedColor = Terracotta,
+                uncheckedColor = Soft,
+                checkmarkColor = Cream,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, color = Charcoal)
+            Text(subtitle, fontSize = 12.sp, color = Soft)
+        }
+        Spacer(Modifier.width(10.dp))
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { onChange(it) },
             colors = CheckboxDefaults.colors(
                 checkedColor = Terracotta,
                 uncheckedColor = Soft,

@@ -28,6 +28,10 @@ class ReaderPrefs(context: Context) {
         private set
     var fullscreen by mutableStateOf(prefs.getBoolean("fullscreen", false))
         private set
+    var animatedTurns by mutableStateOf(prefs.getBoolean("animatedTurns", true))
+        private set
+    var volumeKeys by mutableStateOf(prefs.getBoolean("volumeKeys", true))
+        private set
     var bookStyles by mutableStateOf(prefs.getBoolean("bookStyles", false))
         private set
     var renderMode by mutableStateOf(prefs.getString("renderMode", "hw") ?: "hw")
@@ -59,6 +63,16 @@ class ReaderPrefs(context: Context) {
     fun chooseBookStyles(value: Boolean) {
         bookStyles = value
         prefs.edit().putBoolean("bookStyles", value).apply()
+    }
+
+    fun chooseAnimatedTurns(value: Boolean) {
+        animatedTurns = value
+        prefs.edit().putBoolean("animatedTurns", value).apply()
+    }
+
+    fun chooseVolumeKeys(value: Boolean) {
+        volumeKeys = value
+        prefs.edit().putBoolean("volumeKeys", value).apply()
     }
 
     fun chooseFullscreen(value: Boolean) {

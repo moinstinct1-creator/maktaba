@@ -43,9 +43,9 @@ class ReadiumHandle {
         ready = false
     }
 
-    fun next() { navigator?.goForward(true) }
+    fun next(animated: Boolean = true) { navigator?.goForward(animated) }
 
-    fun prev() { navigator?.goBackward(true) }
+    fun prev(animated: Boolean = true) { navigator?.goBackward(animated) }
 
     fun goTo(entry: TocEntry) { navigator?.go(entry.link, true) }
 
