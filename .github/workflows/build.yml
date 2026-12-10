@@ -37,14 +37,32 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/maktaba.p12"
           echo "MAKTABA_KEYSTORE=$RUNNER_TEMP/maktaba.p12" >> "$GITHUB_ENV"
 
+      # readium runs used to restore a cache keyed to main and never write one back,
+      # so every run re-fetched the whole plugin set; one blip killed the build in 35s.
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Build
         env:
           MAKTABA_KEYSTORE_PASSWORD: ${{ secrets.MAKTABA_KEYSTORE_PASSWORD }}
           MAKTABA_KEY_ALIAS: ${{ secrets.MAKTABA_KEY_ALIAS }}
           MAKTABA_KEY_PASSWORD: ${{ secrets.MAKTABA_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon :app:assembleRelease
+        run: |
+          set -uo pipefail
+          # retry only a dependency-fetch failure; a compile error fails once and stops.
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/build-$attempt.log"
+            ./gradlew --no-daemon :app:assembleRelease 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            if [ "$attempt" -lt 3 ] && grep -q "could not resolve plugin artifact" "$log"; then
+              echo "::warning::the plugin fetch failed on attempt $attempt of 3; retrying in 20s"
+              sleep 20
+              continue
+            fi
+            exit "$status"
+          done
 
       - name: Verify the signature and the package
         run: |
