@@ -460,7 +460,7 @@ private fun SettingsSheet(session: ReaderSession, prefs: ReaderPrefs, onClose: (
             )
             ChoiceRow(
                 label = "أنماط الكتاب",
-                options = listOf("off" to "مقفولة", "on" to "مفتوحة"),
+                options = listOf("off" to "مقفول", "on" to "مفتوح"),
                 selected = if (prefs.bookStyles) "on" else "off",
                 onSelect = { prefs.chooseBookStyles(it == "on"); session.applyPrefs() },
             )

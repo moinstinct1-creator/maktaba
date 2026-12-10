@@ -94,7 +94,7 @@ jobs:
           code=$(curl -s -o /tmp/release.json -w '%{http_code}' -H "$auth" "$api/releases/tags/$tag")
           if [ "$code" != "200" ]; then
             curl -sS -X POST -H "$auth" -H "Content-Type: application/json" \
-              -d "{\"tag_name\":\"$tag\",\"name\":\"المكتبة $VERSION — تجريبي (beta)\",\"body\":\"نسخة تجريبية من المكتبة $VERSION. Signed arm64 build.\\n\\nهذه نسخة تجريبية وليست النسخة النهائية.\"}" \
+              -d "{\"tag_name\":\"$tag\",\"name\":\"المكتبة $VERSION — تجريبي\",\"body\":\"نسخة تجريبية من المكتبة $VERSION، موقّعة لمعمارية arm64.\\n\\nهذه نسخة تجريبية وليست النسخة النهائية.\"}" \
               "$api/releases" > /tmp/release.json
           fi
           release_id=$(jq -r '.id' /tmp/release.json)
