@@ -60,7 +60,7 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Paper)
+            .background(Cream)
             .systemBarsPadding()
     ) {
         Row(
@@ -68,13 +68,13 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Ink)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Charcoal)
             }
             Text(
                 "الإضافات",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = Ink,
+                color = Charcoal,
             )
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("أضف إضافة") }
@@ -85,7 +85,7 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
                 "الوصول إليه، وأنت تشغّلها أو تُغلقها. ولا إضافة ترى كتبك إلا بالصلاحيات التي توافق عليها.",
             Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
             style = MaterialTheme.typography.bodySmall,
-            color = Muted,
+            color = Soft,
         )
 
         message?.let {
@@ -93,7 +93,7 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
                 it,
                 Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
-                color = Leather,
+                color = Terracotta,
             )
         }
 
@@ -103,9 +103,9 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("لا إضافات مركّبة", style = MaterialTheme.typography.titleMedium, color = Ink)
+                Text("لا إضافات مركّبة", style = MaterialTheme.typography.titleMedium, color = Charcoal)
                 Spacer(Modifier.height(6.dp))
-                Text("إذا نزّلت إضافة، فاضغط «أضف إضافة» واختر الملف", color = Muted)
+                Text("إذا نزّلت إضافة، فاضغط «أضف إضافة» واختر الملف", color = Soft)
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -131,18 +131,18 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
 @Composable
 private fun PluginRow(plugin: Plugin, onToggle: (Boolean) -> Unit, onRemove: () -> Unit) {
     Surface(
-        color = PaperDeep,
+        color = CreamDeep,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(plugin.name, style = MaterialTheme.typography.titleSmall, color = Ink)
+                    Text(plugin.name, style = MaterialTheme.typography.titleSmall, color = Charcoal)
                     Text(
                         "نسخة ${plugin.version}" + if (plugin.description.isNotBlank()) " · ${plugin.description}" else "",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Muted,
+                        color = Soft,
                     )
                 }
                 Switch(checked = plugin.enabled, onCheckedChange = onToggle)
@@ -152,14 +152,13 @@ private fun PluginRow(plugin: Plugin, onToggle: (Boolean) -> Unit, onRemove: () 
                     "الصلاحيات: " + plugin.capabilities.split(",").joinToString("، "),
                     Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.labelSmall,
-                    color = Muted,
+                    color = Soft,
                 )
             }
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = onRemove) { Text("أزلها", color = Color0) }
+                TextButton(onClick = onRemove) { Text("أزلها", color = Terracotta) }
             }
         }
     }
 }
 
-private val Color0 = androidx.compose.ui.graphics.Color(0xFF8B3A3A)
