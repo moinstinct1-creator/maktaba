@@ -13,7 +13,11 @@ const post = (name, ...args) => {
         console.error('bridge', e)
     }
 }
-const fail = e => post('error', String(e && e.message ? e.message : e))
+const fail = e => {
+    const message = String(e && e.message ? e.message : e)
+    const where = e && e.stack ? String(e.stack).split('\n').slice(1, 3).join(' | ') : ''
+    post('error', where ? message + ' @ ' + where : message)
+}
 window.addEventListener('error', e => fail(e.message || e.error))
 window.addEventListener('unhandledrejection', e => fail(e.reason))
 
@@ -370,7 +374,13 @@ const open = async (url, cfi, prefsJson, pluginsJson, fraction) => {
 
         stage('view:init')
         sizeView()
-        await view.init({ lastLocation: state.cfi })
+        try {
+            await view.init({ lastLocation: state.cfi })
+        } catch (e) {
+            // A saved position that no longer resolves must not cost him the book.
+            stage('init:retry ' + (e && e.message ? e.message : e))
+            await view.init({ lastLocation: null })
+        }
         // A position that carries no range is only the start of the section, and
         // restoring it puts him at the top of the section instead of the page he
         // left. The stored fraction of the book knows the page.
