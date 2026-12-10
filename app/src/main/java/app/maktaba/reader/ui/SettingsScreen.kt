@@ -4,7 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,7 +31,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,12 +60,41 @@ private const val CAN_CREATE_WINDOWS = true
 fun SettingsScreen(
     windows: WindowPrefs,
     prefs: ReaderPrefs,
+    zones: ZonePrefs,
     onMenu: () -> Unit,
     onPlugins: () -> Unit,
 ) {
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Window?>(null) }
     var turning by remember { mutableStateOf(false) }
+    var zonesOpen by remember { mutableStateOf(false) }
+
+    if (zonesOpen) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Cream)
+                .systemBarsPadding(),
+        ) {
+            TopBar(onMenu = onMenu, title = "التقليب اللمسي", onBack = { zonesOpen = false })
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp),
+            ) {
+                Spacer(Modifier.height(8.dp))
+                ZoneMap(zones.zones)
+                Spacer(Modifier.height(14.dp))
+                zones.zones.forEach { zone ->
+                    ZoneCard(zone, zones)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+        return
+    }
 
     if (turning) {
         Column(
@@ -88,6 +123,18 @@ fun SettingsScreen(
                     checked = prefs.volumeKeys,
                     onChange = { prefs.chooseVolumeKeys(it) },
                 )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .clickable { zonesOpen = true }
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("التقليب اللمسي", fontSize = 16.sp, color = Charcoal, modifier = Modifier.weight(1f))
+                    Text("‹", fontSize = 20.sp, color = Soft)
+                }
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -299,6 +346,95 @@ private fun WindowRow(
                 uncheckedColor = Soft,
                 checkmarkColor = Cream,
             ),
+        )
+    }
+}
+
+/**
+ * The page as he has cut it: every zone drawn where it lies, with its name on it. It answers the
+ * question the sliders cannot: which part of the page does this zone take?
+ */
+@Composable
+private fun ZoneMap(zones: List<TouchZone>) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(1.5f)
+            .background(CreamDeep.copy(alpha = 0.30f), RoundedCornerShape(14.dp)),
+    ) {
+        val pageWidth = maxWidth
+        val pageHeight = maxHeight
+        zones.forEach { zone ->
+            val zoneWidth = pageWidth * (zone.widthPercent.coerceIn(5, 100) / 100f)
+            val zoneHeight = pageHeight * (zone.heightPercent.coerceIn(5, 100) / 100f)
+            val left = when (zone.id) {
+                "left", "topLeft" -> 0.dp
+                "right", "topRight" -> pageWidth - zoneWidth
+                else -> (pageWidth - zoneWidth) / 2f
+            }
+            val top = when (zone.id) {
+                "topLeft", "topRight" -> 0.dp
+                else -> (pageHeight - zoneHeight) / 2f
+            }
+            Box(
+                Modifier
+                    .absoluteOffset(left, top)
+                    .size(zoneWidth, zoneHeight)
+                    .border(1.dp, Soft, RoundedCornerShape(8.dp))
+                    .padding(6.dp),
+            ) {
+                Text(
+                    text = zone.label,
+                    fontSize = 11.sp,
+                    color = if (zone.action == ZoneAction.None) Soft else Charcoal,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** One touch zone: what it does, and how much of the page it takes. */
+@Composable
+private fun ZoneCard(zone: TouchZone, zones: ZonePrefs) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(CreamDeep.copy(alpha = 0.40f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text(zone.label, fontSize = 16.sp, color = Charcoal)
+        Spacer(Modifier.height(6.dp))
+        ZoneAction.entries.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 3.dp)) {
+                row.forEach { action ->
+                    Text(
+                        action.label,
+                        fontSize = 13.sp,
+                        color = if (zone.action == action) Cream else Charcoal,
+                        modifier = Modifier
+                            .background(
+                                if (zone.action == action) Terracotta else Cream,
+                                RoundedCornerShape(9.dp),
+                            )
+                            .clickable { zones.setAction(zone.id, action) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text("العرض: ${zone.widthPercent}٪", fontSize = 12.sp, color = Soft)
+        Slider(
+            value = zone.widthPercent.toFloat(),
+            onValueChange = { zones.setSize(zone.id, it.toInt(), zone.heightPercent) },
+            valueRange = 5f..100f,
+        )
+        Text("الارتفاع: ${zone.heightPercent}٪", fontSize = 12.sp, color = Soft)
+        Slider(
+            value = zone.heightPercent.toFloat(),
+            onValueChange = { zones.setSize(zone.id, zone.widthPercent, it.toInt()) },
+            valueRange = 5f..100f,
         )
     }
 }

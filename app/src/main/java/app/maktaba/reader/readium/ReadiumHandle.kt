@@ -20,6 +20,13 @@ class ReadiumHandle {
     var chapter by mutableStateOf("")
     var ready by mutableStateOf(false)
 
+    /** Where the reader is now: the file part it shows and how far into it, as the engine reports. */
+    var href by mutableStateOf<String?>(null)
+    var progression by mutableStateOf(0.0)
+
+    /** Set by the screen: a touch on the page, in fractions of its width and height. */
+    var onTapAt: ((Float, Float) -> Unit)? = null
+
     /** Whether the reading chrome (bars) is on screen. Hidden while reading. */
     var barsVisible by mutableStateOf(true)
         private set

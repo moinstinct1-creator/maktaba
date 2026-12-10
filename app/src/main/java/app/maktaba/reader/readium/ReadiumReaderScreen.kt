@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.List
@@ -55,6 +56,8 @@ import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.commit
 import app.maktaba.reader.R
+import app.maktaba.reader.data.Bookmark
+import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.epub.EpubSearch
@@ -65,6 +68,9 @@ import app.maktaba.reader.ui.LineSpacingControl
 import app.maktaba.reader.ui.ReaderGroup
 import app.maktaba.reader.ui.ReaderPrefs
 import app.maktaba.reader.ui.ThemeControl
+import app.maktaba.reader.ui.ZoneAction
+import app.maktaba.reader.ui.ZonePrefs
+import app.maktaba.reader.ui.zoneAt
 import app.maktaba.reader.ui.Terracotta
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -84,6 +90,7 @@ fun ReadiumReaderScreen(
     bookId: String,
     library: Library,
     prefs: ReaderPrefs,
+    zones: ZonePrefs,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -104,6 +111,10 @@ fun ReadiumReaderScreen(
     var hits by remember { mutableStateOf<List<EpubSearch.Hit>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var bookFile by remember { mutableStateOf<java.io.File?>(null) }
+    val bookmarks = remember(bookId) { Bookmarks(context) }
+    var marks by remember(bookId) { mutableStateOf(bookmarks.list(bookId)) }
+    var marksOpen by remember { mutableStateOf(false) }
+    var markNote by remember { mutableStateOf<String?>(null) }
 
     // One place where a change becomes a command to the engine, whichever surface wrote the value.
     val apply: () -> Unit = { handle.applyPreferences(prefs.toEpubPreferences()) }
@@ -168,6 +179,50 @@ fun ReadiumReaderScreen(
         if (handle.barsVisible) {
             delay(BARS_VISIBLE_MS)
             handle.hideBars()
+        }
+    }
+
+    // The zones he laid out: a touch on the page goes to whichever zone holds it, and the zone
+    // does what he gave it. The page still gets every touch; this only reads where it landed.
+    DisposableEffect(handle) {
+        handle.onTapAt = { x, y ->
+            when (zoneAt(zones.zones, x, y)?.action) {
+                ZoneAction.Next -> handle.next(prefs.animatedTurns)
+                ZoneAction.Prev -> handle.prev(prefs.animatedTurns)
+                ZoneAction.Options -> handle.toggleBars()
+                ZoneAction.Bookmark -> {
+                    val href = handle.href
+                    markNote = if (href == null) {
+                        "لم يُعرف موضع الصفحة بعد"
+                    } else {
+                        val added = bookmarks.add(
+                            bookId,
+                            Bookmark(
+                                href = href,
+                                progression = handle.progression,
+                                title = handle.chapter.ifBlank { title },
+                                at = System.currentTimeMillis(),
+                            ),
+                        )
+                        marks = bookmarks.list(bookId)
+                        if (added) "وُضعت إشارة مرجعية" else "الموضع مُشار إليه بالفعل"
+                    }
+                }
+                ZoneAction.Theme -> {
+                    val order = listOf("day", "sepia", "night")
+                    val next = order[(order.indexOf(prefs.theme).coerceAtLeast(0) + 1) % order.size]
+                    prefs.chooseTheme(next)
+                }
+                ZoneAction.None, null -> Unit
+            }
+        }
+        onDispose { handle.onTapAt = null }
+    }
+
+    LaunchedEffect(markNote) {
+        if (markNote != null) {
+            delay(MARK_NOTE_MS)
+            markNote = null
         }
     }
 
@@ -270,6 +325,9 @@ fun ReadiumReaderScreen(
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
+                    IconButton(onClick = { marksOpen = true }) {
+                        Icon(Icons.Filled.BookmarkBorder, contentDescription = "الإشارات المرجعية")
+                    }
                     IconButton(onClick = { searchOpen = true }) {
                         Icon(Icons.Filled.Search, contentDescription = "بحث")
                     }
@@ -321,6 +379,22 @@ fun ReadiumReaderScreen(
                         Icon(Icons.Filled.ChevronLeft, contentDescription = "التالي")
                     }
                 }
+            }
+        }
+
+        if (markNote != null) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 64.dp),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    text = markNote.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
             }
         }
 
@@ -412,6 +486,65 @@ fun ReadiumReaderScreen(
                             text = "تم",
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.clickable { searchOpen = false }.padding(8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (marksOpen) {
+        Dialog(onDismissRequest = { marksOpen = false }) {
+            Surface(shape = MaterialTheme.shapes.large) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("الإشارات المرجعية", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    if (marks.isEmpty()) {
+                        Text("لا إشارات في هذا الكتاب.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                        items(marks) { mark ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .clickable {
+                                            handle.goToHref(mark.href, mark.progression)
+                                            marksOpen = false
+                                        },
+                                ) {
+                                    Text(
+                                        mark.title.ifBlank { "موضع" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        percent(mark.progression.toFloat()),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    text = "حذف",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier
+                                        .clickable {
+                                            bookmarks.remove(bookId, mark.at)
+                                            marks = bookmarks.list(bookId)
+                                        }
+                                        .padding(8.dp),
+                                )
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            text = "تم",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.clickable { marksOpen = false }.padding(8.dp),
                         )
                     }
                 }
@@ -511,6 +644,7 @@ private fun Failure(message: String, onClose: () -> Unit) {
 private val RULER_HEIGHT = 16.dp
 
 private const val BARS_VISIBLE_MS = 4_000L
+private const val MARK_NOTE_MS = 2_000L
 private const val OPEN_TIMEOUT_MS = 15_000L
 private const val NAVIGATOR_TIMEOUT_MS = 20_000L
 

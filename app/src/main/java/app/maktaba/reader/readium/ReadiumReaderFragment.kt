@@ -86,7 +86,11 @@ class ReadiumReaderFragment : Fragment() {
 
         // A tap anywhere on the page shows or hides the bars. The container only watches the
         // gesture; the navigator still receives every event.
-        (view as? TapFrameLayout)?.onTap = { handle.toggleBars() }
+        (view as? TapFrameLayout)?.onTap = { x, y ->
+            val w = view.width.takeIf { it > 0 } ?: 1
+            val h = view.height.takeIf { it > 0 } ?: 1
+            handle.onTapAt?.invoke(x / w, y / h)
+        }
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -100,6 +104,9 @@ class ReadiumReaderFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 nav.currentLocator.collect { locator ->
+                    handle.href = locator.href.toString()
+                    handle.progression = locator.locations.progression
+                        ?: locator.locations.totalProgression ?: 0.0
                     handle.fraction = locator.locations.totalProgression?.toFloat() ?: 0f
                     handle.position = locator.locations.position ?: 0
                     handle.chapter = locator.title.orEmpty()
@@ -307,7 +314,7 @@ class ReadiumReaderFragment : Fragment() {
  */
 private class TapFrameLayout(context: Context) : FrameLayout(context) {
 
-    var onTap: (() -> Unit)? = null
+    var onTap: ((Float, Float) -> Unit)? = null
 
     private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
@@ -327,7 +334,7 @@ private class TapFrameLayout(context: Context) : FrameLayout(context) {
                 if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) moved = true
             }
             MotionEvent.ACTION_UP -> {
-                if (!moved && System.currentTimeMillis() - downAt < TAP_MS) onTap?.invoke()
+                if (!moved && System.currentTimeMillis() - downAt < TAP_MS) onTap?.invoke(event.x, event.y)
             }
         }
         return false

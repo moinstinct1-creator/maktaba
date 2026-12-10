@@ -26,6 +26,7 @@ import app.maktaba.reader.ui.MaktabaDrawer
 import app.maktaba.reader.ui.AuthorsScreen
 import app.maktaba.reader.ui.FoldersScreen
 import app.maktaba.reader.ui.SettingsScreen
+import app.maktaba.reader.ui.ZonePrefs
 import app.maktaba.reader.ui.TrashScreen
 import app.maktaba.reader.ui.WindowPrefs
 import app.maktaba.reader.ui.Cream
@@ -45,6 +46,7 @@ class MainActivity : FragmentActivity() {
 
     private lateinit var library: Library
     private lateinit var prefs: ReaderPrefs
+    private lateinit var zones: ZonePrefs
     private var currentBook: String? = null
     private var handedBook by mutableStateOf<String?>(null)
     private var handedFailure by mutableStateOf<String?>(null)
@@ -60,6 +62,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         library = Library(applicationContext)
         prefs = ReaderPrefs(applicationContext)
+        zones = ZonePrefs(applicationContext)
         val windows = WindowPrefs(applicationContext)
         setContent {
             MaktabaTheme {
@@ -67,6 +70,7 @@ class MainActivity : FragmentActivity() {
                     library = library,
                     prefs = prefs,
                     windows = windows,
+                    zones = zones,
                     handedBook = handedBook,
                     onBookShown = { currentBook = it },
                     handedFailure = handedFailure,
@@ -130,6 +134,7 @@ private fun App(
     library: Library,
     prefs: ReaderPrefs,
     windows: WindowPrefs,
+    zones: ZonePrefs,
     handedBook: String?,
     onBookShown: (String?) -> Unit,
     handedFailure: String?,
@@ -154,7 +159,7 @@ private fun App(
     when {
         book != null -> {
             BackHandler { openBook = null }
-            ReadiumReaderScreen(book, library, prefs) { openBook = null }
+            ReadiumReaderScreen(book, library, prefs, zones) { openBook = null }
         }
         showPlugins -> {
             BackHandler { showPlugins = false }
@@ -212,6 +217,7 @@ private fun App(
                         SettingsScreen(
                             windows = windows,
                             prefs = prefs,
+                            zones = zones,
                             onMenu = openDrawer,
                             onPlugins = openPlugins,
                         )
