@@ -1,6 +1,5 @@
 package app.maktaba.reader.pdf
 
-import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.pdf.PdfRenderer
@@ -8,9 +7,10 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,11 +25,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.outlined.Settings
@@ -46,46 +45,46 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.window.DialogProperties
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.ui.Accent
 import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.ui.Cream
 import app.maktaba.reader.ui.CreamDeep
-import app.maktaba.reader.ui.MaktabaPalette
+import app.maktaba.reader.ui.CustomColoursScreen
 import app.maktaba.reader.ui.FullscreenEffect
 import app.maktaba.reader.ui.GoToPageDialog
-import app.maktaba.reader.ui.ProgressRuler
+import app.maktaba.reader.ui.MaktabaPalette
 import app.maktaba.reader.ui.ReaderBottomBar
 import app.maktaba.reader.ui.ReaderTopBar
 import app.maktaba.reader.ui.ReadingKeys
-import app.maktaba.reader.ui.ReadingTapArea
-import app.maktaba.reader.ui.rememberReadingBars
 import app.maktaba.reader.ui.Soft
 import app.maktaba.reader.ui.Terracotta
+import app.maktaba.reader.ui.ThemeControl
 import app.maktaba.reader.ui.isRightToLeft
+import app.maktaba.reader.ui.paperFilter
+import app.maktaba.reader.ui.paperInk
+import app.maktaba.reader.ui.paperPage
+import app.maktaba.reader.ui.rememberReadingBars
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -149,9 +148,10 @@ fun PdfReaderScreen(
     val bars = rememberReadingBars()
     val barsVisible = bars.visible
     var settingsOpen by remember { mutableStateOf(false) }
+    var coloursOpen by remember { mutableStateOf(false) }
     var goToPageOpen by remember { mutableStateOf(false) }
 
-    // «صفحات»: how close he has brought the page, and where he has moved it inside its edges.
+    // How close he has brought the page, and where he has moved it inside its edges.
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var locked by remember { mutableStateOf(false) }
@@ -236,16 +236,19 @@ fun PdfReaderScreen(
         }
     }
 
-    // A page he turned to arrives centred; the size he pinned is kept when he asked for it.
-    LaunchedEffect(page) {
-        pan = Offset.Zero
+    // A page he turned to arrives centred; the size he pinned is kept when he asked for it. In
+    // «تمرير» the column keeps its place, so moving sideways inside a brought-closer page is not
+    // undone every time another page comes into view.
+    LaunchedEffect(page, scrolling) {
+        if (!scrolling) pan = Offset.Zero
         if (locked && lockedZoom > 1f) zoom = lockedZoom
     }
 
-
     // Entering «تمرير» puts the column at the page he was on; from then the column leads and the
-    // page number follows it.
+    // page number follows it. A closer page starts again from its own size in the new way of moving.
     LaunchedEffect(scrolling) {
+        zoom = 1f
+        pan = Offset.Zero
         if (scrolling && pages > 0) listState.scrollToItem(page.coerceIn(0, pages - 1))
     }
     LaunchedEffect(scrolling) {
@@ -255,7 +258,52 @@ fun PdfReaderScreen(
         }
     }
 
-    val ground = if (prefs.fullscreen) Color.White else if (MaktabaPalette.night) Cream else Color(0xFF2A2A2A)
+    // His paper, from the same choice a book uses, laid over the page as a filter: the file itself
+    // is never touched, and «نهار» hands back no filter at all so a plain page stays a plain page.
+    val paperPage = prefs.paperPage()
+    val paperInk = prefs.paperInk()
+    val ground = Color(paperPage)
+    val filter = remember(paperPage, paperInk) { paperFilter(paperPage, paperInk) }
+
+    val shown = if (!scrolling) bitmapFor(page, viewWidth, pages, ::draw) else null
+    val fitted = remember(shown, viewWidth, viewHeight) {
+        if (shown == null || shown.width == 0 || viewWidth == 0) Offset.Zero
+        else {
+            val s = min(viewWidth.toFloat() / shown.width, viewHeight.toFloat() / shown.height)
+            Offset(shown.width * s, shown.height * s)
+        }
+    }
+
+    // The fitted size the gesture layer reads is the one the page has now, not the one it had when
+    // the layer was first put in place: the first page arrives after it.
+    val fittedNow by rememberUpdatedState(fitted)
+
+    /** Where the page can be moved to: never past its own edge, and never past the screen's. */
+    fun clampPan(candidate: Offset, at: Float): Offset {
+        val roomX: Float
+        val roomY: Float
+        if (scrolling) {
+            roomX = ((viewWidth * at - viewWidth) / 2f).coerceAtLeast(0f)
+            roomY = 0f
+        } else {
+            roomX = ((fittedNow.x * at - viewWidth) / 2f).coerceAtLeast(0f)
+            roomY = ((fittedNow.y * at - viewHeight) / 2f).coerceAtLeast(0f)
+        }
+        return Offset(candidate.x.coerceIn(-roomX, roomX), candidate.y.coerceIn(-roomY, roomY))
+    }
+
+    /** Bringing the page closer, and moving it, are one act: both happen inside his own edges. */
+    fun bring(next: Float, by: Offset) {
+        val target = next.coerceIn(1f, 6f)
+        if (target <= 1.01f) {
+            zoom = 1f
+            pan = Offset.Zero
+            return
+        }
+        zoom = target
+        if (locked) lockedZoom = target
+        pan = clampPan(pan + by, target)
+    }
 
     Box(
         Modifier
@@ -267,31 +315,84 @@ fun PdfReaderScreen(
             .onSizeChanged {
                 viewWidth = it.width
                 viewHeight = it.height
+            }
+            // One layer for the whole surface, in both ways of moving: two fingers bring the page
+            // closer and move it, one finger moves a closer page, a sideways drag turns a page that
+            // is at its own size, and a tap anywhere brings the bars up or puts them away. There are
+            // no side zones here — he asked for them gone — so nothing on this page can turn by
+            // accident when he means only to look.
+            .pointerInput(pages, rtl, scrolling) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var pinching = false
+                    var travelled = Offset.Zero
+                    var taken = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (event.changes.any { it.isConsumed }) taken = true
+                        if (pressed.size >= 2) {
+                            pinching = true
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            if (zoomChange != 1f || panChange != Offset.Zero) {
+                                bring(zoom * zoomChange, panChange)
+                                taken = true
+                            }
+                            event.changes.forEach { it.consume() }
+                        } else if (!pinching) {
+                            val change = pressed.first()
+                            val delta = change.positionChange()
+                            travelled += delta
+                            if (zoom > 1.01f) {
+                                pan = clampPan(pan + delta, zoom)
+                                change.consume()
+                                taken = true
+                            }
+                        }
+                    }
+                    if (!pinching && !taken) {
+                        val slop = viewConfiguration.touchSlop
+                        val sideways =
+                            abs(travelled.x) > 56.dp.toPx() && abs(travelled.x) > abs(travelled.y)
+                        when {
+                            travelled.getDistance() < slop -> bars.toggle()
+                            !scrolling && zoom <= 1.01f && sideways ->
+                                turn(if (rtl) travelled.x > 0 else travelled.x < 0)
+                        }
+                    }
+                }
             },
     ) {
         val problem = failure
         if (problem != null) {
             Text(
                 problem,
-                color = if (prefs.fullscreen) Charcoal else Cream,
+                color = if (paperPage == 0xFFFFFFFF.toInt()) Charcoal else Cream,
                 fontSize = 15.sp,
                 modifier = Modifier.align(Alignment.Center).padding(24.dp),
             )
         } else if (pages <= 0) {
             Text(
                 "يفتح الملف…",
-                color = if (prefs.fullscreen) Charcoal else Cream,
+                color = if (paperPage == 0xFFFFFFFF.toInt()) Charcoal else Cream,
                 fontSize = 14.sp,
                 modifier = Modifier.align(Alignment.Center),
             )
         } else if (scrolling) {
             // The whole document in one column: it moves as one long page, and a page is drawn only
-            // when it comes into view.
-            ReadingTapArea(
-                rtl = rtl,
-                onForward = { turn(true) },
-                onBackward = { turn(false) },
-                onToggleBars = { bars.toggle() },
+            // when it comes into view. Brought closer, the column keeps its scrolling and the finger
+            // moves it sideways; the top of the page stays where the eye left it.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = zoom,
+                        scaleY = zoom,
+                        translationX = pan.x,
+                        transformOrigin = TransformOrigin(0.5f, 0f),
+                    ),
             ) {
                 LazyColumn(
                     state = listState,
@@ -302,37 +403,21 @@ fun PdfReaderScreen(
                         ScrolledPage(
                             index = index,
                             width = viewWidth,
+                            paper = ground,
+                            filter = filter,
                             draw = { draw(index, viewWidth) },
                         )
                     }
                 }
             }
         } else {
-            val shown = bitmapFor(page, viewWidth, pages, ::draw)
-            val fitted = remember(shown, viewWidth, viewHeight) {
-                if (shown == null || shown.width == 0 || viewWidth == 0) Offset.Zero
-                else {
-                    val s = min(viewWidth.toFloat() / shown.width, viewHeight.toFloat() / shown.height)
-                    Offset(shown.width * s, shown.height * s)
-                }
-            }
-            val fittedNow = rememberUpdatedState(fitted)
-            // What decides between moving the page and turning it is what is on screen, not a rule:
-            // while the page is no larger than the screen a sideways drag turns it, and once it is
-            // larger the same drag moves it.
-            val largerThanScreen = fitted.x * zoom > viewWidth + 1f || fitted.y * zoom > viewHeight + 1f
-            ReadingTapArea(
-                rtl = rtl,
-                onForward = { turn(true) },
-                onBackward = { turn(false) },
-                onToggleBars = { bars.toggle() },
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (shown != null && fitted.x > 0f) {
                     Image(
                         bitmap = shown.asImageBitmap(),
                         contentDescription = null,
                         contentScale = ContentScale.FillBounds,
+                        colorFilter = filter,
                         modifier = Modifier
                             .size(
                                 with(LocalDensity.current) { fitted.x.toDp() },
@@ -343,50 +428,10 @@ fun PdfReaderScreen(
                                 scaleY = zoom,
                                 translationX = pan.x,
                                 translationY = pan.y,
-                            )
-                            // At his own size the page pans; at its fitted size a sideways drag
-                            // turns it, so the habit he has with a book keeps working here.
-                            .then(
-                                if (!largerThanScreen) {
-                                    Modifier.pointerInput(page, pages, rtl) {
-                                        var travelled = 0f
-                                        detectHorizontalDragGestures(
-                                            onDragStart = { travelled = 0f },
-                                            onDragEnd = {
-                                                if (abs(travelled) > 56.dp.toPx()) {
-                                                    turn(if (rtl) travelled > 0 else travelled < 0)
-                                                }
-                                            },
-                                        ) { _, drag -> travelled += drag }
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .pointerInput(Unit) {
-                                detectTransformGestures { _, panChange, gestureZoom, _ ->
-                                    val next = (zoom * gestureZoom).coerceIn(1f, 6f)
-                                    if (next <= 1.01f) {
-                                        zoom = 1f
-                                        pan = Offset.Zero
-                                    } else {
-                                        zoom = next
-                                        if (locked) lockedZoom = next
-                                        // He moves the page where he wants it, and it stays there:
-                                        // the only limit is the page's own edge, never its middle.
-                                        val roomX = ((fittedNow.value.x * next - viewWidth) / 2f).coerceAtLeast(0f)
-                                        val roomY = ((fittedNow.value.y * next - viewHeight) / 2f).coerceAtLeast(0f)
-                                        pan = Offset(
-                                            (pan.x + panChange.x).coerceIn(-roomX, roomX),
-                                            (pan.y + panChange.y).coerceIn(-roomY, roomY),
-                                        )
-                                    }
-                                }
-                            },
+                            ),
                     )
                 } else {
                     Text("يُصوَّر…", color = Soft, fontSize = 13.sp)
-                }
                 }
             }
         }
@@ -481,28 +526,17 @@ fun PdfReaderScreen(
                 },
             )
 
-            // The book reader's own bottom chrome, the same components and the same rule: the ruler
-            // he can take hold of, and the bar with the page and the way to another.
-            Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter)) {
-                ProgressRuler(
-                    fraction = if (pages > 1) page.toFloat() / (pages - 1) else 0f,
-                    big = true,
-                    onSeek = { where ->
-                        // The bead is his handle: he drags it and the document follows it.
-                        if (pages > 1) {
-                            page = (where * (pages - 1)).roundToInt().coerceIn(0, pages - 1)
-                        }
-                    },
-                )
-                ReaderBottomBar(
-                    position = page + 1,
-                    total = pages,
-                    fraction = if (pages > 1) page.toFloat() / (pages - 1) else 0f,
-                    rtl = rtl,
-                    onTurn = { forward -> turn(forward) },
-                    onGoToPage = { goToPageOpen = true },
-                )
-            }
+            // The bar with the page and the way to another. The line he drags is not here: he asked
+            // for it gone from a document, and the counter and the percentage stay as they are.
+            ReaderBottomBar(
+                position = page + 1,
+                total = pages,
+                fraction = if (pages > 1) page.toFloat() / (pages - 1) else 0f,
+                rtl = rtl,
+                onTurn = { forward -> turn(forward) },
+                onGoToPage = { goToPageOpen = true },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 
@@ -514,10 +548,25 @@ fun PdfReaderScreen(
         )
     }
 
+    if (coloursOpen) {
+        Dialog(
+            onDismissRequest = { coloursOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(Modifier.fillMaxSize()) {
+                CustomColoursScreen(prefs) { coloursOpen = false }
+            }
+        }
+    }
+
     if (settingsOpen) {
         Dialog(onDismissRequest = { settingsOpen = false }) {
             Surface(shape = RoundedCornerShape(18.dp), color = CreamDeep) {
-                Column(Modifier.padding(16.dp)) {
+                Column(
+                    Modifier
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     Text("إعدادات الصفحة", fontSize = 17.sp, color = Charcoal)
                     Spacer(Modifier.height(10.dp))
                     PageSettingRow(
@@ -551,6 +600,28 @@ fun PdfReaderScreen(
                         ),
                         current = prefs.direction,
                     ) { prefs.chooseDirection(it) }
+                    Spacer(Modifier.height(10.dp))
+                    // The very control a book uses for its colours, with the same rows and the same
+                    // names: one idea, one place to learn it. On a document the choice is laid over
+                    // the page as a filter, so his file is never rewritten.
+                    Text("المظهر", fontSize = 14.sp, color = Soft)
+                    ThemeControl(prefs) { }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .clickable { coloursOpen = true }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "ألوان القراءة",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Charcoal,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("‹", fontSize = 18.sp, color = Soft)
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(
@@ -573,6 +644,8 @@ fun PdfReaderScreen(
 private fun ScrolledPage(
     index: Int,
     width: Int,
+    paper: Color,
+    filter: androidx.compose.ui.graphics.ColorFilter?,
     draw: suspend () -> Bitmap?,
 ) {
     var image by remember(index, width) { mutableStateOf<Bitmap?>(null) }
@@ -585,6 +658,7 @@ private fun ScrolledPage(
             bitmap = shown.asImageBitmap(),
             contentDescription = null,
             contentScale = ContentScale.FillWidth,
+            colorFilter = filter,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 3.dp),
@@ -595,7 +669,7 @@ private fun ScrolledPage(
                 .fillMaxWidth()
                 .height(360.dp)
                 .padding(vertical = 3.dp)
-                .background(Color.White),
+                .background(paper),
         )
     }
 }
@@ -618,7 +692,7 @@ private fun bitmapFor(
     return image
 }
 
-@androidx.compose.runtime.Composable
+@Composable
 private fun PageSettingRow(
     title: String,
     subtitle: String,
