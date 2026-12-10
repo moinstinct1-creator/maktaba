@@ -32,6 +32,8 @@ class Library(private val context: Context) {
 
     private companion object {
         /** A folder of books is not a disk image: these stop a runaway tree without hurting him. */
+        /** Formats the library knows of and cannot open yet: listed, marked, and said plainly. */
+        val UNREADABLE = setOf("mobi", "azw", "azw3", "txt", "djvu", "lit")
         const val MAX_DEPTH = 12
         const val MAX_FILES = 2000
     }
@@ -156,8 +158,11 @@ class Library(private val context: Context) {
             // A book the reader can open as it is stays where it is; only a file that has to be
             // turned into another format is copied in, because there is no way to read it otherwise.
             val ext = path.substringAfterLast('.', "").lowercase()
-            val inPlace = ext == "epub" || ext == "pdf"
-            val outcome = if (inPlace) recordInPlace(uri, folder.id, path) else importFile(uri, folder.id, path)
+            val outcome = when {
+                ext in UNREADABLE -> recordUnsupported(uri, folder.id, path)
+                ext == "epub" || ext == "pdf" -> recordInPlace(uri, folder.id, path)
+                else -> importFile(uri, folder.id, path)
+            }
             outcome.fold(
                 onSuccess = { added++ },
                 onFailure = { failed++ },
@@ -191,6 +196,36 @@ class Library(private val context: Context) {
                 relativePath = path,
                 originalName = name,
                 format = if (ext == "pdf") "PDF" else "EPUB",
+                sourceUri = uri.toString(),
+            )
+            db.books().put(book)
+            Result.success(book)
+        }
+
+    /**
+     * A file the library cannot open yet. It is listed with its own name and marked, so it is where
+     * he left it and the app can say plainly why it will not open, instead of the file disappearing
+     * from a folder he knows is full of books.
+     */
+    private suspend fun recordUnsupported(uri: Uri, folderId: String, path: String): Result<Book> =
+        withContext(Dispatchers.IO) {
+            val name = path.substringAfterLast('/')
+            val book = Book(
+                id = UUID.randomUUID().toString(),
+                title = name.substringBeforeLast('.').ifBlank { "بلا عنوان" },
+                author = "",
+                fileName = "",
+                coverFile = null,
+                addedAt = System.currentTimeMillis(),
+                lastOpenedAt = 0L,
+                cfi = null,
+                fraction = 0f,
+                page = 0,
+                totalPages = 0,
+                folderId = folderId,
+                relativePath = path,
+                originalName = name,
+                format = "UNSUPPORTED",
                 sourceUri = uri.toString(),
             )
             db.books().put(book)
@@ -237,7 +272,10 @@ class Library(private val context: Context) {
                 } else if (
                     name.endsWith(".epub", true) || name.endsWith(".fb2", true) ||
                     name.endsWith(".cbz", true) || name.endsWith(".cbr", true) ||
-                    name.endsWith(".pdf", true) || name.endsWith(".docx", true)
+                    name.endsWith(".pdf", true) || name.endsWith(".docx", true) ||
+                    // Formats the library cannot open yet. They are listed rather than dropped, so
+                    // a book he can see in his folder does not simply vanish from the app.
+                    UNREADABLE.any { name.endsWith(".$it", true) }
                 ) {
                     out += DocumentsContract.buildDocumentUriUsingTree(treeUri, id) to "$prefix$name"
                 }

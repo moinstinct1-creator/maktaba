@@ -336,6 +336,7 @@ private fun BookRoute(
     LaunchedEffect(bookId) { format = library.book(bookId)?.format }
     when (format) {
         null -> Box(Modifier.fillMaxSize())
+        "UNSUPPORTED" -> app.maktaba.reader.ui.UnsupportedScreen(bookId, library, onClose)
         "PDF" -> app.maktaba.reader.pdf.PdfReaderScreen(
             bookId = bookId,
             library = library,
