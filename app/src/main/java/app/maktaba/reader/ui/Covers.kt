@@ -188,13 +188,13 @@ fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
         modifier
             .height(3.dp)
             .clip(RoundedCornerShape(2.dp))
-            .background(PaperDeep)
+            .background(CreamDeep)
     ) {
         Box(
             Modifier
                 .fillMaxHeight()
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .background(Leather)
+                .background(BookProgress)
         )
     }
 }

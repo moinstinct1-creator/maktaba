@@ -11,7 +11,15 @@ class ReaderPrefs(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("reader", Context.MODE_PRIVATE)
 
-    var theme by mutableStateOf(prefs.getString("theme", "day") ?: "day")
+    /**
+     * The reading page's own colours. "auto" means it follows the app's appearance, so a phone in
+     * its dark hours opens the book dark without him setting the same thing twice; anything he
+     * picks by hand stays picked.
+     */
+    var theme by mutableStateOf(prefs.getString("theme", "auto") ?: "auto")
+        private set
+    /** The app's own appearance: "auto" follows the phone, "day" and "night" hold one palette. */
+    var appNight by mutableStateOf(prefs.getString("appNight", "auto") ?: "auto")
         private set
     var fontSize by mutableStateOf(prefs.getInt("fontSize", 20))
         private set
@@ -46,6 +54,11 @@ class ReaderPrefs(context: Context) {
     /** "paged" or "scroll". The reader falls back to "scroll" when paged paints nothing. */
     var layoutMode by mutableStateOf(prefs.getString("layoutMode", "paged") ?: "paged")
         private set
+
+    fun chooseAppNight(value: String) {
+        appNight = value
+        prefs.edit().putString("appNight", value).apply()
+    }
 
     fun chooseTheme(value: String) {
         theme = value
@@ -191,4 +204,13 @@ class ReaderPrefs(context: Context) {
         val DEFAULT_ARABIC = listOf("amiri", "serif", "sans")
         val DEFAULT_LATIN = listOf("garamond", "inter")
     }
+}
+
+/**
+ * The reading page's theme once "auto" is settled: the app's appearance decides, so the page and
+ * the app never wear opposite colours.
+ */
+fun ReaderPrefs.readerTheme(): String = when (theme) {
+    "auto" -> if (MaktabaPalette.night) "night" else "day"
+    else -> theme
 }

@@ -1,6 +1,7 @@
 package app.maktaba.reader.readium
 
 import app.maktaba.reader.ui.ReaderPrefs
+import app.maktaba.reader.ui.readerTheme
 import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.preferences.ColumnCount
 import org.readium.r2.navigator.preferences.FontFamily
@@ -60,7 +61,7 @@ fun ReaderPrefs.toEpubPreferences(): EpubPreferences = EpubPreferences(
     columnCount = ColumnCount.AUTO,
     scroll = layoutMode == "scroll",
     verticalText = false,
-    theme = when (theme) {
+    theme = when (readerTheme()) {
         "night" -> Theme.DARK
         "sepia" -> Theme.SEPIA
         else -> Theme.LIGHT

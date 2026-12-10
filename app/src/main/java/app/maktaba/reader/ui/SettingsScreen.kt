@@ -160,6 +160,15 @@ fun SettingsScreen(
         ) {
             Spacer(Modifier.height(10.dp))
             Text(
+                "المظهر",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                color = Charcoal,
+            )
+            Spacer(Modifier.height(6.dp))
+            AppearanceRow(prefs.appNight) { prefs.chooseAppNight(it) }
+            Spacer(Modifier.height(18.dp))
+            Text(
                 "القراءة",
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
@@ -308,13 +317,13 @@ private fun ZoneMap(zones: List<TouchZone>) {
             val corner = CornerRadius(8.dp.toPx(), 8.dp.toPx())
             val quiet = zone.action == ZoneAction.None
             drawRoundRect(
-                color = if (quiet) Soft.copy(alpha = 0.10f) else Terracotta.copy(alpha = 0.20f),
+                color = if (quiet) Soft.copy(alpha = 0.10f) else terracottaWash(0.20f),
                 topLeft = Offset(left, top),
                 size = Size(zoneWidth, zoneHeight),
                 cornerRadius = corner,
             )
             drawRoundRect(
-                color = if (quiet) Soft.copy(alpha = 0.35f) else Terracotta.copy(alpha = 0.65f),
+                color = if (quiet) Soft.copy(alpha = 0.35f) else terracottaWash(0.65f),
                 topLeft = Offset(left, top),
                 size = Size(zoneWidth, zoneHeight),
                 cornerRadius = corner,
@@ -376,6 +385,41 @@ private fun ZoneCard(zone: TouchZone, zones: ZonePrefs) {
             onValueChange = { zones.setSize(zone.id, zone.widthPercent, it.toInt()) },
             valueRange = 5f..100f,
         )
+    }
+}
+
+/**
+ * The app's appearance, in his three words. "تلقائي" follows the phone's own setting, so the app is
+ * dark in the phone's dark hours without him opening this page; the other two hold one palette
+ * whatever the phone does.
+ */
+@Composable
+private fun AppearanceRow(value: String, onPick: (String) -> Unit) {
+    val options = listOf("auto" to "تلقائي", "day" to "نهاري", "night" to "ليلي")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(CreamDeep.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("وضع العرض", fontSize = 16.sp, color = Charcoal, modifier = Modifier.weight(1f))
+        options.forEach { (key, label) ->
+            val chosen = key == value
+            Text(
+                label,
+                fontSize = 14.sp,
+                // The chosen cell is his terracotta with the ground's colour on it, which stays
+                // readable in both palettes because both of those colours turn together.
+                color = if (chosen) Cream else Soft,
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (chosen) Accent else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable { onPick(key) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
     }
 }
 

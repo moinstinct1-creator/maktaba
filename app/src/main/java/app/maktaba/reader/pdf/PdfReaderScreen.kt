@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Library
+import app.maktaba.reader.ui.Accent
 import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.ui.Cream
 import app.maktaba.reader.ui.CreamDeep
@@ -443,7 +444,7 @@ fun PdfReaderScreen(
                                 ""
                             },
                             fontSize = 11.sp,
-                            color = Terracotta,
+                            color = Accent,
                         )
                     }
                     IconButton(

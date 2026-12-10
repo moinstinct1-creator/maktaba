@@ -81,7 +81,7 @@ fun TrashScreen(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(window.label, fontSize = 17.sp, color = Charcoal)
-                            Text(Words.RESTORE, fontSize = 12.sp, color = Terracotta)
+                            Text(Words.RESTORE, fontSize = 12.sp, color = Accent)
                         }
                         Spacer(Modifier.width(12.dp))
                         Icon(
@@ -109,7 +109,7 @@ fun TrashScreen(
                 TextButton(onClick = {
                     windows.deletePermanently(window.id)
                     pending = null
-                }) { Text(Words.DELETE, color = Terracotta) }
+                }) { Text(Words.DELETE, color = Accent) }
             },
             dismissButton = {
                 TextButton(onClick = { pending = null }) { Text(Words.CANCEL, color = Charcoal) }

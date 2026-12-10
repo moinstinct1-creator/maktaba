@@ -90,7 +90,7 @@ private fun DrawerRow(label: String, icon: ImageVector, active: Boolean, onClick
             .fillMaxWidth()
             .padding(vertical = 2.dp)
             .background(
-                if (active) CreamDeep else Cream,
+                if (active) RowActive else Cream,
                 RoundedCornerShape(14.dp),
             )
             .clickable(onClick = onClick)
@@ -109,7 +109,7 @@ private fun DrawerRow(label: String, icon: ImageVector, active: Boolean, onClick
         Icon(
             icon,
             contentDescription = null,
-            tint = if (active) Terracotta else Charcoal,
+            tint = if (active) Accent else Charcoal,
             modifier = Modifier.size(24.dp),
         )
     }

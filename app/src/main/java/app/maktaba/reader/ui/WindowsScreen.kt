@@ -125,7 +125,7 @@ fun WindowsScreen(windows: WindowPrefs, onMenu: () -> Unit) {
                 TextButton(onClick = {
                     windows.trash(window.id)
                     deleting = null
-                }) { Text(Words.DELETE, color = Terracotta) }
+                }) { Text(Words.DELETE, color = Accent) }
             },
             dismissButton = {
                 TextButton(onClick = { deleting = null }) { Text(Words.CANCEL, color = Charcoal) }
@@ -161,7 +161,7 @@ private fun WindowRow(
         Icon(
             WindowIcons.of(window.icon),
             contentDescription = null,
-            tint = if (checked) Terracotta else Soft,
+            tint = if (checked) Accent else Soft,
             modifier = Modifier.size(22.dp),
         )
         Spacer(Modifier.width(10.dp))
@@ -247,7 +247,7 @@ private fun AddWindowDialog(
             TextButton(
                 onClick = { onCreate(name, what, icon) },
                 enabled = name.isNotBlank() && what.isNotBlank(),
-            ) { Text(Words.ADD, color = if (name.isNotBlank() && what.isNotBlank()) Terracotta else Soft) }
+            ) { Text(Words.ADD, color = if (name.isNotBlank() && what.isNotBlank()) Accent else Soft) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(Words.CANCEL, color = Charcoal) }

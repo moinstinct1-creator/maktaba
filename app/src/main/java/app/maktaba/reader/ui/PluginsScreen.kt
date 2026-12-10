@@ -93,7 +93,7 @@ fun PluginsScreen(library: Library, onClose: () -> Unit) {
                 it,
                 Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
-                color = Terracotta,
+                color = Accent,
             )
         }
 
@@ -156,7 +156,7 @@ private fun PluginRow(plugin: Plugin, onToggle: (Boolean) -> Unit, onRemove: () 
                 )
             }
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = onRemove) { Text("أزلها", color = Terracotta) }
+                TextButton(onClick = onRemove) { Text("أزلها", color = Accent) }
             }
         }
     }

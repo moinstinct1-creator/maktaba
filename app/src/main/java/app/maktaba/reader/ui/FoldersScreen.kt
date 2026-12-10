@@ -167,7 +167,7 @@ fun FoldersScreen(
                             onFailure = { "تعذّرت قراءة هذا المجلد." },
                         )
                     }
-                }) { Text("تحديث", color = Terracotta) }
+                }) { Text("تحديث", color = Accent) }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -223,7 +223,7 @@ private fun FolderRow(
         Icon(
             Icons.Outlined.FolderOpen,
             contentDescription = null,
-            tint = Terracotta,
+            tint = Accent,
             modifier = Modifier.width(20.dp),
         )
     }

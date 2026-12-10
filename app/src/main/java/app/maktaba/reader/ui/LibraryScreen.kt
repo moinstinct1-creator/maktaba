@@ -180,7 +180,7 @@ fun LibraryScreen(
                 Text(
                     "تحديد الكل",
                     fontSize = 13.sp,
-                    color = Terracotta,
+                    color = Accent,
                     modifier = Modifier
                         .clickable { selection = books.map { it.id }.toSet() }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -232,7 +232,7 @@ fun LibraryScreen(
                 Text(
                     "تراجع",
                     fontSize = 13.sp,
-                    color = Terracotta,
+                    color = Accent,
                     modifier = Modifier
                         .clickable {
                             val ids = removed
@@ -403,7 +403,7 @@ internal fun TopBar(
             modifier = Modifier.height(26.dp),
         )
         Spacer(Modifier.width(10.dp))
-        Text(title, fontSize = 15.sp, color = Terracotta)
+        Text(title, fontSize = 15.sp, color = Accent)
         Spacer(Modifier.weight(1f))
         if (onAdd != null) {
             Spacer(Modifier.width(6.dp))
@@ -463,7 +463,7 @@ private fun ImportProblems(
             Spacer(Modifier.height(8.dp))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = onDismiss) { Text("حسنًا", color = Terracotta) }
+            TextButton(onClick = onDismiss) { Text("حسنًا", color = Accent) }
         }
     }
 }
@@ -538,7 +538,7 @@ private fun BookRow(
         Modifier
             .fillMaxWidth()
             .background(
-                if (selected) Terracotta.copy(alpha = 0.16f) else CreamDeep.copy(alpha = 0.38f),
+                if (selected) terracottaWash(0.16f) else CreamDeep.copy(alpha = 0.38f),
                 RoundedCornerShape(14.dp),
             )
             .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
@@ -559,7 +559,7 @@ private fun BookRow(
                 Box(
                     Modifier
                         .matchParentSize()
-                        .background(Terracotta.copy(alpha = 0.28f), RoundedCornerShape(8.dp)),
+                        .background(terracottaWash(0.28f), RoundedCornerShape(8.dp)),
                 )
             }
         }
@@ -608,7 +608,7 @@ private fun BookRow(
             Icon(
                 Icons.Filled.Star,
                 contentDescription = "في المفضلة",
-                tint = Terracotta,
+                tint = Accent,
                 modifier = Modifier.size(16.dp),
             )
         }
@@ -648,7 +648,7 @@ internal fun BookCell(
                     Icon(
                         Icons.Filled.Star,
                         contentDescription = "في المفضلة",
-                        tint = Terracotta,
+                        tint = Accent,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -658,7 +658,7 @@ internal fun BookCell(
                 Box(
                     Modifier
                         .matchParentSize()
-                        .background(Terracotta.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
+                        .background(terracottaWash(0.28f), RoundedCornerShape(10.dp)),
                 )
                 Box(
                     Modifier
@@ -769,7 +769,7 @@ fun WindowPage(
                 Icon(
                     WindowIcons.of(window.icon),
                     contentDescription = null,
-                    tint = Terracotta,
+                    tint = Accent,
                     modifier = Modifier.size(34.dp),
                 )
             }

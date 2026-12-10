@@ -103,7 +103,7 @@ fun BookMenuHost(library: Library, book: Book?, onDismiss: () -> Unit) {
                         MenuRow(
                             label = "المفضلة",
                             icon = if (current.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                            tint = if (current.favorite) Terracotta else Charcoal,
+                            tint = if (current.favorite) Accent else Charcoal,
                         ) {
                             scope.launch {
                                 library.setFavorite(book.id, !current.favorite)
@@ -146,11 +146,11 @@ fun BookMenuHost(library: Library, book: Book?, onDismiss: () -> Unit) {
                         Spacer(Modifier.height(4.dp))
                         HorizontalDivider(color = CreamDeep)
                         Spacer(Modifier.height(4.dp))
-                        MenuRow("حذف", Icons.Outlined.DeleteOutline, tint = Terracotta) {
+                        MenuRow("حذف", Icons.Outlined.DeleteOutline, tint = Accent) {
                             askingDelete = true
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = onDismiss) { Text("تم", color = Terracotta) }
+                            TextButton(onClick = onDismiss) { Text("تم", color = Accent) }
                         }
                     }
                 }
@@ -206,7 +206,7 @@ private fun DetailsPage(book: Book, onBack: () -> Unit) {
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = onBack) { Text("رجوع", color = Terracotta) }
+            TextButton(onClick = onBack) { Text("رجوع", color = Accent) }
         }
     }
 }
@@ -274,7 +274,7 @@ private fun CollectionsPage(
             ) {
                 Text(collection.name, fontSize = 15.sp, color = Charcoal, modifier = Modifier.weight(1f))
                 if (inside) {
-                    Icon(Icons.Filled.Check, contentDescription = null, tint = Terracotta, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = Accent, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -301,7 +301,7 @@ private fun CollectionsPage(
                         }
                     }
                 },
-            ) { Text("أضف", color = Terracotta) }
+            ) { Text("أضف", color = Accent) }
             TextButton(onClick = onBack) { Text("رجوع", color = Charcoal) }
         }
     }
@@ -324,9 +324,9 @@ private fun MenuRow(
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
         Spacer(Modifier.size(12.dp))
-        Text(label, fontSize = 16.sp, color = if (tint == Terracotta) Terracotta else Charcoal, modifier = Modifier.weight(1f))
+        Text(label, fontSize = 16.sp, color = if (tint == Accent || tint == Terracotta) Accent else Charcoal, modifier = Modifier.weight(1f))
         if (trailing != null) {
-            Icon(trailing, contentDescription = null, tint = Terracotta, modifier = Modifier.size(19.dp))
+            Icon(trailing, contentDescription = null, tint = Accent, modifier = Modifier.size(19.dp))
         }
     }
 }

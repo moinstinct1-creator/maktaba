@@ -174,7 +174,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
 
                 Spacer(Modifier.height(12.dp))
                 note?.let {
-                    Text(it, fontSize = 12.sp, color = if (it.startsWith("تعذّر")) Terracotta else Charcoal)
+                    Text(it, fontSize = 12.sp, color = if (it.startsWith("تعذّر")) Accent else Charcoal)
                     Spacer(Modifier.height(8.dp))
                 }
 
@@ -188,7 +188,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                         color = Cream,
                         modifier = Modifier
                             .background(
-                                if (busy) Soft else Terracotta,
+                                if (busy) Soft else Accent,
                                 RoundedCornerShape(12.dp),
                             )
                             .clickable(enabled = !busy) {
@@ -223,7 +223,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                     Text(
                         "إغلاق",
                         fontSize = 14.sp,
-                        color = Terracotta,
+                        color = Accent,
                         modifier = Modifier
                             .clickable(enabled = !busy) { onDismiss() }
                             .padding(horizontal = 10.dp, vertical = 10.dp),

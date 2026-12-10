@@ -128,7 +128,7 @@ fun CollectionsScreen(
                         Icon(
                             Icons.Outlined.LibraryBooks,
                             contentDescription = null,
-                            tint = Terracotta,
+                            tint = Accent,
                             modifier = Modifier.size(22.dp),
                         )
                         Spacer(Modifier.size(12.dp))
@@ -175,7 +175,7 @@ fun CollectionsScreen(
                             adding = false
                         }
                     },
-                ) { Text("أضف", color = Terracotta) }
+                ) { Text("أضف", color = Accent) }
             },
             dismissButton = {
                 TextButton(onClick = { adding = false }) { Text("إلغاء") }

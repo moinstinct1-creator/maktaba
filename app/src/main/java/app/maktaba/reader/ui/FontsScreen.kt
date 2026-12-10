@@ -202,7 +202,7 @@ private fun FontRow(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .background(
-                if (chosen) Terracotta.copy(alpha = 0.16f) else CreamDeep.copy(alpha = 0.40f),
+                if (chosen) terracottaWash(0.16f) else CreamDeep.copy(alpha = 0.40f),
                 RoundedCornerShape(12.dp),
             )
             .clickable(onClick = onPick)

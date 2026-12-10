@@ -70,6 +70,9 @@ import app.maktaba.reader.R
 import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
+import app.maktaba.reader.ui.Accent
+import app.maktaba.reader.ui.MaktabaPalette
+import app.maktaba.reader.ui.readerTheme
 import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.epub.EpubSearch
 import app.maktaba.reader.ui.Cream
@@ -138,7 +141,7 @@ fun ReadiumReaderScreen(
     // One place where a change becomes a command to the engine, whichever surface wrote the value.
     val apply: () -> Unit = { handle.applyPreferences(prefs.toEpubPreferences()) }
     val prefsKey = listOf(
-        prefs.layoutMode, prefs.fontSize, prefs.lineHeight, prefs.theme,
+        prefs.layoutMode, prefs.fontSize, prefs.lineHeight, prefs.theme, MaktabaPalette.night,
         prefs.direction, prefs.fontWeight, prefs.fontArabic, prefs.fontLatin, prefs.textAlign, prefs.pageMargins,
     ).joinToString("|")
     var appliedKey by remember { mutableStateOf<String?>(null) }
@@ -230,7 +233,7 @@ fun ReadiumReaderScreen(
                     }
                 }
                 ZoneAction.Theme -> {
-                    val order = listOf("day", "sepia", "night")
+                    val order = listOf("auto", "day", "sepia", "night")
                     val next = order[(order.indexOf(prefs.theme).coerceAtLeast(0) + 1) % order.size]
                     prefs.chooseTheme(next)
                 }
@@ -295,7 +298,7 @@ fun ReadiumReaderScreen(
     val error = failure
     // The bands above and below the page are the page's own colour, so the safe area never shows
     // as a strip of another shade in any of his three themes.
-    val pageColour = when (prefs.theme) {
+    val pageColour = when (prefs.readerTheme()) {
         "night" -> androidx.compose.ui.graphics.Color(0xFF14110F)
         "sepia" -> androidx.compose.ui.graphics.Color(0xFFF3E7CE)
         else -> Cream
@@ -767,7 +770,7 @@ private fun ProgressRuler(
             else -> 3.5.dp.toPx()
         }
         drawCircle(
-            color = Terracotta,
+            color = Accent,
             radius = radius,
             center = Offset(size.width * shown, y),
         )
@@ -844,7 +847,7 @@ private fun GoToPageDialog(pages: Int, onGo: (Int) -> Unit, onClose: () -> Unit)
                 )
                 problem?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text(it, color = Terracotta, fontSize = 12.sp)
+                    Text(it, color = Accent, fontSize = 12.sp)
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -861,7 +864,7 @@ private fun GoToPageDialog(pages: Int, onGo: (Int) -> Unit, onClose: () -> Unit)
                     )
                     Text(
                         "انتقال",
-                        color = Terracotta,
+                        color = Accent,
                         modifier = Modifier
                             .clickable {
                                 val number = text.trim().toIntOrNull()

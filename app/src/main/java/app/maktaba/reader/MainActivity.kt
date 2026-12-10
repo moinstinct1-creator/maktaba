@@ -6,6 +6,8 @@ import android.view.KeyEvent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import android.graphics.drawable.ColorDrawable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -19,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -42,6 +45,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.ui.LibraryScreen
+import app.maktaba.reader.ui.MaktabaPalette
 import app.maktaba.reader.ui.MaktabaTheme
 import app.maktaba.reader.ui.PluginsScreen
 import app.maktaba.reader.readium.ReadiumSession
@@ -73,6 +77,26 @@ class MainActivity : FragmentActivity() {
         zones = ZonePrefs(applicationContext)
         val windows = WindowPrefs(applicationContext)
         setContent {
+            // One place decides which palette the app wears: his own switch if he set one, otherwise
+            // the phone's own light/dark setting.
+            val systemDark = isSystemInDarkTheme()
+            val night = when (prefs.appNight) {
+                "night" -> true
+                "day" -> false
+                else -> systemDark
+            }
+            if (MaktabaPalette.night != night) MaktabaPalette.night = night
+            // The window itself, so the frame before the first screen is not a cream flash at night,
+            // and the status bar's own icons stay visible on whichever ground is behind them.
+            LaunchedEffect(night) {
+                window.setBackgroundDrawable(
+                    ColorDrawable(if (night) 0xFF221A15.toInt() else 0xFFF8F2E4.toInt()),
+                )
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !night
+                    isAppearanceLightNavigationBars = !night
+                }
+            }
             MaktabaTheme {
                 App(
                     library = library,

@@ -162,6 +162,6 @@ private fun FontManagerRow(label: String, action: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, fontSize = 14.sp, color = Charcoal, modifier = Modifier.weight(1f))
-        Text(action, fontSize = 12.sp, color = Terracotta)
+        Text(action, fontSize = 12.sp, color = Accent)
     }
 }

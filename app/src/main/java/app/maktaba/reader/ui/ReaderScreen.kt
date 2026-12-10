@@ -464,7 +464,7 @@ private fun SettingsSheet(session: ReaderSession, prefs: ReaderPrefs, onClose: (
             )
             ChoiceRow(
                 label = "الوضع",
-                options = listOf("day" to "نهاري", "sepia" to "سيبيا", "night" to "ليلي"),
+                options = listOf("auto" to "تلقائي", "day" to "نهاري", "sepia" to "سيبيا", "night" to "ليلي"),
                 selected = prefs.theme,
                 onSelect = { prefs.chooseTheme(it); session.applyPrefs() },
             )
