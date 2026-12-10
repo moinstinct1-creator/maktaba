@@ -521,20 +521,22 @@ export class Paginator extends HTMLElement {
             width: 100%;
             height: 100%;
         }
-        /* Maktaba: a line of text inside the book's page element, drawn as a
-           pseudo-element so that no node enters the section's tree and no saved
-           position index shifts. */
-        [part="mk-page"]::before {
+        /* Maktaba: the test line, on the window itself, so it shows on every
+           page of the section and cannot hide behind a restored position. */
+        #top::after {
             content: "اختبار من صفحة الكتاب — إن رأيت هذا السطر فالنص يُرسم هنا";
-            display: block;
-            font: 700 19px/1.5 sans-serif;
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 0;
+            z-index: 9;
+            font: 700 17px/1.4 sans-serif;
             color: #0B3FC9;
             background: #9BFF7A;
-            border: 3px solid #0B3FC9;
-            padding: 4px 6px;
-            margin: 0 0 10px;
-            direction: rtl;
+            border-bottom: 3px solid #0B3FC9;
+            padding: 3px 6px;
             text-align: center;
+            pointer-events: none;
         }
         #top {
             --_gap: 7%;

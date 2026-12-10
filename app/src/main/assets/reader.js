@@ -322,7 +322,7 @@ const startPlugins = () => {
     loadPlugins(state.plugins, pluginContext())
 }
 
-const open = async (url, cfi, prefsJson, pluginsJson, fraction) => {
+const open = async (url, cfi, prefsJson, pluginsJson, fraction, attempt = 0) => {
     const stage = name => post('log', name)
     try {
         if (prefsJson) Object.assign(state.prefs, JSON.parse(prefsJson))
@@ -374,18 +374,18 @@ const open = async (url, cfi, prefsJson, pluginsJson, fraction) => {
 
         stage('view:init')
         sizeView()
-        try {
-            await view.init({ lastLocation: state.cfi })
-        } catch (e) {
-            // A saved position that no longer resolves must not cost him the book.
-            stage('init:retry ' + (e && e.message ? e.message : e))
-            await view.init({ lastLocation: null })
-        }
-        // A position that carries no range is only the start of the section, and
-        // restoring it puts him at the top of the section instead of the page he
-        // left. The stored fraction of the book knows the page.
-        if (state.fraction > 0 && !/,/.test(state.cfi || '')) {
-            try { await view.goToFraction(state.fraction) } catch (e) { /* stay where it is */ }
+        await view.init({ lastLocation: state.cfi })
+        // The fraction is only a way to find the page when there is no position
+        // at all. A position that fails is dropped, never replaced by a guess.
+        // It runs once the view has settled, because a jump issued during init
+        // is dropped on the floor.
+        if (!state.cfi && state.fraction > 0) {
+            setTimeout(() => {
+                try {
+                    state.view?.goToFraction(state.fraction)
+                        .catch(e => post('log', 'fraction: ' + (e && e.message ? e.message : e)))
+                } catch (e) { post('log', 'fraction: ' + (e && e.message ? e.message : e)) }
+            }, 120)
         }
         stage('view:inited')
 
@@ -395,6 +395,16 @@ const open = async (url, cfi, prefsJson, pluginsJson, fraction) => {
             JSON.stringify(tocOf(book)))
         startPlugins()
     } catch (e) {
+        // A reader that forgets where he was is a nuisance. A reader that shows
+        // nothing is broken. So: forget everything and open at the beginning.
+        if (attempt === 0) {
+            post('log', 'open:retry ' + (e && e.message ? e.message : e))
+            try { state.view?.close?.() } catch (e2) { /* already gone */ }
+            try { state.view?.remove?.() } catch (e2) { /* already gone */ }
+            state.view = null
+            for (const el of Array.from(document.body.querySelectorAll('foliate-view'))) el.remove()
+            return open(url, '', prefsJson, pluginsJson, 0, 1)
+        }
         fail('open: ' + (e && e.message ? e.message : e))
     }
 }

@@ -5,6 +5,15 @@ import { textWalker } from './text-walker.js'
 
 const SEARCH_PREFIX = 'foliate-search:'
 
+// Maktaba: where to put the reader when a saved position cannot be resolved at
+// all. The start of the section, which is always a real node.
+const atSectionStart = doc => {
+    const range = doc.createRange()
+    range.setStart(doc.body, 0)
+    range.collapse(true)
+    return range
+}
+
 const isZip = async file => {
     const arr = new Uint8Array(await file.slice(0, 4).arrayBuffer())
     return arr[0] === 0x50 && arr[1] === 0x4b && arr[2] === 0x03 && arr[3] === 0x04
@@ -439,7 +448,7 @@ export class View extends HTMLElement {
         else {
             const parts = CFI.parse(cfi)
             const index = CFI.fake.toIndex((parts.parent ?? parts).shift())
-            const anchor = doc => CFI.toRange(doc, parts)
+            const anchor = doc => CFI.toRange(doc, parts) ?? atSectionStart(doc)
             return { index, anchor }
         }
     }

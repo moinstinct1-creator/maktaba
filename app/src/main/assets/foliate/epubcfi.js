@@ -311,21 +311,30 @@ export const fromRange = (range, filter) => {
 export const toRange = (doc, parts, filter) => {
     const startParts = collapse(parts)
     const endParts = collapse(parts, true)
-
     const root = doc.documentElement
-    const start = partsToNode(root, startParts[0], filter)
-    const end = partsToNode(root, endParts[0], filter)
-
-    const range = doc.createRange()
-
-    if (start.before) range.setStartBefore(start.node)
-    else if (start.after) range.setStartAfter(start.node)
-    else range.setStart(start.node, start.offset)
-
-    if (end.before) range.setEndBefore(end.node)
-    else if (end.after) range.setEndAfter(end.node)
-    else range.setEnd(end.node, end.offset)
-    return range
+    const build = skip => {
+        const start = partsToNode(root, startParts[0].slice(skip), filter)
+        const end = partsToNode(root, endParts[0].slice(skip), filter)
+        if (!start?.node || !end?.node) return null
+        const range = doc.createRange()
+        try {
+            if (start.before) range.setStartBefore(start.node)
+            else if (start.after) range.setStartAfter(start.node)
+            else range.setStart(start.node, start.offset)
+            if (end.before) range.setEndBefore(end.node)
+            else if (end.after) range.setEndAfter(end.node)
+            else range.setEnd(end.node, end.offset)
+        } catch (e) {
+            return null
+        }
+        return range
+    }
+    // Maktaba: a position saved before the section was rendered into this
+    // document carries one extra step — the section's own <body> — because the
+    // page root now stands where that body used to. Try the path as written,
+    // then without that step, and never throw at a caller that only wants to
+    // know where to put the reader.
+    return build(0) ?? build(1) ?? null
 }
 
 // faster way of getting CFIs for sorted elements in a single parent
