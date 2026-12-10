@@ -125,6 +125,20 @@ class MainActivity : FragmentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val bookId = currentBook
         if (bookId != null && ::prefs.isInitialized && prefs.volumeKeys) {
+            // A document turns its own pages: it is not a Readium book, so the handle below would
+            // swallow the key and do nothing.
+            app.maktaba.reader.pdf.PdfKeys.turn?.let { turnPdf ->
+                when (keyCode) {
+                    KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                        turnPdf(true)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_VOLUME_UP -> {
+                        turnPdf(false)
+                        return true
+                    }
+                }
+            }
             val handle = ReadiumSession.handle(bookId)
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {

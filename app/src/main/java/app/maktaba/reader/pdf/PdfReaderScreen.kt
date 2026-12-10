@@ -1,36 +1,38 @@
 package app.maktaba.reader.pdf
 
+import android.app.Activity
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.Color
+import android.graphics.Canvas
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.ui.window.Dialog
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,21 +44,30 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.ui.Accent
@@ -64,18 +75,29 @@ import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.ui.Cream
 import app.maktaba.reader.ui.CreamDeep
 import app.maktaba.reader.ui.MaktabaPalette
+import app.maktaba.reader.ui.ProgressBar
 import app.maktaba.reader.ui.Soft
 import app.maktaba.reader.ui.Terracotta
+import app.maktaba.reader.ui.isRightToLeft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
- * Reading a PDF. A PDF is a fixed page, so nothing here reflows it: the page is drawn as it is,
- * he can pinch to look closer, and the bars carry the page he is on and the way to another.
- * It is drawn by Android's own PDF renderer, so the app grows by no library and by no native code.
+ * Reading a PDF. A page of a document is a fixed picture, so nothing here reflows it: the page is
+ * drawn as it is, it can be brought closer and moved about inside its own edges, and the bars carry
+ * the page he is on and the way to another.
+ *
+ * Two ways to move through it, and they are different, not two names for one thing. «صفحات» shows
+ * one page at a time and turns it; «تمرير» lays the whole document in one column and moves through
+ * it continuously, the way a long page moves under the eye. It is drawn by Android's own PDF
+ * renderer, so the app grows by no library and by no native code.
  */
 @Composable
 fun PdfReaderScreen(
@@ -84,22 +106,17 @@ fun PdfReaderScreen(
     prefs: app.maktaba.reader.ui.ReaderPrefs,
     onClose: () -> Unit,
 ) {
-    // A page of a document has no face, no size and no line spacing to set, so this screen carries
-    // only what a page image can obey: the direction pages turn, whether they turn with movement,
-    // the size lock, and the full screen. It reads the same saved values the book reader does.
-    val rtl = app.maktaba.reader.ui.isRightToLeft(prefs.direction)
-    val vertical = prefs.pdfVertical
+    val rtl = isRightToLeft(prefs.direction)
+    val scrolling = prefs.pdfVertical
     val scope = rememberCoroutineScope()
+
     var book by remember(bookId) { mutableStateOf<Book?>(null) }
     LaunchedEffect(bookId) {
         // Opening a PDF counts as opening the book: it enters «يُقرأ» like any other.
         library.touch(bookId)
         book = library.book(bookId)
     }
-    val loaded = book
-    if (loaded == null) {
-        // The book is read from the library first; until it arrives the screen says so instead of
-        // staying empty.
+    val loaded = book ?: run {
         Box(
             Modifier
                 .fillMaxSize()
@@ -115,96 +132,87 @@ fun PdfReaderScreen(
         }
         return
     }
-    val file = remember(loaded.id) { library.bookFile(loaded) }
 
+    val file = remember(loaded.id) { library.bookFile(loaded) }
     var renderer by remember(loaded.id) { mutableStateOf<PdfRenderer?>(null) }
     var descriptor by remember(loaded.id) { mutableStateOf<ParcelFileDescriptor?>(null) }
     var pages by remember(loaded.id) { mutableStateOf(loaded.totalPages) }
     var page by remember(loaded.id) { mutableStateOf(loaded.page.coerceAtLeast(0)) }
-    var bitmap by remember(loaded.id) { mutableStateOf<Bitmap?>(null) }
     var failure by remember(loaded.id) { mutableStateOf<String?>(null) }
     var barsVisible by remember { mutableStateOf(!prefs.fullscreen) }
     var settingsOpen by remember { mutableStateOf(false) }
+
+    // «صفحات»: how close he has brought the page, and where he has moved it inside its edges.
     var zoom by remember { mutableStateOf(1f) }
-    var panX by remember { mutableStateOf(0f) }
-    var panY by remember { mutableStateOf(0f) }
-    // The lock holds the size he chose while the pages turn under it. The scale is what is held,
-    // not the framing: each page is centred afresh at that same size, so the letters stay the size
-    // he picked even when the next page has different margins, and nothing is left showing blank.
+    var pan by remember { mutableStateOf(Offset.Zero) }
     var locked by remember { mutableStateOf(false) }
     var lockedZoom by remember { mutableStateOf(1f) }
-    // «تمرير»: the page moves under his finger inside the screen, and a pull past its end turns it.
-    // scrollY is how far it has moved from its top.
-    var scrollY by remember { mutableStateOf(0f) }
-    var landAtBottom by remember { mutableStateOf(false) }
 
     var viewWidth by remember { mutableStateOf(0) }
     var viewHeight by remember { mutableStateOf(0) }
 
-    // A page of a document arrives whole. When he asks for movement it slides in from the side the
-    // page comes from, and when he does not it simply appears.
-    val entry = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(page) {
-        if (prefs.animatedTurns) {
-            entry.snapTo(if (rtl) 1f else -1f)
-            entry.animateTo(0f, androidx.compose.animation.core.tween(durationMillis = 170))
+    val listState = rememberLazyListState()
+    // One renderer, one page open at a time: PdfRenderer cannot be used from two places at once.
+    val renderLock = remember { Mutex() }
+
+    suspend fun draw(index: Int, width: Int): Bitmap? = renderLock.withLock {
+        val engine = renderer ?: return@withLock null
+        withContext(Dispatchers.IO) {
+            runCatching {
+                engine.openPage(index).use { pdfPage ->
+                    val scale = (width.toFloat() / pdfPage.width).coerceIn(0.1f, 4f)
+                    val w = (pdfPage.width * scale).toInt().coerceAtLeast(1)
+                    val h = (pdfPage.height * scale).toInt().coerceAtLeast(1)
+                    val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    Canvas(image).drawColor(android.graphics.Color.WHITE)
+                    pdfPage.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    image
+                }
+            }.getOrNull()
+        }
+    }
+
+    // The window itself, not only this screen: full screen means the system bars are gone and the
+    // page reaches every edge, and the ground behind it is the page's own tone.
+    val view = LocalView.current
+    val context = LocalContext.current
+    DisposableEffect(prefs.fullscreen) {
+        val window = (context as? Activity)?.window ?: (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (prefs.fullscreen) {
+            window?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
+            controller?.let {
+                it.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                it.hide(WindowInsetsCompat.Type.systemBars())
+            }
         } else {
-            entry.snapTo(0f)
+            window?.let { WindowCompat.setDecorFitsSystemWindows(it, true) }
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            window?.let { WindowCompat.setDecorFitsSystemWindows(it, true) }
+            controller?.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
     fun turn(forward: Boolean) {
-        if (forward) {
-            if (page < pages - 1) page++
-        } else {
-            if (page > 0) page--
-        }
+        val target = if (forward) (page + 1).coerceAtMost(pages - 1) else (page - 1).coerceAtLeast(0)
+        if (target == page) return
+        page = target
+        // In «تمرير» the column is the thing that moves, so a turn is a move of the column.
+        if (scrolling) scope.launch { listState.animateScrollToItem(target) }
     }
 
-    fun clampPan() {
-        val limitX = ((zoom - 1f) * viewWidth / 2f).coerceAtLeast(0f)
-        val limitY = ((zoom - 1f) * viewHeight / 2f).coerceAtLeast(0f)
-        panX = panX.coerceIn(-limitX, limitX)
-        panY = panY.coerceIn(-limitY, limitY)
-    }
-
-    fun render(index: Int) {
-        val engine = renderer ?: return
-        if (index < 0 || index >= engine.pageCount) return
-        scope.launch {
-            val drawn = withContext(Dispatchers.IO) {
-                runCatching {
-                    engine.openPage(index).use { pdfPage ->
-                        // Drawn a little larger than the screen so a closer look stays sharp,
-                        // but never so large that his phone runs out of memory for one page.
-                        val width = viewWidth.takeIf { it > 0 } ?: 1080
-                        val scale = (width.toFloat() / pdfPage.width).coerceAtMost(3f)
-                        val w = (pdfPage.width * scale).toInt().coerceAtLeast(1)
-                        val h = (pdfPage.height * scale).toInt().coerceAtLeast(1)
-                        val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        val canvas = android.graphics.Canvas(image)
-                        canvas.drawColor(android.graphics.Color.WHITE)
-                        canvas.drawBitmap(
-                            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
-                                pdfPage.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            },
-                            null,
-                            android.graphics.Rect(0, 0, w, h),
-                            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG),
-                        )
-                        image
-                    }
-                }.getOrNull()
-            }
-            bitmap?.recycle()
-            bitmap = drawn
-        }
+    // The volume keys turn the page here as they do in a book, on the same rule the arrows use, so
+    // a button can never disagree with a swipe or a zone.
+    DisposableEffect(loaded.id, pages) {
+        PdfKeys.turn = { forward -> turn(forward) }
+        onDispose { PdfKeys.turn = null }
     }
 
     DisposableEffect(loaded.id) {
         onDispose {
-            bitmap?.recycle()
-            bitmap = null
             runCatching { renderer?.close() }
             runCatching { descriptor?.close() }
             renderer = null
@@ -215,33 +223,20 @@ fun PdfReaderScreen(
         }
     }
 
-    LaunchedEffect(loaded.id, viewWidth) {
-        if (viewWidth <= 0 || renderer != null) return@LaunchedEffect
+    LaunchedEffect(loaded.id) {
         runCatching {
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             descriptor = fd
             renderer = PdfRenderer(fd)
             pages = renderer?.pageCount ?: 0
             if (page >= pages) page = 0
-            render(page)
         }.onFailure { error ->
             failure = "تعذّر فتح هذا الملف. قد يكون تالفًا أو مقفلًا."
             library.note("pdf open failed for ${loaded.fileName}: ${error.message}")
         }
     }
 
-    LaunchedEffect(page) {
-        // A page turn under the lock keeps the size he is reading at and centres the new page. The
-        // size is never re-applied by a re-measure: that is what threw the page back to fitted
-        // whenever the bars came and went.
-        if (locked && lockedZoom > 1f) zoom = lockedZoom
-        panX = 0f
-        panY = 0f
-        if (!vertical) scrollY = 0f
-    }
-
-    LaunchedEffect(page, viewWidth) {
-        if (renderer != null) render(page)
+    LaunchedEffect(page, pages) {
         if (pages > 0) {
             library.saveProgress(
                 loaded.id,
@@ -253,6 +248,12 @@ fun PdfReaderScreen(
         }
     }
 
+    // A page he turned to arrives centred; the size he pinned is kept when he asked for it.
+    LaunchedEffect(page) {
+        pan = Offset.Zero
+        if (locked && lockedZoom > 1f) zoom = lockedZoom
+    }
+
     LaunchedEffect(barsVisible) {
         if (barsVisible) {
             delay(4000)
@@ -260,149 +261,81 @@ fun PdfReaderScreen(
         }
     }
 
-    if (settingsOpen) {
-        Dialog(onDismissRequest = { settingsOpen = false }) {
-            Surface(shape = RoundedCornerShape(18.dp), color = CreamDeep) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("إعدادات الصفحة", fontSize = 17.sp, color = Charcoal)
-                    Spacer(Modifier.height(10.dp))
-                    PageSettingRow(
-                        title = "قفل التكبير",
-                        subtitle = "يثبّت حجم الصفحة وهي تُقلَّب",
-                        checked = locked,
-                    ) { on ->
-                        // The size held is the one he is looking at when the lock is switched on; if
-                        // the page is still fitted, the first pinch decides it.
-                        if (on && zoom > 1f) lockedZoom = zoom
-                        locked = on
-                    }
-                    PageSettingRow(
-                        title = "تقليب متحرك",
-                        subtitle = "تنتقل الصفحة بحركة لا فجأة",
-                        checked = prefs.animatedTurns,
-                    ) { prefs.chooseAnimatedTurns(it) }
-                    // One way to say it: a page turns, or it scrolls. The vertical switch that used
-                    // to sit here is gone; its saved value became «تمرير».
-                    Text("طريقة العرض", fontSize = 14.sp, color = Soft)
-                    app.maktaba.reader.ui.ChoiceField(
-                        label = null,
-                        options = listOf("pages" to "صفحات", "scroll" to "تمرير"),
-                        current = prefs.pdfViewMode,
-                    ) { prefs.choosePdfViewMode(it) }
-                    Spacer(Modifier.height(6.dp))
-                    PageSettingRow(
-                        title = "وضع ملء الشاشة",
-                        subtitle = "تشغل الصفحة الشاشة كلها",
-                        checked = prefs.fullscreen,
-                    ) { prefs.chooseFullscreen(it) }
-                    Spacer(Modifier.height(10.dp))
-                    Text("اتجاه التقليب", fontSize = 14.sp, color = Soft)
-                    app.maktaba.reader.ui.ChoiceField(
-                        label = null,
-                        options = listOf(
-                            "auto" to "تلقائي",
-                            "rtl" to "من اليمين",
-                            "ltr" to "من اليسار",
-                        ),
-                        current = prefs.direction,
-                    ) { prefs.chooseDirection(it) }
-                    Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Text(
-                            "تمّ",
-                            fontSize = 16.sp,
-                            color = Accent,
-                            modifier = Modifier
-                                .clickable { settingsOpen = false }
-                                .padding(8.dp),
-                        )
-                    }
-                }
-            }
+    // Entering «تمرير» puts the column at the page he was on; from then the column leads and the
+    // page number follows it.
+    LaunchedEffect(scrolling) {
+        if (scrolling && pages > 0) listState.scrollToItem(page.coerceIn(0, pages - 1))
+    }
+    LaunchedEffect(scrolling) {
+        if (!scrolling) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
+            if (index != page) page = index
         }
     }
+
+    val ground = if (prefs.fullscreen) Color.White else if (MaktabaPalette.night) Cream else Color(0xFF2A2A2A)
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(if (MaktabaPalette.night) Cream else Color(0xFF2A2A2A))
+            .background(ground)
             // In full screen the page uses the whole screen, camera cutout and curved edges
             // included; otherwise it keeps the safe area.
             .then(if (prefs.fullscreen) Modifier else Modifier.safeDrawingPadding())
-            // The size of the page area is measured here, on the screen itself. It used to be read
-            // from the image, and the image only exists after the first page is drawn, so the
-            // renderer waited for a width that could never arrive and the file never opened.
             .onSizeChanged {
                 viewWidth = it.width
                 viewHeight = it.height
             },
     ) {
-        val shown = bitmap
-        if (failure != null) {
+        val problem = failure
+        if (problem != null) {
             Text(
-                failure.orEmpty(),
-                color = Cream,
+                problem,
+                color = if (prefs.fullscreen) Charcoal else Cream,
                 fontSize = 15.sp,
                 modifier = Modifier.align(Alignment.Center).padding(24.dp),
             )
-        } else if (shown != null) {
-            // In «تمرير» the page keeps its own height at the width of the screen, so it can be
-            // longer than the screen and move inside it; in «صفحات» it is fitted whole, as before.
-            val pageHeight = if (vertical && shown.width > 0) {
-                viewWidth.toFloat() * shown.height / shown.width
-            } else {
-                viewHeight.toFloat()
-            }
-            val contentHeight = pageHeight * zoom
-            val maxScroll = (contentHeight - viewHeight).coerceAtLeast(0f)
-            val maxScrollNow = rememberUpdatedState(maxScroll)
-            // Where the drawn page sits once it is scaled about its own middle and moved by his
-            // finger: at the top of the screen when he is at its top, and further up as he reads.
-            val scrollOffset = ((contentHeight - pageHeight) / 2f) +
-                ((viewHeight - contentHeight).coerceAtLeast(0f) / 2f) - scrollY
-            LaunchedEffect(page, shown, vertical) {
-                // A page he turned into arrives at its top; a page he turned back to, at its end.
-                scrollY = if (landAtBottom) maxScroll else 0f
-                landAtBottom = false
-            }
-            Image(
-                bitmap = shown.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier
-                    .then(
-                        if (vertical) {
-                            Modifier
-                                .fillMaxWidth()
-                                .height(with(LocalDensity.current) { pageHeight.toDp() })
-                        } else {
-                            Modifier.fillMaxSize()
-                        },
+        } else if (pages <= 0) {
+            Text(
+                "يفتح الملف…",
+                color = if (prefs.fullscreen) Charcoal else Cream,
+                fontSize = 14.sp,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        } else if (scrolling) {
+            // The whole document in one column: it moves as one long page, and a page is drawn only
+            // when it comes into view.
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
+            ) {
+                items(count = pages) { index ->
+                    ScrolledPage(
+                        index = index,
+                        width = viewWidth,
+                        draw = { draw(index, viewWidth) },
                     )
-                    .graphicsLayer(
-                        scaleX = zoom,
-                        scaleY = zoom,
-                        translationX = panX + if (vertical) 0f else entry.value * viewWidth * 0.3f,
-                        translationY = if (vertical) scrollOffset + entry.value * viewHeight * 0.1f else panY,
-                        alpha = 1f - kotlin.math.abs(entry.value) * 0.6f,
-                    )
-                    .pointerInput(zoom) {
-                        if (zoom > 1f) {
-                            detectTransformGestures { _, pan, gestureZoom, _ ->
-                                val next = (zoom * gestureZoom).coerceIn(1f, 4f)
-                                if (next <= 1.02f) {
-                                    zoom = 1f
-                                    panX = 0f
-                                    panY = 0f
-                                } else {
-                                    zoom = next
-                                    if (locked) lockedZoom = next
-                                    panX += pan.x
-                                    panY += pan.y
-                                }
-                            }
-                        }
-                    }
-                    .pointerInput(zoom, rtl) {
+                }
+            }
+        } else {
+            val shown = bitmapFor(page, viewWidth, pages, ::draw)
+            val fitted = remember(shown, viewWidth, viewHeight) {
+                if (shown == null || shown.width == 0 || viewWidth == 0) Offset.Zero
+                else {
+                    val s = min(viewWidth.toFloat() / shown.width, viewHeight.toFloat() / shown.height)
+                    Offset(shown.width * s, shown.height * s)
+                }
+            }
+            val fittedNow = rememberUpdatedState(fitted)
+            // What decides between moving the page and turning it is what is on screen, not a rule:
+            // while the page is no larger than the screen a sideways drag turns it, and once it is
+            // larger the same drag moves it.
+            val largerThanScreen = fitted.x * zoom > viewWidth + 1f || fitted.y * zoom > viewHeight + 1f
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(pages, rtl) {
                         detectTapGestures { offset ->
                             // In an Arabic book the page that follows lies on the left, so the left
                             // side goes forward and the right side goes back, exactly as the two
@@ -412,110 +345,78 @@ fun PdfReaderScreen(
                             val forward = if (rtl) leftZone else rightZone
                             val backward = if (rtl) rightZone else leftZone
                             when {
-                                // Free and zoomed: a tap puts the page back in the frame.
-                                zoom > 1f && !locked -> {
-                                    zoom = 1f
-                                    panX = 0f
-                                    panY = 0f
-                                }
-                                forward -> {
-                                    if (page < pages - 1) page++ else barsVisible = true
-                                }
-                                backward -> {
-                                    if (page > 0) page-- else barsVisible = true
-                                }
+                                forward -> if (page < pages - 1) page++ else barsVisible = true
+                                backward -> if (page > 0) page-- else barsVisible = true
                                 else -> barsVisible = !barsVisible
                             }
                         }
-                    }
-                    // One finger: it moves the page while it is larger than the screen, and turns
-                    // it when it is not. Under the lock the size is kept, so a sideways drag still
-                    // turns and an up-and-down drag still scrolls the page he is looking at.
-                    .pointerInput(zoom, rtl, locked, vertical, page, viewHeight) {
-                        var travelledX = 0f
-                        var travelledY = 0f
-                        var past = 0f
-                        detectDragGestures(
-                            onDragStart = {
-                                travelledX = 0f
-                                travelledY = 0f
-                                past = 0f
-                            },
-                            onDragEnd = {
-                                val threshold = 56.dp.toPx()
-                                val sideways = kotlin.math.abs(travelledX) > threshold &&
-                                    kotlin.math.abs(travelledX) > kotlin.math.abs(travelledY)
-                                val upright = kotlin.math.abs(travelledY) > threshold &&
-                                    kotlin.math.abs(travelledY) > kotlin.math.abs(travelledX)
-                                if (vertical) {
-                                    // The page has moved under his finger for the whole drag; a pull
-                                    // past its end is what turns it. The next page arrives at its
-                                    // top, the one behind at its end, so he carries on the same way.
-                                    when {
-                                        past > threshold -> {
-                                            if (page < pages - 1) {
-                                                landAtBottom = false
-                                                page++
-                                            } else {
-                                                barsVisible = true
-                                            }
-                                        }
-                                        past < -threshold -> {
-                                            if (page > 0) {
-                                                landAtBottom = true
-                                                page--
-                                            } else {
-                                                barsVisible = true
-                                            }
-                                        }
-                                        // A sideways drag still turns, so his old habit works here too.
-                                        sideways && (locked || zoom <= 1f) -> {
-                                            turn(if (rtl) travelledX > 0 else travelledX < 0)
-                                        }
-                                    }
-                                } else if (sideways && (locked || zoom <= 1f)) {
-                                    turn(if (rtl) travelledX > 0 else travelledX < 0)
-                                }
-                            },
-                        ) { change, dragAmount ->
-                            travelledX += dragAmount.x
-                            travelledY += dragAmount.y
-                            if (vertical) {
-                                // The page moves with his finger, and stops at its own top and end.
-                                // What is left over is the pull that will turn it.
-                                val wanted = scrollY - dragAmount.y
-                                val clamped = wanted.coerceIn(0f, maxScrollNow.value)
-                                past += wanted - clamped
-                                scrollY = clamped
-                                if (zoom > 1f) {
-                                    val limitX = ((zoom - 1f) * viewWidth / 2f).coerceAtLeast(0f)
-                                    panX = (panX + dragAmount.x).coerceIn(-limitX, limitX)
-                                }
-                            } else if (zoom > 1f) {
-                                panX += dragAmount.x
-                                panY += dragAmount.y
-                                clampPan()
-                            }
-                            change.consume()
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, _, gestureZoom, _ ->
-                            zoom = (zoom * gestureZoom).coerceIn(1f, 4f)
-                        }
                     },
-            )
-        } else {
-            Text(
-                "يفتح الملف…",
-                color = Cream,
-                fontSize = 14.sp,
-                modifier = Modifier.align(Alignment.Center),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                if (shown != null && fitted.x > 0f) {
+                    Image(
+                        bitmap = shown.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .size(
+                                with(LocalDensity.current) { fitted.x.toDp() },
+                                with(LocalDensity.current) { fitted.y.toDp() },
+                            )
+                            .graphicsLayer(
+                                scaleX = zoom,
+                                scaleY = zoom,
+                                translationX = pan.x,
+                                translationY = pan.y,
+                            )
+                            // At his own size the page pans; at its fitted size a sideways drag
+                            // turns it, so the habit he has with a book keeps working here.
+                            .then(
+                                if (!largerThanScreen) {
+                                    Modifier.pointerInput(page, pages, rtl) {
+                                        var travelled = 0f
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { travelled = 0f },
+                                            onDragEnd = {
+                                                if (abs(travelled) > 56.dp.toPx()) {
+                                                    turn(if (rtl) travelled > 0 else travelled < 0)
+                                                }
+                                            },
+                                        ) { _, drag -> travelled += drag }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, panChange, gestureZoom, _ ->
+                                    val next = (zoom * gestureZoom).coerceIn(1f, 6f)
+                                    if (next <= 1.01f) {
+                                        zoom = 1f
+                                        pan = Offset.Zero
+                                    } else {
+                                        zoom = next
+                                        if (locked) lockedZoom = next
+                                        // He moves the page where he wants it, and it stays there:
+                                        // the only limit is the page's own edge, never its middle.
+                                        val roomX = ((fittedNow.value.x * next - viewWidth) / 2f).coerceAtLeast(0f)
+                                        val roomY = ((fittedNow.value.y * next - viewHeight) / 2f).coerceAtLeast(0f)
+                                        pan = Offset(
+                                            (pan.x + panChange.x).coerceIn(-roomX, roomX),
+                                            (pan.y + panChange.y).coerceIn(-roomY, roomY),
+                                        )
+                                    }
+                                }
+                            },
+                    )
+                } else {
+                    Text("يُصوَّر…", color = Soft, fontSize = 13.sp)
+                }
+            }
         }
 
-        // With the bars hidden the lock still has to be reachable, so it stays over the page as a
-        // small pill until the bar comes back and carries it.
+        // The lock stays over the page while the bars are hidden, so the size he pinned is still
+        // reachable without bringing the bar back.
         if (!barsVisible && (locked || zoom > 1f)) {
             Row(
                 Modifier
@@ -529,9 +430,7 @@ fun PdfReaderScreen(
                         if (locked) {
                             locked = false
                             zoom = 1f
-                            panX = 0f
-                            panY = 0f
-                            scrollY = 0f
+                            pan = Offset.Zero
                         } else {
                             lockedZoom = zoom
                             locked = true
@@ -583,8 +482,6 @@ fun PdfReaderScreen(
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                     )
                     if (locked || zoom > 1f) {
-                        // The size he pinned, reachable while he is looking closely: its face says
-                        // which state it is in, and one tap lets the page go.
                         Row(
                             Modifier
                                 .background(
@@ -595,9 +492,7 @@ fun PdfReaderScreen(
                                     if (locked) {
                                         locked = false
                                         zoom = 1f
-                                        panX = 0f
-                                        panY = 0f
-                                        scrollY = 0f
+                                        pan = Offset.Zero
                                     } else {
                                         lockedZoom = zoom
                                         locked = true
@@ -631,46 +526,92 @@ fun PdfReaderScreen(
                 }
             }
 
+            // The same bar the book reader carries, in the same order: the page, the two ways to
+            // turn, the line of progress, the percentage.
             Surface(
                 modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
                 color = Cream.copy(alpha = 0.97f),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(
-                        onClick = {
-                            if (rtl) turn(false) else turn(true)
-                        },
-                    ) {
-                        Icon(Icons.Filled.ChevronRight, contentDescription = "السابق", tint = Charcoal)
+                    Text(
+                        if (pages > 0) "صفحة ${page + 1} من $pages" else "",
+                        fontSize = 12.sp,
+                        color = Soft,
+                    )
+                    IconButton(onClick = { if (rtl) turn(true) else turn(false) }) {
+                        Icon(Icons.Filled.ChevronLeft, contentDescription = "الصفحة السابقة", tint = Charcoal)
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = if (pages > 0) "الصفحة ${page + 1} من $pages" else "",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Charcoal,
+                    Spacer(Modifier.size(4.dp))
+                    Box(Modifier.weight(1f)) {
+                        ProgressBar(
+                            if (pages > 1) page.toFloat() / (pages - 1) else 0f,
+                            Modifier.fillMaxWidth(),
                         )
+                    }
+                    Spacer(Modifier.size(12.dp))
+                    Text(
+                        "${((if (pages > 1) page.toFloat() / (pages - 1) else 0f) * 100).roundToInt()}%",
+                        fontSize = 12.sp,
+                        color = Soft,
+                    )
+                    IconButton(onClick = { if (rtl) turn(false) else turn(true) }) {
+                        Icon(Icons.Filled.ChevronRight, contentDescription = "الصفحة التالية", tint = Charcoal)
+                    }
+                }
+            }
+        }
+    }
+
+    if (settingsOpen) {
+        Dialog(onDismissRequest = { settingsOpen = false }) {
+            Surface(shape = RoundedCornerShape(18.dp), color = CreamDeep) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("إعدادات الصفحة", fontSize = 17.sp, color = Charcoal)
+                    Spacer(Modifier.height(10.dp))
+                    PageSettingRow(
+                        title = "قفل التكبير",
+                        subtitle = "يثبّت حجم الصفحة وهي تُقلَّب",
+                        checked = locked,
+                    ) { on ->
+                        if (on && zoom > 1f) lockedZoom = zoom
+                        locked = on
+                    }
+                    Text("طريقة العرض", fontSize = 14.sp, color = Soft)
+                    app.maktaba.reader.ui.ChoiceField(
+                        label = null,
+                        options = listOf("pages" to "صفحات", "scroll" to "تمرير"),
+                        current = prefs.pdfViewMode,
+                    ) { prefs.choosePdfViewMode(it) }
+                    Spacer(Modifier.height(6.dp))
+                    PageSettingRow(
+                        title = "وضع ملء الشاشة",
+                        subtitle = "تشغل الصفحة الشاشة كلها",
+                        checked = prefs.fullscreen,
+                    ) { prefs.chooseFullscreen(it) }
+                    Spacer(Modifier.height(10.dp))
+                    Text("اتجاه التقليب", fontSize = 14.sp, color = Soft)
+                    app.maktaba.reader.ui.ChoiceField(
+                        label = null,
+                        options = listOf(
+                            "auto" to "تلقائي",
+                            "rtl" to "من اليمين",
+                            "ltr" to "من اليسار",
+                        ),
+                        current = prefs.direction,
+                    ) { prefs.chooseDirection(it) }
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(
-                            text = if (pages > 0) {
-                                java.text.NumberFormat.getPercentInstance(java.util.Locale.US)
-                                    .format(if (pages > 1) page.toDouble() / (pages - 1) else 0.0)
-                            } else {
-                                ""
-                            },
-                            fontSize = 11.sp,
+                            "تمّ",
+                            fontSize = 16.sp,
                             color = Accent,
+                            modifier = Modifier
+                                .clickable { settingsOpen = false }
+                                .padding(8.dp),
                         )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (rtl) turn(true) else turn(false)
-                        },
-                    ) {
-                        Icon(Icons.Filled.ChevronLeft, contentDescription = "التالي", tint = Charcoal)
                     }
                 }
             }
@@ -679,9 +620,64 @@ fun PdfReaderScreen(
 }
 
 /**
- * One setting of a page of a document. Only what acts on a page image is offered here: a face, a
- * size or a line height would be promises this screen cannot keep.
+ * The volume keys, from the activity that owns the window. A PDF is not a Readium book, so nothing
+ * else was turning its pages: it answers for itself while it is on screen, and stays silent once it
+ * is gone.
  */
+object PdfKeys {
+    var turn: ((Boolean) -> Unit)? = null
+}
+
+/** One page of the document inside the scrolling column, drawn when it comes into view. */
+@Composable
+private fun ScrolledPage(
+    index: Int,
+    width: Int,
+    draw: suspend () -> Bitmap?,
+) {
+    var image by remember(index, width) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(index, width) {
+        if (width > 0) image = draw()
+    }
+    val shown = image
+    if (shown != null && shown.width > 0) {
+        Image(
+            bitmap = shown.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 3.dp),
+        )
+    } else {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(360.dp)
+                .padding(vertical = 3.dp)
+                .background(Color.White),
+        )
+    }
+}
+
+/**
+ * The page as it stands for «صفحات»: drawn at the width of the screen and remembered, so turning
+ * back to it is instant and a turn never waits on the renderer twice.
+ */
+@Composable
+private fun bitmapFor(
+    index: Int,
+    width: Int,
+    pages: Int,
+    draw: suspend (Int, Int) -> Bitmap?,
+): Bitmap? {
+    var image by remember(index, width) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(index, width) {
+        if (width > 0 && index in 0 until pages) image = draw(index, width)
+    }
+    return image
+}
+
 @androidx.compose.runtime.Composable
 private fun PageSettingRow(
     title: String,
@@ -696,16 +692,15 @@ private fun PageSettingRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = Charcoal)
-            Text(subtitle, fontSize = 12.sp, color = Soft)
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = Charcoal)
+            Text(subtitle, fontSize = 11.sp, color = Soft)
         }
         androidx.compose.material3.Checkbox(
             checked = checked,
             onCheckedChange = onChange,
             colors = androidx.compose.material3.CheckboxDefaults.colors(
-                checkedColor = Terracotta,
+                checkedColor = Accent,
                 uncheckedColor = Soft,
-                checkmarkColor = Cream,
             ),
         )
     }
