@@ -154,8 +154,9 @@ fun PdfReaderScreen(
     // How close he has brought the page, and where he has moved it inside its edges.
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
-    var locked by remember { mutableStateOf(false) }
-    var lockedZoom by remember { mutableStateOf(1f) }
+    // His lock, as he described it: it holds the sideways place the page is in, nothing else.
+    var lockX by remember { mutableStateOf(false) }
+    var heldX by remember { mutableStateOf(0f) }
 
     var viewWidth by remember { mutableStateOf(0) }
     var viewHeight by remember { mutableStateOf(0) }
@@ -239,16 +240,13 @@ fun PdfReaderScreen(
     // A page he turned to arrives centred; the size he pinned is kept when he asked for it. In
     // «تمرير» the column keeps its place, so moving sideways inside a brought-closer page is not
     // undone every time another page comes into view.
-    LaunchedEffect(page, scrolling) {
-        if (!scrolling) pan = Offset.Zero
-        if (locked && lockedZoom > 1f) zoom = lockedZoom
-    }
-
     // Entering «تمرير» puts the column at the page he was on; from then the column leads and the
     // page number follows it. A closer page starts again from its own size in the new way of moving.
     LaunchedEffect(scrolling) {
         zoom = 1f
         pan = Offset.Zero
+        lockX = false
+        heldX = 0f
         if (scrolling && pages > 0) listState.scrollToItem(page.coerceIn(0, pages - 1))
     }
     LaunchedEffect(scrolling) {
@@ -278,31 +276,56 @@ fun PdfReaderScreen(
     // the layer was first put in place: the first page arrives after it.
     val fittedNow by rememberUpdatedState(fitted)
 
-    /** Where the page can be moved to: never past its own edge, and never past the screen's. */
-    fun clampPan(candidate: Offset, at: Float): Offset {
-        val roomX: Float
-        val roomY: Float
-        if (scrolling) {
-            roomX = ((viewWidth * at - viewWidth) / 2f).coerceAtLeast(0f)
-            roomY = 0f
-        } else {
-            roomX = ((fittedNow.x * at - viewWidth) / 2f).coerceAtLeast(0f)
-            roomY = ((fittedNow.y * at - viewHeight) / 2f).coerceAtLeast(0f)
-        }
-        return Offset(candidate.x.coerceIn(-roomX, roomX), candidate.y.coerceIn(-roomY, roomY))
+    fun roomX(at: Float): Float =
+        PdfPlacement.roomX(scrolling, at, fittedNow.x, viewWidth.toFloat())
+
+    fun roomY(at: Float): Float =
+        PdfPlacement.roomY(scrolling, at, fittedNow.y, viewHeight.toFloat())
+
+    /** A movement of his finger, answered by the rule: the lock holds, the edges stop him. */
+    fun drag(dx: Float, dy: Float) {
+        pan = Offset(
+            PdfPlacement.movedX(pan.x, dx, roomX(zoom), lockX, heldX),
+            PdfPlacement.movedY(pan.y, dy, roomY(zoom)),
+        )
     }
 
     /** Bringing the page closer, and moving it, are one act: both happen inside his own edges. */
-    fun bring(next: Float, by: Offset) {
-        val target = next.coerceIn(1f, 6f)
-        if (target <= 1.01f) {
+    fun bring(factor: Float, by: Offset) {
+        val target = PdfPlacement.zoomedTo(zoom, factor)
+        if (target <= PdfPlacement.OWN_SIZE) {
+            // Back at its own size there is nothing to hold, so the lock lets go by itself.
             zoom = 1f
+            lockX = false
+            heldX = 0f
             pan = Offset.Zero
             return
         }
         zoom = target
-        if (locked) lockedZoom = target
-        pan = clampPan(pan + by, target)
+        val room = roomX(target)
+        if (lockX) heldX = heldX.coerceIn(-room, room)
+        pan = Offset(
+            PdfPlacement.movedX(pan.x + by.x, 0f, room, lockX, heldX),
+            PdfPlacement.movedY(pan.y + by.y, 0f, roomY(target)),
+        )
+    }
+
+    /** Taking hold of the lock, or letting it go. It keeps the place the page is in right now. */
+    fun toggleLock() {
+        if (lockX) {
+            lockX = false
+        } else {
+            heldX = pan.x
+            lockX = true
+        }
+    }
+
+    LaunchedEffect(page, scrolling) {
+        // A page he turns to arrives centred up and down. The sideways place he locked stays his,
+        // which is what keeps the lock from letting go every time he turns a page.
+        val room = PdfPlacement.roomX(scrolling, zoom, fittedNow.x, viewWidth.toFloat())
+        if (lockX) heldX = heldX.coerceIn(-room, room)
+        pan = Offset(PdfPlacement.movedX(0f, 0f, room, lockX, heldX), 0f)
     }
 
     Box(
@@ -337,7 +360,7 @@ fun PdfReaderScreen(
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
                             if (zoomChange != 1f || panChange != Offset.Zero) {
-                                bring(zoom * zoomChange, panChange)
+                                bring(zoomChange, panChange)
                                 taken = true
                             }
                             event.changes.forEach { it.consume() }
@@ -345,8 +368,8 @@ fun PdfReaderScreen(
                             val change = pressed.first()
                             val delta = change.positionChange()
                             travelled += delta
-                            if (zoom > 1.01f) {
-                                pan = clampPan(pan + delta, zoom)
+                            if (PdfPlacement.holds(zoom)) {
+                                drag(delta.x, delta.y)
                                 change.consume()
                                 taken = true
                             }
@@ -438,39 +461,30 @@ fun PdfReaderScreen(
 
         // The lock stays over the page while the bars are hidden, so the size he pinned is still
         // reachable without bringing the bar back.
-        if (!barsVisible && (locked || zoom > 1f)) {
+        if (!barsVisible && (lockX || PdfPlacement.holds(zoom))) {
             Row(
                 Modifier
                     .align(Alignment.TopEnd)
                     .padding(10.dp)
                     .background(
-                        if (locked) Terracotta else Cream.copy(alpha = 0.92f),
+                        if (lockX) Terracotta else Cream.copy(alpha = 0.92f),
                         RoundedCornerShape(20.dp),
                     )
-                    .clickable {
-                        if (locked) {
-                            locked = false
-                            zoom = 1f
-                            pan = Offset.Zero
-                        } else {
-                            lockedZoom = zoom
-                            locked = true
-                        }
-                    }
+                    .clickable { toggleLock() }
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                    contentDescription = if (locked) "الحجم مثبَّت" else "تثبيت الحجم",
-                    tint = if (locked) Cream else Charcoal,
+                    if (lockX) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                    contentDescription = if (lockX) "الموضع مثبَّت" else "تثبيت الموضع",
+                    tint = if (lockX) Cream else Charcoal,
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.size(6.dp))
                 Text(
-                    if (locked) "مثبَّت" else "تثبيت",
+                    if (lockX) "مثبَّت" else "تثبيت",
                     fontSize = 12.sp,
-                    color = if (locked) Cream else Charcoal,
+                    color = if (lockX) Cream else Charcoal,
                 )
             }
         }
@@ -481,37 +495,28 @@ fun PdfReaderScreen(
                 onBack = onClose,
                 modifier = Modifier.align(Alignment.TopCenter),
                 actions = {
-                    if (locked || zoom > 1f) {
+                    if (lockX || PdfPlacement.holds(zoom)) {
                         Row(
                             Modifier
                                 .background(
-                                    if (locked) Terracotta else CreamDeep,
+                                    if (lockX) Terracotta else CreamDeep,
                                     RoundedCornerShape(20.dp),
                                 )
-                                .clickable {
-                                    if (locked) {
-                                        locked = false
-                                        zoom = 1f
-                                        pan = Offset.Zero
-                                    } else {
-                                        lockedZoom = zoom
-                                        locked = true
-                                    }
-                                }
+                                .clickable { toggleLock() }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                                contentDescription = if (locked) "الحجم مثبَّت" else "تثبيت الحجم",
-                                tint = if (locked) Cream else Charcoal,
+                                if (lockX) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                                contentDescription = if (lockX) "الموضع مثبَّت" else "تثبيت الموضع",
+                                tint = if (lockX) Cream else Charcoal,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.size(6.dp))
                             Text(
-                                if (locked) "مثبَّت" else "تثبيت",
+                                if (lockX) "مثبَّت" else "تثبيت",
                                 fontSize = 12.sp,
-                                color = if (locked) Cream else Charcoal,
+                                color = if (lockX) Cream else Charcoal,
                             )
                         }
                         Spacer(Modifier.size(4.dp))
@@ -570,12 +575,16 @@ fun PdfReaderScreen(
                     Text("إعدادات الصفحة", fontSize = 17.sp, color = Charcoal)
                     Spacer(Modifier.height(10.dp))
                     PageSettingRow(
-                        title = "قفل التكبير",
-                        subtitle = "يثبّت حجم الصفحة وهي تُقلَّب",
-                        checked = locked,
+                        title = "قفل الموضع الأفقي",
+                        subtitle = "يثبّت موضع الصفحة يمينًا ويسارًا، ويُقلَّب ويُحرَّك طولًا كما هو",
+                        checked = lockX,
                     ) { on ->
-                        if (on && zoom > 1f) lockedZoom = zoom
-                        locked = on
+                        if (on) {
+                            heldX = pan.x
+                            lockX = true
+                        } else {
+                            lockX = false
+                        }
                     }
                     Text("طريقة العرض", fontSize = 14.sp, color = Soft)
                     app.maktaba.reader.ui.ChoiceField(
