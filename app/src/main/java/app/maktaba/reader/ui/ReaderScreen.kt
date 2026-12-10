@@ -1,7 +1,12 @@
 package app.maktaba.reader.ui
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.view.WindowManager
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -28,7 +33,6 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -60,6 +64,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.reader.BookAssetHandler
+import app.maktaba.reader.reader.MaktabaAssetsPathHandler
 import app.maktaba.reader.reader.PluginAssetHandler
 import app.maktaba.reader.reader.PluginStore
 import app.maktaba.reader.reader.ReaderBridge
@@ -101,7 +106,7 @@ fun ReaderScreen(
     val assetLoader = remember {
         WebViewAssetLoader.Builder()
             .setDomain("appassets.androidplatform.net")
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+            .addPathHandler("/assets/", MaktabaAssetsPathHandler(context))
             .addPathHandler("/books/", BookAssetHandler(context))
             .addPathHandler("/plugins/", PluginAssetHandler(context))
             .build()
@@ -135,14 +140,40 @@ fun ReaderScreen(
                         view: WebView,
                         request: WebResourceRequest,
                     ): Boolean = true
+
+                    override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                        session.onPageStarted(url)
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String) {
+                        if (url.contains("assets/reader.html")) session.onPageFinished()
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        error: WebResourceError,
+                    ) {
+                        if (request.isForMainFrame) {
+                            session.onLoadError(error.description?.toString() ?: "unknown")
+                        }
+                    }
+                }
+                web.webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                        val line = "${message.messageLevel()} ${message.message()} (${message.lineNumber()})"
+                        session.onConsole(line)
+                        return true
+                    }
                 }
                 web.onTapZone = { zone ->
                     if (zone == 1) session.bars = !session.bars
                     else session.js("Reader.tap($zone)")
                 }
                 web.onSwipe = { direction -> session.js("Reader.swipe($direction)") }
-                web.loadUrl("$BASE_URL/assets/reader.html")
                 session.webView = web
+                session.onPageCreated()
+                web.loadUrl("$BASE_URL/assets/reader.html")
                 web
             },
             onRelease = { web ->
@@ -158,7 +189,15 @@ fun ReaderScreen(
 
         if (!session.ready) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Leather)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = Leather)
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        session.status,
+                        color = Muted,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
         }
 
@@ -184,12 +223,33 @@ fun ReaderScreen(
                     .padding(16.dp)
                     .clip(RoundedCornerShape(10.dp)),
             ) {
-                Text(
-                    message,
-                    Modifier.padding(12.dp),
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Column(Modifier.padding(14.dp)) {
+                    Text(
+                        message,
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        session.diagnosticsText(),
+                        color = Color(0xFFE8CFCF),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = {
+                            try {
+                                val clipboard =
+                                    context.getSystemService(ClipboardManager::class.java)
+                                clipboard?.setPrimaryClip(
+                                    ClipData.newPlainText("maktaba", session.diagnosticsText())
+                                )
+                            } catch (e: Exception) {
+                                // nothing to do: the text is on screen anyway
+                            }
+                        }) { Text("انسخ التفاصيل", color = Color.White) }
+                        TextButton(onClick = onClose) { Text("اقفل", color = Color.White) }
+                    }
+                }
             }
         }
     }

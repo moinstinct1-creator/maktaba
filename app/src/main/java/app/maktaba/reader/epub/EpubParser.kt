@@ -15,6 +15,24 @@ object EpubParser {
         val cover: ByteArray?,
     )
 
+    /**
+     * True when the file really is an EPUB: a zip holding a package document, with the
+     * container the format requires (or the mimetype it declares). A PDF, a ZIP of
+     * something else, or a renamed file answers false.
+     */
+    fun isEpub(file: File): Boolean = try {
+        ZipFile(file).use { zip ->
+            val declared = zip.getEntry("mimetype")?.let { entry ->
+                zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
+            }?.trim()
+            val hasContainer = zip.getEntry("META-INF/container.xml") != null
+            val declaresEpub = declared.equals("application/epub+zip", ignoreCase = true)
+            firstEntry(zip, ".opf") != null && (hasContainer || declaresEpub)
+        }
+    } catch (e: Exception) {
+        false
+    }
+
     fun parse(file: File): Meta {
         var title = ""
         var author = ""

@@ -14,7 +14,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
+
+/** A refusal the library screen can show as-is: the message is the sentence for the reader. */
+class ImportError(message: String) : Exception(message)
 
 class Library(private val context: Context) {
 
@@ -22,6 +28,7 @@ class Library(private val context: Context) {
     private val booksDir = File(context.filesDir, "books").apply { mkdirs() }
     private val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
     private val pluginsDir = File(context.filesDir, "plugins").apply { mkdirs() }
+    private val logLock = Any()
 
     val books: Flow<List<Book>> = db.books().observeAll()
     val continueReading: Flow<Book?> = db.books().observeContinue()
@@ -29,19 +36,50 @@ class Library(private val context: Context) {
 
     fun bookFile(book: Book): File = File(booksDir, book.fileName)
 
+    /**
+     * A small rolling log of what the reader did, so a book that will not open can be
+     * explained after the fact instead of guessed at.
+     */
+    fun note(text: String) {
+        try {
+            synchronized(logLock) {
+                val file = File(context.filesDir, "reader.log")
+                if (file.length() > 64_000L) file.delete()
+                val stamp = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+                file.appendText("$stamp $text\n")
+            }
+        } catch (e: Exception) {
+            // logging must never be the reason a book fails to open
+        }
+    }
+
     suspend fun book(id: String): Book? = db.books().byId(id)
 
     suspend fun import(uri: Uri): Result<Book> = withContext(Dispatchers.IO) {
         val id = UUID.randomUUID().toString()
         val file = File(booksDir, "$id.epub")
         try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                file.outputStream().use { output -> input.copyTo(output) }
-            } ?: return@withContext Result.failure(IllegalArgumentException("تعذّر فتح الملف"))
+            val input = context.contentResolver.openInputStream(uri)
+            if (input == null) {
+                file.delete()
+                return@withContext Result.failure(
+                    ImportError("مش قادر أفتح الملف ده. جرّب تختاره من مدير الملفات.")
+                )
+            }
+            input.use { source ->
+                file.outputStream().use { output -> source.copyTo(output) }
+            }
 
             if (file.length() < 1024L) {
                 file.delete()
-                return@withContext Result.failure(IllegalArgumentException("الملف فاضي أو مش كتاب"))
+                return@withContext Result.failure(ImportError("الملف فاضي أو مش كتاب."))
+            }
+
+            if (!EpubParser.isEpub(file)) {
+                file.delete()
+                return@withContext Result.failure(
+                    ImportError("مش كتاب EPUB. المكتبة بتفتح كتب EPUB بس.")
+                )
             }
 
             val meta = EpubParser.parse(file)
@@ -64,9 +102,12 @@ class Library(private val context: Context) {
             )
             db.books().put(book)
             Result.success(book)
-        } catch (e: Exception) {
+        } catch (e: ImportError) {
             file.delete()
             Result.failure(e)
+        } catch (e: Exception) {
+            file.delete()
+            Result.failure(ImportError("حصلت مشكلة وأنا بنسخ الملف. جرّب تاني."))
         }
     }
 
@@ -136,7 +177,7 @@ class Library(private val context: Context) {
         null
     }
 
-    private fun displayName(uri: Uri): String {
+    fun displayName(uri: Uri): String {
         try {
             context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {

@@ -28,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,32 +49,46 @@ import app.maktaba.reader.data.Library
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+/** A file that did not make it in, with the sentence that says why. */
+private data class Rejected(val name: String, val reason: String)
+
 @Composable
 fun LibraryScreen(
     library: Library,
     onOpen: (String) -> Unit,
     onPlugins: () -> Unit,
+    outsideFailure: String? = null,
+    onDismissOutsideFailure: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val books by library.books.collectAsState(initial = emptyList())
     val continueReading by library.continueReading.collectAsState(initial = null)
     var message by remember { mutableStateOf<String?>(null) }
+    var rejected by remember { mutableStateOf<List<Rejected>>(emptyList()) }
     var pendingDelete by remember { mutableStateOf<Book?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             var done = 0
-            var failed = 0
+            val bad = ArrayList<Rejected>()
             for (uri in uris) {
-                if (library.import(uri).isSuccess) done++ else failed++
+                val name = library.displayName(uri).ifBlank { "ملف" }
+                val result = library.import(uri)
+                if (result.isSuccess) {
+                    done++
+                } else {
+                    bad += Rejected(name, result.exceptionOrNull()?.message ?: "تعذّرت الإضافة.")
+                }
             }
             message = when {
-                failed == 0 && done == 1 -> "تمّت إضافة الكتاب"
-                failed == 0 -> "تمّت إضافة $done كتب"
-                done == 0 -> "تعذّرت إضافة $failed ملف"
-                else -> "أُضيف $done وتعذّر $failed"
+                done == 1 && bad.isEmpty() -> "تمّت إضافة الكتاب"
+                done > 1 && bad.isEmpty() -> "تمّت إضافة $done كتب"
+                done == 1 -> "تمّت إضافة كتاب، وفيه ملف مفتحش"
+                done > 1 -> "تمّت إضافة $done كتب، وفيه ملفات مفتحتش"
+                else -> null
             }
+            rejected = bad
         }
     }
 
@@ -111,12 +126,32 @@ fun LibraryScreen(
             )
         }
 
+        if (rejected.isNotEmpty() || outsideFailure != null) {
+            ImportProblems(
+                rejected = rejected,
+                outside = outsideFailure,
+                onDismiss = {
+                    rejected = emptyList()
+                    onDismissOutsideFailure()
+                },
+            )
+        }
+
         if (books.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 32.dp),
+                ) {
                     Text("مفيش كتب لسه", style = MaterialTheme.typography.titleMedium, color = Ink)
                     Spacer(Modifier.height(8.dp))
                     Text("اضغط + واختار ملف EPUB من تليفونك", color = Muted)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "أو من مدير الملفات: اضغط على الكتاب واختار «افتح بـ» ← المكتبة",
+                        color = Muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         } else {
@@ -158,6 +193,55 @@ fun LibraryScreen(
                 TextButton(onClick = { pendingDelete = null }) { Text("سيبها") }
             },
         )
+    }
+}
+
+/**
+ * What did not come in, file by file, in Arabic, and it stays until he closes it.
+ * A bare count tells him nothing about which file or why.
+ */
+@Composable
+private fun ImportProblems(
+    rejected: List<Rejected>,
+    outside: String?,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        color = PaperDeep,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {
+            if (outside != null) {
+                Text(
+                    outside,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Ink,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            for (item in rejected) {
+                Text(
+                    "«${item.name}»",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = Ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    item.reason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("تمام") }
+            }
+        }
     }
 }
 

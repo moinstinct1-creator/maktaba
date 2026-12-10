@@ -1,5 +1,7 @@
 package app.maktaba.reader.ui
 
+import android.os.Build
+import android.webkit.WebView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -38,10 +40,20 @@ class ReaderSession(
     var total by mutableStateOf(0)
     var rtl by mutableStateOf(true)
     var failure by mutableStateOf<String?>(null)
+    var status by mutableStateOf("بنفتح الصفحة")
     var panel by mutableStateOf<PluginPanel?>(null)
     var webView by mutableStateOf<ReaderWebView?>(null)
 
     private var saveJob: Job? = null
+    private var pageFinished = false
+    private var openSent = false
+    private var lastConsole: String? = null
+    private var pageHref: String? = null
+    private var pageError: String? = null
+    private var readerType: String? = null
+    private var readyFlag: String? = null
+    private var readyState: String? = null
+    private val marks = ArrayList<String>()
 
     suspend fun load() {
         val found = library.book(bookId)
@@ -56,7 +68,17 @@ class ReaderSession(
         total = found.totalPages
         pluginsJson = library.enabledPluginsJson()
         library.touch(bookId)
+        val file = library.bookFile(found)
+        if (!file.isFile || file.length() < 1024L) {
+            failure = "ملف الكتاب مش موجود على التليفون. امسحه من المكتبة وضيفه تاني."
+            library.note("open: missing file ${found.fileName} len=${file.length()}")
+            return
+        }
         loaded = true
+        status = "الصفحة بتفتح"
+        library.note("open: ${found.fileName} ${file.length()} bytes")
+        // The page may have finished before the book lookup did.
+        if (pageFinished) openInPage()
     }
 
     fun js(code: String) {
@@ -67,12 +89,160 @@ class ReaderSession(
         }
     }
 
+    /** A fresh page is loading: it needs the open request again once it is up. */
+    fun onPageCreated() {
+        pageFinished = false
+        openSent = false
+        ready = false
+        status = "الصفحة بتفتح"
+    }
+
+    fun onPageStarted(url: String) {
+        pageHref = url
+        mark("page started")
+    }
+
+    fun onPageFinished() {
+        pageFinished = true
+        status = "الصفحة اشتغلت، بنجهّز المحرّك"
+        mark("page finished")
+        probe("typeof window.Reader") { value -> readerType = value }
+        probe("typeof window.ReaderReady") { value -> readyFlag = value }
+        probe("document.readyState") { value -> readyState = value }
+        openInPage()
+        scope.launch { checkEngine() }
+    }
+
+    fun onLoadError(description: String) {
+        pageError = description
+        mark("load error: $description")
+    }
+
+    fun onConsole(message: String) {
+        lastConsole = message
+        library.note("console: $message")
+    }
+
+    private fun mark(line: String) {
+        marks.add(line)
+        if (marks.size > 8) marks.removeAt(0)
+    }
+
+    /**
+     * Everything we need to see on his screen when a book will not open: the WebView
+     * it ran on, the file it was given, what the page reported, and what the engine
+     * said. He copies it and sends it; we do not have to guess again.
+     */
+    fun diagnosticsText(): String {
+        val sb = StringBuilder()
+        sb.append("WebView ").append(webViewVersion())
+        sb.append(" · Android ").append(Build.VERSION.RELEASE)
+        sb.append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n")
+        val current = book
+        if (current != null) {
+            val file = library.bookFile(current)
+            sb.append("book: ").append(file.name).append(" ")
+                .append(file.length()).append(" bytes\n")
+        } else {
+            sb.append("book: not loaded\n")
+        }
+        sb.append("page: ").append(pageHref ?: "-").append("\n")
+        pageError?.let { sb.append("page error: ").append(it).append("\n") }
+        sb.append("Reader=").append(readerType ?: "-")
+        sb.append(" ReaderReady=").append(readyFlag ?: "-")
+        sb.append(" readyState=").append(readyState ?: "-").append("\n")
+        lastConsole?.let { sb.append("console: ").append(it.take(220)).append("\n") }
+        for (line in marks) sb.append("· ").append(line).append("\n")
+        return sb.toString().trim()
+    }
+
+    /**
+     * Ask the page which book to open. The page and the book lookup start together
+     * and either can finish first, so both sides call this and the page holds the
+     * request until its engine is ready. Sending it twice would reopen the book and
+     * lose the position, so it goes once per page.
+     */
+    private fun openInPage() {
+        val current = book ?: return
+        if (!pageFinished || openSent) return
+        openSent = true
+        val url = "/books/" + current.fileName
+        val cfi = current.cfi ?: ""
+        js(
+            "window.MaktabaBoot && window.MaktabaBoot(" +
+                "${JSONObject.quote(url)}, " +
+                "${JSONObject.quote(cfi)}, " +
+                "${JSONObject.quote(prefs.json())}, " +
+                "${JSONObject.quote(pluginsJson)})"
+        )
+    }
+
+    /**
+     * If the reader engine never came up, say so quickly instead of leaving him in
+     * front of a spinner. The detail line is what tells us why on his phone.
+     */
+    private suspend fun checkEngine() {
+        delay(3500)
+        if (ready || failure != null) return
+        var answer: String? = null
+        probe("typeof window.ReaderReady") { value -> answer = value; readyFlag = value }
+        probe("typeof window.Reader") { value -> readerType = value }
+        delay(1200)
+        if (ready || failure != null) return
+        val value = answer ?: return
+        if (value.contains("undefined")) {
+            status = "المحرّك ما اشتغلش"
+            failure = engineFailure()
+        } else {
+            status = "المحرّك اشتغل، الكتاب بيتفتح"
+        }
+    }
+
     /** If the page never reports that the book opened, say so instead of showing a blank page. */
     suspend fun watchOpen() {
-        delay(12000)
-        if (loaded && !ready && failure == null) {
-            failure = "الكتاب مفتحش. اقفل الصفحة وافتحه تاني."
+        delay(14000)
+        if (!loaded || ready || failure != null) return
+        var answer: String? = null
+        probe("typeof window.ReaderReady") { value -> answer = value }
+        delay(1500)
+        if (ready || failure != null) return
+        val value = answer
+        failure = if (value != null && value.contains("undefined")) {
+            engineFailure()
+        } else {
+            "الكتاب ما فتحش. اقفل الصفحة وافتحه تاني."
         }
+        library.note("watchdog: ${failure}")
+    }
+
+    private fun probe(script: String, then: (String) -> Unit) {
+        val web: WebView? = webView
+        if (web == null) return
+        try {
+            web.evaluateJavascript(script) { value -> then(value ?: "") }
+        } catch (e: Exception) {
+            // page is gone; the watchdog speaks instead
+        }
+    }
+
+    /** The message he can send back: what the engine said, and the WebView it ran on. */
+    private fun engineFailure(): String {
+        val detail = (lastConsole ?: "").trim().take(180)
+        val engine = "WebView " + webViewVersion()
+        val base = "محرّك القراءة ما اشتغلش على التليفون."
+        val tail = if (detail.isEmpty()) engine else "$engine\n$detail"
+        return "$base\n$tail"
+    }
+
+    private fun webViewVersion(): String = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val info = WebView.getCurrentWebViewPackage()
+            info?.versionName ?: "?"
+        } else {
+            "?"
+        }
+    } catch (e: Exception) {
+        "?"
     }
 
     fun applyPrefs() {
@@ -85,16 +255,7 @@ class ReaderSession(
     }
 
     fun onPageLoaded() {
-        val current = book ?: return
-        val url = "/books/" + current.fileName
-        val cfi = current.cfi ?: ""
-        js(
-            "Reader.open(" +
-                "${JSONObject.quote(url)}, " +
-                "${JSONObject.quote(cfi)}, " +
-                "${JSONObject.quote(prefs.json())}, " +
-                "${JSONObject.quote(pluginsJson)})"
-        )
+        openInPage()
     }
 
     private fun onProgress(cfi: String, value: Float, current: Int, all: Int, isRtl: Boolean) {
@@ -114,14 +275,19 @@ class ReaderSession(
 
         override fun onReady(title: String, author: String, toc: String) {
             this@ReaderSession.ready = true
+            this@ReaderSession.failure = null
+            this@ReaderSession.status = "الكتاب اتفتح"
             if (title.isNotBlank()) this@ReaderSession.title = title
             this@ReaderSession.toc = parseToc(toc)
+            library.note("ready: ${this@ReaderSession.title}")
         }
 
         override fun onProgress(cfi: String, fraction: Float, page: Int, total: Int, rtl: Boolean) =
             this@ReaderSession.onProgress(cfi, fraction, page, total, rtl)
 
         override fun onError(message: String) {
+            lastConsole = message
+            library.note("error: $message")
             failure = message
         }
 

@@ -364,4 +364,7 @@ window.Reader = {
     }),
 }
 
+window.ReaderReady = true
 post('pageLoaded')
+// An open request that arrived before this module finished loading waits here.
+if (window.__mkBoot) window.Reader.open(...window.__mkBoot)
