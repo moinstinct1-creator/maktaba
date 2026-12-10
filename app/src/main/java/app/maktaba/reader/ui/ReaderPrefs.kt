@@ -26,6 +26,8 @@ class ReaderPrefs(context: Context) {
         private set
     var pageMargins by mutableStateOf(prefs.getFloat("pageMargins", 1.2f))
         private set
+    var fullscreen by mutableStateOf(prefs.getBoolean("fullscreen", false))
+        private set
     var bookStyles by mutableStateOf(prefs.getBoolean("bookStyles", false))
         private set
     var renderMode by mutableStateOf(prefs.getString("renderMode", "hw") ?: "hw")
@@ -57,6 +59,11 @@ class ReaderPrefs(context: Context) {
     fun chooseBookStyles(value: Boolean) {
         bookStyles = value
         prefs.edit().putBoolean("bookStyles", value).apply()
+    }
+
+    fun chooseFullscreen(value: Boolean) {
+        fullscreen = value
+        prefs.edit().putBoolean("fullscreen", value).apply()
     }
 
     fun chooseFontWeight(value: Float) {

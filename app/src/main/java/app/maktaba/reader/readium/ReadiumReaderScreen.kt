@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -176,6 +177,31 @@ fun ReadiumReaderScreen(
         delay(NAVIGATOR_TIMEOUT_MS)
         if (!handle.ready) {
             failure = "فُتح الملف، لكن العرض لم يبدأ. المرحلة: $stage"
+        }
+    }
+
+    // Fullscreen: the status bar and the navigation bar step aside while he reads, and come back
+    // the moment the book is closed, whatever the setting says afterwards.
+    val rootView = LocalView.current
+    LaunchedEffect(prefs.fullscreen, rootView) {
+        val window = (rootView.context as? android.app.Activity)?.window ?: return@LaunchedEffect
+        val controller = androidx.core.view.WindowCompat.getInsetsController(window, rootView)
+        if (prefs.fullscreen) {
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    DisposableEffect(bookId) {
+        onDispose {
+            val window = (rootView.context as? android.app.Activity)?.window
+            if (window != null) {
+                androidx.core.view.WindowCompat.getInsetsController(window, rootView)
+                    .show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 

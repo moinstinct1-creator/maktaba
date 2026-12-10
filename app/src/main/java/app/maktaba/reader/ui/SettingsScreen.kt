@@ -137,6 +137,28 @@ fun SettingsScreen(
                 TextAlignControl(prefs) {}
                 Spacer(Modifier.height(10.dp))
                 MarginsControl(prefs) {}
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Text(
+                        "وضع ملء الشاشة",
+                        fontSize = 16.sp,
+                        color = Charcoal,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Checkbox(
+                        checked = prefs.fullscreen,
+                        onCheckedChange = { prefs.chooseFullscreen(it) },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = Terracotta,
+                            uncheckedColor = Soft,
+                            checkmarkColor = Cream,
+                        ),
+                    )
+                }
             }
             Spacer(Modifier.height(18.dp))
             Row(
