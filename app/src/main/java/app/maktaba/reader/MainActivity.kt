@@ -315,6 +315,7 @@ private fun BookRoute(
             bookId = bookId,
             library = library,
             rtl = app.maktaba.reader.ui.isRightToLeft(prefs.direction),
+            vertical = prefs.layoutMode == "scroll",
             onClose = onClose,
         )
         else -> ReadiumReaderScreen(bookId, library, prefs, zones, onClose)

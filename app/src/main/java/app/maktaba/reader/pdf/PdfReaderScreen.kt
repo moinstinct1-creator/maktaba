@@ -6,7 +6,9 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -18,11 +20,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +70,13 @@ import java.io.File
  * It is drawn by Android's own PDF renderer, so the app grows by no library and by no native code.
  */
 @Composable
-fun PdfReaderScreen(bookId: String, library: Library, rtl: Boolean, onClose: () -> Unit) {
+fun PdfReaderScreen(
+    bookId: String,
+    library: Library,
+    rtl: Boolean,
+    vertical: Boolean,
+    onClose: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var book by remember(bookId) { mutableStateOf<Book?>(null) }
     LaunchedEffect(bookId) {
@@ -104,8 +115,29 @@ fun PdfReaderScreen(bookId: String, library: Library, rtl: Boolean, onClose: () 
     var zoom by remember { mutableStateOf(1f) }
     var panX by remember { mutableStateOf(0f) }
     var panY by remember { mutableStateOf(0f) }
+    // The lock holds the size he chose while the pages turn under it. The scale is what is held,
+    // not the framing: each page is centred afresh at that same size, so the letters stay the size
+    // he picked even when the next page has different margins, and nothing is left showing blank.
+    var locked by remember { mutableStateOf(false) }
+    var lockedZoom by remember { mutableStateOf(1f) }
+
     var viewWidth by remember { mutableStateOf(0) }
     var viewHeight by remember { mutableStateOf(0) }
+
+    fun turn(forward: Boolean) {
+        if (forward) {
+            if (page < pages - 1) page++
+        } else {
+            if (page > 0) page--
+        }
+    }
+
+    fun clampPan() {
+        val limitX = ((zoom - 1f) * viewWidth / 2f).coerceAtLeast(0f)
+        val limitY = ((zoom - 1f) * viewHeight / 2f).coerceAtLeast(0f)
+        panX = panX.coerceIn(-limitX, limitX)
+        panY = panY.coerceIn(-limitY, limitY)
+    }
 
     fun render(index: Int) {
         val engine = renderer ?: return
@@ -167,6 +199,12 @@ fun PdfReaderScreen(bookId: String, library: Library, rtl: Boolean, onClose: () 
     }
 
     LaunchedEffect(page, viewWidth) {
+        // A page turn under the lock keeps the size and centres the new page.
+        if (locked) {
+            zoom = lockedZoom
+            panX = 0f
+            panY = 0f
+        }
         if (renderer != null) render(page)
         if (pages > 0) {
             library.saveProgress(
@@ -245,7 +283,8 @@ fun PdfReaderScreen(bookId: String, library: Library, rtl: Boolean, onClose: () 
                             val forward = if (rtl) leftZone else rightZone
                             val backward = if (rtl) rightZone else leftZone
                             when {
-                                zoom > 1f -> {
+                                // Free and zoomed: a tap puts the page back in the frame.
+                                zoom > 1f && !locked -> {
                                     zoom = 1f
                                     panX = 0f
                                     panY = 0f
@@ -260,26 +299,34 @@ fun PdfReaderScreen(bookId: String, library: Library, rtl: Boolean, onClose: () 
                             }
                         }
                     }
-                    // A swipe turns the page too: the page is dragged the way it lies, so in an
-                    // Arabic book a drag to the right brings the page that follows.
-                    .pointerInput(zoom, rtl) {
-                        if (zoom > 1f) return@pointerInput
-                        var travelled = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { travelled = 0f },
+                    // One finger: it moves the page while it is larger than the screen, and turns
+                    // it when it is not. Under the lock the size is kept, so a sideways drag still
+                    // turns and an up-and-down drag still scrolls the page he is looking at.
+                    .pointerInput(zoom, rtl, locked, vertical) {
+                        var travelledX = 0f
+                        var travelledY = 0f
+                        detectDragGestures(
+                            onDragStart = {
+                                travelledX = 0f
+                                travelledY = 0f
+                            },
                             onDragEnd = {
                                 val threshold = 56.dp.toPx()
-                                if (kotlin.math.abs(travelled) > threshold) {
-                                    val forward = if (rtl) travelled > 0 else travelled < 0
-                                    if (forward) {
-                                        if (page < pages - 1) page++
-                                    } else {
-                                        if (page > 0) page--
-                                    }
+                                val sideways = kotlin.math.abs(travelledX) > threshold &&
+                                    kotlin.math.abs(travelledX) > kotlin.math.abs(travelledY)
+                                val canTurn = !vertical && sideways && (locked || zoom <= 1f)
+                                if (canTurn) {
+                                    turn(if (rtl) travelledX > 0 else travelledX < 0)
                                 }
                             },
                         ) { change, dragAmount ->
-                            travelled += dragAmount
+                            travelledX += dragAmount.x
+                            travelledY += dragAmount.y
+                            if (zoom > 1f) {
+                                panX += dragAmount.x
+                                panY += dragAmount.y
+                                clampPan()
+                            }
                             change.consume()
                         }
                     }
@@ -296,6 +343,46 @@ fun PdfReaderScreen(bookId: String, library: Library, rtl: Boolean, onClose: () 
                 fontSize = 14.sp,
                 modifier = Modifier.align(Alignment.Center),
             )
+        }
+
+        // The lock sits over the page, so it is there while he is looking closely and does not
+        // have to leave the zoom to reach it. Its face says which state it is in.
+        if (locked || zoom > 1f) {
+            Row(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .background(
+                        if (locked) Terracotta else Cream.copy(alpha = 0.92f),
+                        RoundedCornerShape(20.dp),
+                    )
+                    .clickable {
+                        if (locked) {
+                            locked = false
+                            zoom = 1f
+                            panX = 0f
+                            panY = 0f
+                        } else {
+                            lockedZoom = zoom
+                            locked = true
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                    contentDescription = if (locked) "الحجم مثبَّت" else "تثبيت الحجم",
+                    tint = if (locked) Cream else Charcoal,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    if (locked) "مثبَّت" else "تثبيت",
+                    fontSize = 12.sp,
+                    color = if (locked) Cream else Charcoal,
+                )
+            }
         }
 
         if (barsVisible) {
@@ -336,11 +423,7 @@ fun PdfReaderScreen(bookId: String, library: Library, rtl: Boolean, onClose: () 
                 ) {
                     IconButton(
                         onClick = {
-                            if (rtl) {
-                                if (page > 0) page--
-                            } else {
-                                if (page < pages - 1) page++
-                            }
+                            if (rtl) turn(false) else turn(true)
                         },
                     ) {
                         Icon(Icons.Filled.ChevronRight, contentDescription = "السابق", tint = Charcoal)
@@ -365,11 +448,7 @@ fun PdfReaderScreen(bookId: String, library: Library, rtl: Boolean, onClose: () 
                     }
                     IconButton(
                         onClick = {
-                            if (rtl) {
-                                if (page < pages - 1) page++
-                            } else {
-                                if (page > 0) page--
-                            }
+                            if (rtl) turn(true) else turn(false)
                         },
                     ) {
                         Icon(Icons.Filled.ChevronLeft, contentDescription = "التالي", tint = Charcoal)
