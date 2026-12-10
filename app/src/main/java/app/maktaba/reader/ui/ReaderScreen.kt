@@ -1,0 +1,414 @@
+package app.maktaba.reader.ui
+
+import android.app.Activity
+import android.view.WindowManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewAssetLoader
+import app.maktaba.reader.data.Library
+import app.maktaba.reader.reader.BookAssetHandler
+import app.maktaba.reader.reader.PluginAssetHandler
+import app.maktaba.reader.reader.PluginStore
+import app.maktaba.reader.reader.ReaderBridge
+import app.maktaba.reader.reader.ReaderWebView
+import kotlin.math.roundToInt
+
+private const val BASE_URL = "https://appassets.androidplatform.net"
+
+@Composable
+fun ReaderScreen(
+    bookId: String,
+    library: Library,
+    prefs: ReaderPrefs,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val session = remember(bookId) { ReaderSession(library, bookId, prefs, scope) }
+
+    LaunchedEffect(bookId) { session.load() }
+
+    DisposableEffect(Unit) {
+        val window = (context as? Activity)?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    val assetLoader = remember {
+        WebViewAssetLoader.Builder()
+            .setDomain("appassets.androidplatform.net")
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+            .addPathHandler("/books/", BookAssetHandler(context))
+            .addPathHandler("/plugins/", PluginAssetHandler(context))
+            .build()
+    }
+
+    Box(Modifier.fillMaxSize().background(Paper)) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                val web = ReaderWebView(ctx)
+                web.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    setSupportZoom(false)
+                    builtInZoomControls = false
+                    displayZoomControls = false
+                    mediaPlaybackRequiresUserGesture = true
+                    textZoom = 100
+                }
+                web.setBackgroundColor(0xFFFBF7EE.toInt())
+                web.addJavascriptInterface(ReaderBridge(PluginStore(ctx), session.events), "Android")
+                web.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): Boolean = true
+                }
+                web.onTapZone = { zone ->
+                    if (zone == 1) session.bars = !session.bars
+                    else session.js("Reader.tap($zone)")
+                }
+                web.onSwipe = { direction -> session.js("Reader.swipe($direction)") }
+                web.loadUrl("$BASE_URL/assets/reader.html")
+                session.webView = web
+                web
+            },
+        )
+
+        AnimatedVisibility(
+            visible = session.bars,
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            TopBar(session, onClose)
+        }
+
+        AnimatedVisibility(
+            visible = session.bars,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            BottomBar(session) { session.settingsOpen = true }
+        }
+
+        session.failure?.let { message ->
+            Surface(
+                color = Color(0xFF7A2E2E),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(16.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+            ) {
+                Text(
+                    message,
+                    Modifier.padding(12.dp),
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+
+    if (session.tocOpen) {
+        TocSheet(session) { session.tocOpen = false }
+    }
+    if (session.settingsOpen) {
+        SettingsSheet(session, prefs) { session.settingsOpen = false }
+    }
+    session.panel?.let { panel ->
+        Dialog(onDismissRequest = { session.panel = null }) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Paper,
+                modifier = Modifier.fillMaxWidth().height(420.dp),
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(
+                        panel.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Ink,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                setBackgroundColor(0x00FFFFFF)
+                                loadDataWithBaseURL(
+                                    "$BASE_URL/assets/",
+                                    panel.html,
+                                    "text/html",
+                                    "utf-8",
+                                    null,
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopBar(session: ReaderSession, onClose: () -> Unit) {
+    Surface(color = Paper.copy(alpha = 0.97f), shadowElevation = 2.dp) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Ink)
+            }
+            Text(
+                session.title,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall,
+                color = Ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            IconButton(onClick = { session.tocOpen = true }) {
+                Icon(Icons.Filled.List, contentDescription = "الفهرس", tint = Ink)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomBar(session: ReaderSession, onSettings: () -> Unit) {
+    Surface(color = Paper.copy(alpha = 0.97f), shadowElevation = 2.dp) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (session.total > 0) "${session.page} / ${session.total}" else "",
+                style = MaterialTheme.typography.labelMedium,
+                color = Muted,
+            )
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.weight(1f)) {
+                ProgressBar(session.fraction, Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "${(session.fraction * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelMedium,
+                color = Muted,
+            )
+            IconButton(onClick = onSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = "الإعدادات", tint = Ink)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TocSheet(session: ReaderSession, onClose: () -> Unit) {
+    Surface(
+        color = Paper,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Column(Modifier.padding(top = 18.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "الفهرس",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Ink,
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onClose) { Text("اقفل") }
+            }
+            if (session.toc.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("الكتاب ده مفيش فيه فهرس", color = Muted)
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(session.toc) { entry ->
+                        Text(
+                            entry.label.ifBlank { "بلا عنوان" },
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { session.goToHref(entry.href) }
+                                .padding(
+                                    start = 18.dp + (entry.depth * 14).dp,
+                                    end = 18.dp,
+                                    top = 12.dp,
+                                    bottom = 12.dp,
+                                ),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Ink,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSheet(session: ReaderSession, prefs: ReaderPrefs, onClose: () -> Unit) {
+    Surface(
+        color = Paper,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        shadowElevation = 8.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "إعدادات القراءة",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Ink,
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onClose) { Text("تم") }
+            }
+
+            ChoiceRow(
+                label = "الوضع",
+                options = listOf("day" to "نهاري", "sepia" to "سيبيا", "night" to "ليلي"),
+                selected = prefs.theme,
+                onSelect = { prefs.setTheme(it); session.applyPrefs() },
+            )
+            ChoiceRow(
+                label = "اتجاه التقليب",
+                options = listOf("auto" to "تلقائي", "rtl" to "عربي", "ltr" to "إنجليزي"),
+                selected = prefs.direction,
+                onSelect = { prefs.setDirection(it); session.applyPrefs() },
+            )
+            ChoiceRow(
+                label = "أنماط الكتاب",
+                options = listOf("off" to "مقفولة", "on" to "مفتوحة"),
+                selected = if (prefs.bookStyles) "on" else "off",
+                onSelect = { prefs.setBookStyles(it == "on"); session.applyPrefs() },
+            )
+
+            Spacer(Modifier.height(10.dp))
+            Text("حجم الخط: ${prefs.fontSize}", style = MaterialTheme.typography.labelMedium, color = Muted)
+            Slider(
+                value = prefs.fontSize.toFloat(),
+                onValueChange = { prefs.setFontSize(it.roundToInt()) },
+                onValueChangeFinished = { session.applyPrefs() },
+                valueRange = 14f..34f,
+                steps = 19,
+            )
+            Text(
+                "المسافة بين السطور: ${"%.1f".format(prefs.lineHeight)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = Muted,
+            )
+            Slider(
+                value = prefs.lineHeight,
+                onValueChange = { prefs.setLineHeight(it) },
+                onValueChangeFinished = { session.applyPrefs() },
+                valueRange = 1.6f..2.6f,
+                steps = 9,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun ChoiceRow(
+    label: String,
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    Column(Modifier.padding(vertical = 6.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = Muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((value, text) in options) {
+                val active = value == selected
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (active) Leather else PaperDeep,
+                    modifier = Modifier.clickable { onSelect(value) },
+                ) {
+                    Text(
+                        text,
+                        Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (active) Color.White else Ink,
+                    )
+                }
+            }
+        }
+    }
+}

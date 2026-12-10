@@ -1,0 +1,60 @@
+package app.maktaba.reader.reader
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.view.MotionEvent
+import android.webkit.WebView
+import kotlin.math.abs
+
+/**
+ * A WebView that reports taps and horizontal swipes to the app, because the page
+ * itself has no gestures. Taps land in thirds: left, middle, right. Which third
+ * turns which way is decided in the page, where the book's direction is known.
+ */
+@SuppressLint("ViewConstructor")
+class ReaderWebView(context: Context) : WebView(context) {
+
+    var onTapZone: ((Int) -> Unit)? = null
+    var onSwipe: ((Int) -> Unit)? = null
+
+    private var downX = 0f
+    private var downY = 0f
+    private var downAt = 0L
+    private var swiped = false
+    private val density = resources.displayMetrics.density
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                downAt = event.eventTime
+                swiped = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.x - downX
+                val dy = event.y - downY
+                if (!swiped && abs(dx) > 48 * density && abs(dx) > abs(dy) * 1.4f) swiped = true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (swiped) {
+                    onSwipe?.invoke(if (event.x < downX) -1 else 1)
+                    return true
+                }
+                val held = event.eventTime - downAt
+                val moved = abs(event.x - downX) + abs(event.y - downY)
+                if (held < 350 && moved < 24 * density && width > 0) {
+                    val zone = when {
+                        event.x < width / 3f -> 0
+                        event.x > width * 2f / 3f -> 2
+                        else -> 1
+                    }
+                    onTapZone?.invoke(zone)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> swiped = false
+        }
+        return super.onTouchEvent(event)
+    }
+}

@@ -368,8 +368,13 @@ class View {
             const rootRect = documentElement.getBoundingClientRect()
             // offset caused by column break at the start of the page
             // which seem to be supported only by WebKit and only for horizontal writing
+            // Maktaba patch: Chromium reports a negative start for RTL content
+            // laid out in an LTR container, which collapsed the page count to a
+            // couple of pages and left the rest of the section unreachable.
             const contentStart = this.#vertical ? 0
-                : this.#rtl ? rootRect.right - contentRect.right : contentRect.left - rootRect.left
+                : Math.max(0, this.#rtl
+                    ? rootRect.right - contentRect.right
+                    : contentRect.left - rootRect.left)
             const contentSize = contentStart + contentRect[side]
             const pageCount = Math.ceil(contentSize / this.#size)
             const expandedSize = pageCount * this.#size

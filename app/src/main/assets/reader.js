@@ -63,11 +63,19 @@ const tocOf = book => {
 
 const isRtlLanguage = lang => /^(ar|fa|he|ur|ps|ckb|sd|ug)/i.test(String(lang || ''))
 
-const decideDir = book => {
+// Page progression and text direction are separate: forcing Latin page turns on
+// Arabic text must not lay the text out left to right, which reverses the order
+// of the columns. So the switch picks the progression, and the text direction
+// only follows it when the book's language is not right to left.
+const decideDirection = book => {
+    const langRtl = isRtlLanguage(book.metadata?.language)
+    const auto = langRtl ? 'rtl' : book.dir === 'rtl' ? 'rtl' : 'ltr'
     const pref = state.prefs.direction
-    if (pref === 'rtl' || pref === 'ltr') return pref
-    if (book.dir === 'rtl' || book.dir === 'ltr') return book.dir
-    return isRtlLanguage(book.metadata?.language) ? 'rtl' : 'ltr'
+    const progression = pref === 'rtl' || pref === 'ltr' ? pref : auto
+    const content = pref === 'auto' ? auto
+        : pref === 'rtl' ? 'rtl'
+        : langRtl ? 'rtl' : 'ltr'
+    return { progression, content }
 }
 
 // Line height never drops below the floor: Arabic marks sit above and below the
@@ -98,7 +106,6 @@ body {
     background: ${theme.bg} !important;
     color: ${theme.fg} !important;
     direction: ${dir} !important;
-    unicode-bidi: plaintext;
     font-family: 'Amiri', serif !important;
     font-size: ${fontSize}px !important;
     line-height: ${lineHeight} !important;
@@ -255,9 +262,9 @@ const open = async (url, cfi, prefsJson, pluginsJson) => {
 
         const book = await makeBook(url)
         state.book = book
-        const dir = decideDir(book)
-        book.dir = dir
-        state.rtl = dir === 'rtl'
+        const { progression, content } = decideDirection(book)
+        book.dir = progression
+        state.rtl = content === 'rtl'
 
         if (!state.prefs.bookStyles && book.transformTarget) {
             book.transformTarget.addEventListener('data', ({ detail }) => {

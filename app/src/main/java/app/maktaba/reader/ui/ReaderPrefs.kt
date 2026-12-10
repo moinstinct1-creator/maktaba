@@ -1,0 +1,56 @@
+package app.maktaba.reader.ui
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONObject
+
+class ReaderPrefs(context: Context) {
+
+    private val prefs = context.applicationContext.getSharedPreferences("reader", Context.MODE_PRIVATE)
+
+    var theme by mutableStateOf(prefs.getString("theme", "day") ?: "day")
+        private set
+    var fontSize by mutableStateOf(prefs.getInt("fontSize", 20))
+        private set
+    var lineHeight by mutableStateOf(prefs.getFloat("lineHeight", 1.9f))
+        private set
+    var direction by mutableStateOf(prefs.getString("direction", "auto") ?: "auto")
+        private set
+    var bookStyles by mutableStateOf(prefs.getBoolean("bookStyles", false))
+        private set
+
+    fun setTheme(value: String) {
+        theme = value
+        prefs.edit().putString("theme", value).apply()
+    }
+
+    fun setFontSize(value: Int) {
+        fontSize = value.coerceIn(14, 34)
+        prefs.edit().putInt("fontSize", fontSize).apply()
+    }
+
+    fun setLineHeight(value: Float) {
+        lineHeight = value.coerceIn(1.6f, 2.6f)
+        prefs.edit().putFloat("lineHeight", lineHeight).apply()
+    }
+
+    fun setDirection(value: String) {
+        direction = value
+        prefs.edit().putString("direction", value).apply()
+    }
+
+    fun setBookStyles(value: Boolean) {
+        bookStyles = value
+        prefs.edit().putBoolean("bookStyles", value).apply()
+    }
+
+    fun json(): String = JSONObject()
+        .put("theme", theme)
+        .put("fontSize", fontSize)
+        .put("lineHeight", lineHeight.toDouble())
+        .put("direction", direction)
+        .put("bookStyles", bookStyles)
+        .toString()
+}
