@@ -285,14 +285,16 @@ fun LibraryScreen(
             }
         } else if (listView) {
             // One book a row, with what the book says about itself beside it.
+            Column(Modifier.fillMaxSize()) {
+            if (continueReading != null) {
+                ContinueCard(continueReading!!, onOpen)
+                Spacer(Modifier.height(6.dp))
+            }
             LazyColumn(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                if (continueReading != null) {
-                    item { ContinueCard(continueReading!!, onOpen) }
-                }
                 listItems(books, key = { it.id }) { book ->
                     BookRow(
                         book = book,
@@ -314,7 +316,15 @@ fun LibraryScreen(
                     )
                 }
             }
+            }
         } else {
+            Column(Modifier.fillMaxSize()) {
+            // The book he was last in takes the whole width and stands above the shelf, so the
+            // books scroll under it instead of carrying it away.
+            if (continueReading != null) {
+                ContinueCard(continueReading!!, onOpen)
+                Spacer(Modifier.height(6.dp))
+            }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 28.dp),
@@ -322,11 +332,6 @@ fun LibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(22.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                if (continueReading != null) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        ContinueCard(continueReading!!, onOpen)
-                    }
-                }
                 items(books, key = { it.id }) { book ->
                     BookCell(
                         book = book,
@@ -349,6 +354,7 @@ fun LibraryScreen(
                         },
                     )
                 }
+            }
             }
         }
     }
