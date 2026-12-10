@@ -55,9 +55,62 @@ object EpubToPdf {
         look: PdfLook,
         onProgress: (Float) -> Unit = {},
     ): Result<Uri> = runCatching {
+        val document = build(context, file, look, Int.MAX_VALUE, onProgress)
+        try {
+            save(context, document, name(title))
+        } finally {
+            document.close()
+        }
+    }
+
+    /**
+     * The first page of the same document, drawn as a picture. It is built by the same writer with
+     * the same look, and the writer stops after that page, so what he is shown is what he will get
+     * rather than an imitation of it.
+     */
+    fun preview(context: Context, file: File, look: PdfLook): Bitmap? = runCatching {
+        val document = build(context, file, look, 1) {}
+        try {
+            val out = File(context.cacheDir, "convert-preview.pdf")
+            java.io.FileOutputStream(out).use { document.writeTo(it) }
+            android.graphics.pdf.PdfRenderer(
+                android.os.ParcelFileDescriptor.open(
+                    out,
+                    android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+                ),
+            ).use { renderer ->
+                if (renderer.pageCount <= 0) return null
+                renderer.openPage(0).use { page ->
+                    val width = 760
+                    val height = (page.height.toFloat() * width / page.width)
+                        .toInt().coerceAtLeast(1)
+                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(bitmap).drawColor(Color.WHITE)
+                    page.render(
+                        bitmap,
+                        null,
+                        null,
+                        android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                    )
+                    bitmap
+                }
+            }
+        } finally {
+            document.close()
+        }
+    }.getOrNull()
+
+    /** The pages themselves, built by the writer. [limit] stops it after that many pages. */
+    private fun build(
+        context: Context,
+        file: File,
+        look: PdfLook,
+        limit: Int,
+        onProgress: (Float) -> Unit,
+    ): PdfDocument {
         val typeface = typeface(context, look)
         val document = PdfDocument()
-        try {
+        run {
             val pages = spine(file)
             val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.typeface = typeface
@@ -80,11 +133,16 @@ object EpubToPdf {
             var canvas = page.canvas
             var y = look.marginPt
             var pagesWritten = 0
+            var stopped = false
 
             fun newPage() {
                 document.finishPage(page)
                 number++
                 pagesWritten++
+                if (pagesWritten >= limit) {
+                    stopped = true
+                    return
+                }
                 page = document.startPage(info(pageW, pageH, number))
                 canvas = page.canvas
                 y = look.marginPt
@@ -92,11 +150,13 @@ object EpubToPdf {
 
             ZipFile(file).use { zip ->
                 pages.forEachIndexed { index, entry ->
+                    if (stopped) return@forEachIndexed
                     val html = runCatching {
                         zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
                     }.getOrNull() ?: return@forEachIndexed
                     val base = entry.name.substringBeforeLast('/', "")
                     blocks(html, base, zip).forEach { block ->
+                        if (stopped) return@forEach
                         when (block) {
                             is Para -> {
                                 val layout = layoutOf(block, paint, contentW, look, align, justify)
@@ -105,6 +165,7 @@ object EpubToPdf {
                                     val room = pageH - look.marginPt - y
                                     if (room <= look.sizePt && y > look.marginPt) {
                                         newPage()
+                                        if (stopped) break
                                         continue
                                     }
                                     var last = line
@@ -122,7 +183,10 @@ object EpubToPdf {
                                     canvas.restore()
                                     y += (layout.getLineBottom(last - 1) - layout.getLineTop(line)).toFloat()
                                     line = last
-                                    if (line < layout.lineCount) newPage()
+                                    if (line < layout.lineCount) {
+                                        newPage()
+                                        if (stopped) break
+                                    }
                                 }
                                 y += if (block.heading > 0) look.sizePt * 0.8f else look.sizePt * 0.35f
                             }
@@ -134,7 +198,10 @@ object EpubToPdf {
                                     h = maxH
                                     w = h * block.bitmap.width / block.bitmap.height
                                 }
-                                if (y + h > pageH - look.marginPt && y > look.marginPt) newPage()
+                                if (y + h > pageH - look.marginPt && y > look.marginPt) {
+                                    newPage()
+                                    if (stopped) return@forEach
+                                }
                                 val left = look.marginPt + (contentW - w) / 2f
                                 canvas.drawBitmap(
                                     block.bitmap,
@@ -149,12 +216,12 @@ object EpubToPdf {
                     onProgress((index + 1).toFloat() / pages.size)
                 }
             }
-            document.finishPage(page)
-            pagesWritten++
-            save(context, document, name(title))
-        } finally {
-            document.close()
+            if (!stopped) {
+                document.finishPage(page)
+                pagesWritten++
+            }
         }
+        return document
     }
 
     private fun info(width: Int, height: Int, number: Int): PdfDocument.PageInfo =

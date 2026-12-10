@@ -1,7 +1,10 @@
 package app.maktaba.reader.ui
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +18,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -24,6 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -70,6 +77,12 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
 
     var look by remember { mutableStateOf(PdfLook()) }
     var busy by remember { mutableStateOf(false) }
+    // What the file will look like, built before anything is written. A PDF or a DOCX carries his
+    // look, so the page he is shown is the writer's own first page; a DOCX turned into an EPUB
+    // carries only the text, so he is shown the text as it will be laid out.
+    var previewPage by remember { mutableStateOf<Bitmap?>(null) }
+    var previewText by remember { mutableStateOf<String?>(null) }
+    var previewing by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
     var note by remember { mutableStateOf<String?>(null) }
 
@@ -77,6 +90,26 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
         listOf("garamond" to GARAMOND, "inter" to INTER_LATIN) +
         imported.map { "own:$it" to it } +
         system.map { "sys:$it" to it }
+
+    LaunchedEffect(direction, look, book.id) {
+        previewPage = null
+        previewText = null
+        previewing = true
+        val built = withContext(Dispatchers.IO) {
+            runCatching {
+                val file = library.bookFile(book)
+                if (direction == "epub") {
+                    val bytes = file.readBytes()
+                    val epub = DocxToEpub.toEpubBytes(bytes, book.title)
+                    if (epub == null) null else firstChapter(epub)
+                } else {
+                    EpubToPdf.preview(context, file, look)
+                }
+            }.getOrNull()
+        }
+        if (direction == "epub") previewText = built as? String else previewPage = built as? Bitmap
+        previewing = false
+    }
 
     Dialog(onDismissRequest = { if (!busy) onDismiss() }) {
         androidx.compose.material3.Surface(shape = MaterialTheme.shapes.large) {
@@ -176,6 +209,48 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                 ) { look = look.copy(page = it) }
                 }
 
+                Spacer(Modifier.height(10.dp))
+                Text("معاينة", fontSize = 14.sp, color = Charcoal)
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 300.dp)
+                        .background(Cream, RoundedCornerShape(10.dp))
+                        .border(1.dp, Border, RoundedCornerShape(10.dp))
+                        .padding(8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val page = previewPage
+                    val text = previewText
+                    when {
+                        previewing -> Text("تُبنى المعاينة…", fontSize = 12.sp, color = Soft)
+                        page != null -> Image(
+                            bitmap = page.asImageBitmap(),
+                            contentDescription = "معاينة الصفحة الأولى",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        text != null -> Text(
+                            text,
+                            fontSize = 13.sp,
+                            color = Charcoal,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        else -> Text("لا معاينة لهذا الملف.", fontSize = 12.sp, color = Soft)
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (direction == "epub") {
+                        "هكذا سيُقرأ النص بعد التحويل. الشكل والخط يختارهما القارئ بعد ذلك."
+                    } else {
+                        "هذه الصفحة الأولى كما ستخرج بالضبط. لم يُكتب شيء بعد."
+                    },
+                    fontSize = 11.sp,
+                    color = Soft,
+                )
+
                 Spacer(Modifier.height(12.dp))
                 note?.let {
                     Text(it, fontSize = 12.sp, color = if (it.startsWith("تعذّر")) Accent else Charcoal)
@@ -225,7 +300,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
-                        "إغلاق",
+                        "رجوع",
                         fontSize = 14.sp,
                         color = Accent,
                         modifier = Modifier
@@ -237,3 +312,22 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
         }
     }
 }
+
+/** The opening of the first chapter of a built EPUB, as plain words, for the preview. */
+private fun firstChapter(epub: ByteArray): String? = runCatching {
+    java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(epub)).use { zip ->
+        while (true) {
+            val entry = zip.nextEntry ?: break
+            if (entry.name.endsWith(".xhtml") && entry.name.contains("/text/")) {
+                val html = zip.readBytes().toString(Charsets.UTF_8)
+                val body = html.substringAfter("<body", "").substringAfter(">", "")
+                return body
+                    .replace(Regex("(?is)<[^>]*>"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                    .take(700)
+            }
+        }
+    }
+    null
+}.getOrNull()
