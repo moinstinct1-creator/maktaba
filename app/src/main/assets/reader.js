@@ -171,7 +171,7 @@ const onRelocate = e => {
             const images = Array.from(doc.images || [])
             const shown = images.filter(img => img.complete && img.naturalWidth > 0).length
             const text = (doc.body && doc.body.innerText ? doc.body.innerText : '').length
-            post('log', `page: text=${text} images=${shown}/${images.length}`)
+            post('log', `page: حروف=${text} صور=${shown}/${images.length}`)
         }
     } catch (err) { /* the page moved on; nothing to measure */ }
 }
