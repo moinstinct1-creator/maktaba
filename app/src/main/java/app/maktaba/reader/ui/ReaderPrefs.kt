@@ -22,6 +22,9 @@ class ReaderPrefs(context: Context) {
         private set
     var renderMode by mutableStateOf(prefs.getString("renderMode", "hw") ?: "hw")
         private set
+    /** "paged" or "scroll". The reader falls back to "scroll" when paged paints nothing. */
+    var layoutMode by mutableStateOf(prefs.getString("layoutMode", "paged") ?: "paged")
+        private set
 
     fun chooseTheme(value: String) {
         theme = value
@@ -46,6 +49,11 @@ class ReaderPrefs(context: Context) {
     fun chooseBookStyles(value: Boolean) {
         bookStyles = value
         prefs.edit().putBoolean("bookStyles", value).apply()
+    }
+
+    fun chooseLayoutMode(value: String) {
+        layoutMode = value
+        prefs.edit().putString("layoutMode", value).apply()
     }
 
     fun chooseRenderMode(value: String) {

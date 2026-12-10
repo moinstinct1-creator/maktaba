@@ -214,6 +214,26 @@ fun ReadiumReaderScreen(
         Dialog(onDismissRequest = { settingsOpen = false }) {
             Surface(shape = MaterialTheme.shapes.large) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("طريقة العرض", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("paged" to "صفحات", "scroll" to "تمرير").forEach { (value, label) ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .clickable {
+                                        prefs.chooseLayoutMode(value)
+                                        handle.applyPreferences(prefs.toEpubPreferences())
+                                    }
+                                    .background(
+                                        if (prefs.layoutMode == value) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surface,
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                     Text("حجم الخط", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     Slider(

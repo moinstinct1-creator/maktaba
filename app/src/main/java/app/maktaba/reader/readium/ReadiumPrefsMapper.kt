@@ -25,7 +25,7 @@ fun ReaderPrefs.toEpubPreferences(): EpubPreferences = EpubPreferences(
     hyphens = false,
     publisherStyles = bookStyles,
     columnCount = ColumnCount.AUTO,
-    scroll = false,
+    scroll = layoutMode == "scroll",
     verticalText = false,
     theme = when (theme) {
         "night" -> Theme.DARK
