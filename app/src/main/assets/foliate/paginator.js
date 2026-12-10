@@ -210,7 +210,13 @@ const setStylesImportant = (el, styles) => {
 class View {
     #observer = new ResizeObserver(() => this.expand())
     #element = document.createElement('div')
-    #iframe = document.createElement('iframe')
+    // Maktaba: the section is rendered straight into this document, in a plain
+    // element. A frame is a separate compositing surface, and on his WebView a
+    // frame that reports its text and its page count still never painted.
+    #iframe = document.createElement('div')
+    #root = document.createElement('div')
+    #head = document.createElement('div')
+    #doc
     #contentRange = document.createRange()
     #overlayer
     #vertical = false
@@ -222,6 +228,9 @@ class View {
         this.container = container
         this.onExpand = onExpand
         this.#iframe.setAttribute('part', 'filter')
+        this.#root.setAttribute('part', 'mk-page')
+        Object.assign(this.#root.style, { width: '100%', height: '100%' })
+        this.#iframe.append(this.#head, this.#root)
         this.#element.append(this.#iframe)
         Object.assign(this.#element.style, {
             boxSizing: 'content-box',
@@ -241,106 +250,84 @@ class View {
         })
         // `allow-scripts` is needed for events because of WebKit bug
         // https://bugs.webkit.org/show_bug.cgi?id=218086
-        this.#iframe.setAttribute('sandbox', 'allow-same-origin allow-scripts')
-        this.#iframe.setAttribute('scrolling', 'no')
+        this.#head.style.display = 'contents'
     }
     get element() {
         return this.#element
     }
     get document() {
-        return this.#iframe.contentDocument
+        return this.#doc
+    }
+    // Maktaba: the page used to sit in a frame, and the paginator measured that
+    // frame. It now sits in a plain element, so hand out the element that plays
+    // the same part: the wide strip the columns are laid out in.
+    get frameElement() {
+        return this.#iframe
     }
     async load(src, afterLoad, beforeRender) {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
-        const apply = () => {
-            const doc = this.document
-            afterLoad?.(doc)
-
-            // it needs to be visible for Firefox to get computed style
-            this.#iframe.style.display = 'block'
-            const { vertical, rtl } = getDirection(doc)
-            const background = getBackground(doc)
-            this.#iframe.style.display = 'none'
-
-            this.#vertical = vertical
-            this.#rtl = rtl
-
-            this.#contentRange.selectNodeContents(doc.body)
-            const layout = beforeRender?.({ vertical, rtl, background })
-            this.#iframe.style.display = 'block'
-            this.render(layout)
-            this.#observer.observe(doc.body)
-
-            // the resize observer above doesn't work in Firefox
-            // (see https://bugzilla.mozilla.org/show_bug.cgi?id=1832939)
-            // until the bug is fixed we can at least account for font load
-            doc.fonts.ready.then(() => this.expand())
+        const text = await (await fetch(src)).text()
+        const parsed = new DOMParser().parseFromString(text, 'text/html')
+        const base = new URL(src, document.baseURI)
+        this.#root.replaceChildren()
+        for (const node of Array.from(parsed.body.childNodes))
+            this.#root.append(document.importNode(node, true))
+        for (const attr of ['dir', 'lang', 'class']) {
+            const value = parsed.body.getAttribute(attr)
+                ?? parsed.documentElement.getAttribute(attr)
+            if (value) this.#root.setAttribute(attr, value)
         }
-
-        // Three ways to get the book document into the frame, tried in order until
-        // one of them actually loads. A frame that never loads leaves the reader
-        // blank with nothing to report, so the next way is tried instead of waiting.
-        let loaded = false
-        const waitForLoad = ms => new Promise(resolve => {
-            let settled = false
-            const onLoad = () => {
-                if (settled) return
-                settled = true
-                loaded = true
-                this.#iframe.removeEventListener('load', onLoad)
-                resolve(true)
-            }
-            this.#iframe.addEventListener('load', onLoad)
-            setTimeout(() => {
-                if (settled) return
-                settled = true
-                this.#iframe.removeEventListener('load', onLoad)
-                resolve(false)
-            }, ms)
+        // Relative paths belong to the section, not to the reader's own page.
+        for (const el of Array.from(this.#root.querySelectorAll('[src]')))
+            el.setAttribute('src', new URL(el.getAttribute('src'), base).href)
+        for (const el of Array.from(this.#root.querySelectorAll('image')))
+            el.setAttribute('href',
+                new URL(el.getAttribute('href') || el.getAttribute('xlink:href') || '', base).href)
+        // A document-shaped view of the page: everything structural points at
+        // the page element, and everything else is the real document, bound to
+        // itself so its methods keep working.
+        const root = this.#root
+        const head = this.#head
+        this.#doc = new Proxy(document, {
+            get: (target, prop) => {
+                if (prop === 'documentElement' || prop === 'body') return root
+                if (prop === 'head') return head
+                if (prop === 'images') return root.querySelectorAll('img')
+                if (prop === 'querySelector') return sel => root.querySelector(sel)
+                if (prop === 'querySelectorAll') return sel => root.querySelectorAll(sel)
+                if (prop === 'getElementById') return id => root.querySelector(`[id="${id}"]`)
+                const value = target[prop]
+                return typeof value === 'function' ? value.bind(target) : value
+            },
         })
-
-        const order = ['src', 'srcdoc', 'write']
-        const start = order.indexOf(window.__mkFrameMode)
-        const modes = start >= 0 ? order.slice(start) : order
-        let used = null
-        for (const mode of modes) {
-            try {
-                if (mode === 'src') {
-                    this.#iframe.src = src
-                } else if (mode === 'srcdoc') {
-                    const text = await (await fetch(src)).text()
-                    this.#iframe.removeAttribute('src')
-                    this.#iframe.srcdoc = text
-                } else {
-                    const text = await (await fetch(src)).text()
-                    this.#iframe.removeAttribute('srcdoc')
-                    this.#iframe.src = 'about:blank'
-                    await new Promise(r => setTimeout(r, 250))
-                    const doc = this.#iframe.contentDocument
-                    doc.open()
-                    doc.write(text)
-                    doc.close()
-                    loaded = true
-                }
-            } catch (e) {
-                continue
-            }
-            if (!loaded) await waitForLoad(3000)
-            if (loaded) {
-                used = mode
-                break
-            }
-        }
-        if (!loaded) throw new Error('content frame never loaded')
-        try { console.log('frame: ' + used) } catch (e) { /* console is a luxury */ }
-        apply()
+        try { window.__mkView = this } catch (e) { /* diagnostics only */ }
+        this.#iframe.style.display = 'block'
+        const doc = this.document
+        afterLoad?.(doc)
+        const { vertical, rtl } = getDirection(doc)
+        const background = getBackground(doc)
+        this.#vertical = vertical
+        this.#rtl = rtl
+        // Maktaba: in a right-to-left book the columns run leftwards from the
+        // page's own box, so that box has to sit at the far end of the strip it
+        // lives in; otherwise the pages after the first fall outside the strip
+        // and are clipped away.
+        this.#iframe.style.direction = rtl ? 'rtl' : 'ltr'
+        this.#contentRange.selectNodeContents(doc.body)
+        const layout = beforeRender?.({ vertical, rtl, background })
+        this.render(layout)
+        this.#observer.observe(doc.body)
+        document.fonts.ready.then(() => this.expand())
     }
     render(layout) {
-        if (!layout) return
+        if (!layout || !this.#doc) return
         this.#column = layout.flow !== 'scrolled'
         this.#layout = layout
         if (this.#column) this.columnize(layout)
         else this.scrolled(layout)
+        // The columns run wider than one page on purpose, and the frame around
+        // this element is what clips them to the page.
+        try { this.#root.style.setProperty('overflow', 'visible', 'important') } catch (e) { }
     }
     scrolled({ gap, columnWidth }) {
         const vertical = this.#vertical
@@ -639,6 +626,18 @@ export class Paginator extends HTMLElement {
         this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
         this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
         this.addEventListener('touchend', this.#onTouchEnd.bind(this))
+        // Maktaba: a section that has just been laid out can still be missing its
+        // fonts, and then the page count measured first is not the page count
+        // the reader ends up with. Measure again once the layout has settled, and
+        // put the window back over the text.
+        this.addEventListener('load', () => {
+            requestAnimationFrame(() => {
+                if (!this.#view) return
+                try { this.#view.expand() } catch (e) { /* nothing to expand */ }
+                this.#ensureInContent()
+                requestAnimationFrame(() => this.#ensureInContent())
+            })
+        })
         this.addEventListener('load', ({ detail: { doc } }) => {
             doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
             doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
@@ -849,30 +848,37 @@ export class Paginator extends HTMLElement {
         // would be added to the transform below.
         const container = this.#container
         if (container && container[this.scrollProp] !== 0) container[this.scrollProp] = 0
-        const strip = element.getBoundingClientRect()[this.sideProp]
         const size = this.size
         const pages = this.pages
-        const frame = this.#view.document?.defaultView?.frameElement
-        const frameSize = frame ? frame.getBoundingClientRect()[this.sideProp] : 0
-        if (!(size > 0) || !(frameSize > 0)) return
-        // The frame is centred inside the strip, and where the page sits inside
-        // the frame depends on the direction the book runs in. So the strip's
-        // own width is measured, not assumed: an assumed width is how the two
-        // numbers in the probe came apart.
-        const pad = Math.max(0, (strip - frameSize) / 2)
+        const body = this.#view.document?.body
+        if (!(size > 0) || !(pages > 0) || !body || !container) return
+        // Measured, not assumed: where the page's own box sits right now, with
+        // the current transform taken back out, and where the window sits. An
+        // assumed width is how the intended offset and the applied transform
+        // came apart on his phone.
+        const current = this.__mkTransform ?? 0
+        const bodyLeft = body.getBoundingClientRect().left - current
+        const window = container.getBoundingClientRect()
         const page = Math.max(1, Math.round(Math.abs(offset) / size))
-        const inFrame = this.#rtl ? frameSize - page * size : (page - 1) * size
-        const t = Math.round(-(pad + inFrame))
+        const centre = (window.width - size) / 2
+        // In a right-to-left book the first column is the page box itself and
+        // the rest run leftwards from it; in a left-to-right book they run the
+        // other way.
+        const target = this.#rtl
+            ? window.left + centre + (page - 1) * size
+            : window.left + centre - (page - 1) * size
+        const t = Math.round(target - bodyLeft)
         element.style.transform = `translateX(${t}px)`
         this.__mkTransform = t
-        this.__mkStrip = Math.round(strip)
+        this.__mkStrip = Math.round(element.getBoundingClientRect().width)
         // If the strip and the frame have not caught up with the page count, the
-        // transform would be computed against yesterday's geometry — that is how
-        // the intended offset and the applied transform came apart on his phone.
-        // Re-expand the view, then move again with the real numbers.
+        // transform would be computed against yesterday's geometry. Re-expand
+        // the view, then move again with the real numbers.
+        const frame = this.#view.frameElement
+        const frameSize = frame ? frame.getBoundingClientRect()[this.sideProp] : 0
         const wanted = pages * size + size * 2
-        const frameWanted = pages * size
-        if (Math.abs(strip - wanted) > 2 || Math.abs(frameSize - frameWanted) > 2) {
+        if (Math.abs(this.__mkStrip - wanted) > 2
+            || Math.abs(frameSize - pages * size) > 2) {
             if (this.#fixTries < 3) {
                 this.#fixTries += 1
                 requestAnimationFrame(() => {
@@ -1086,6 +1092,13 @@ export class Paginator extends HTMLElement {
         await this.#scrollToPage(newPage + 1, reason)
     }
     #getVisibleRange() {
+        if (!this.#view?.document) return null
+        try { return this.#visibleRangeNow() } catch (e) {
+            this.__mkRangeError = String(e && e.message || e)
+            return null
+        }
+    }
+    #visibleRangeNow() {
         if (this.scrolled) return getVisibleRange(this.#view.document,
             this.start + this.#margin, this.end - this.#margin, this.#getRectMapper())
         const size = this.#rtl ? -this.size : this.size
@@ -1226,6 +1239,23 @@ export class Paginator extends HTMLElement {
             direction: element ? getComputedStyle(element).direction : null,
             page: this.page,
             pages: this.pages,
+            range: !!this.#lastVisibleRange,
+            rangeError: this.__mkRangeError ?? null,
+            rects: (() => {
+                const r = n => {
+                    if (!n) return null
+                    const q = n.getBoundingClientRect()
+                    return [Math.round(q.left), Math.round(q.top),
+                        Math.round(q.width), Math.round(q.height)]
+                }
+                try {
+                    return {
+                        body: r(this.#view?.document?.body),
+                        frame: r(this.#view?.frameElement),
+                        window: r(this.#container),
+                    }
+                } catch (e) { return null }
+            })(),
         }
     }
     __mkPark(value) {

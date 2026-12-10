@@ -257,8 +257,22 @@ const partsToNode = (node, parts, filter) => {
     }
 }
 
-const nodeToParts = (node, offset, filter) => {
+// Maktaba: the section is rendered into the reader's own document, inside a
+// shadow tree, so the parent chain stops at a shadow root instead of at the
+// document element. Cut the walk at the page element instead, so parts stay
+// relative to the same node that `toRange` starts from.
+const pageRoot = node => {
+    let n = node
+    while (n.parentNode) {
+        if (n.getAttribute?.('part') === 'mk-page') return n
+        n = n.parentNode
+    }
+    return null
+}
+
+const nodeToParts = (node, offset, filter, root = pageRoot(node)) => {
     let { id, parentNode } = node
+    if (!parentNode) return []
     while (filter && parentNode
         && parentNode !== node.ownerDocument.documentElement
         && filter(parentNode) === NodeFilter.FILTER_SKIP)
@@ -279,8 +293,9 @@ const nodeToParts = (node, offset, filter) => {
         offset = sum
     }
     const part = { id, index, offset }
-    return (parentNode !== node.ownerDocument.documentElement
-        ? nodeToParts(parentNode, null, filter).concat(part) : [part])
+    return (node !== root
+        && parentNode !== node.ownerDocument.documentElement
+        ? nodeToParts(parentNode, null, filter, root).concat(part) : [part])
         // remove ignored nodes
         .filter(x => x.index !== -1)
 }
