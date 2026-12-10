@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun CollectionsScreen(
     library: Library,
+    prefs: ReaderPrefs,
     onOpen: (String) -> Unit,
     onMenu: () -> Unit,
 ) {
@@ -74,7 +75,12 @@ fun CollectionsScreen(
                 .background(Cream)
                 .safeDrawingPadding(),
         ) {
-            TopBar(onMenu = onMenu, title = open!!.name, onBack = { open = null })
+            TopBar(
+                onMenu = onMenu,
+                title = open!!.name,
+                onBack = { open = null },
+                trailing = { LayoutToggle(prefs) },
+            )
             val shown = inside.orEmpty()
             if (shown.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
@@ -87,7 +93,12 @@ fun CollectionsScreen(
                     )
                 }
             } else {
-                BookGrid(shown, onOpen = onOpen, onLongPress = { menuFor = it })
+                BookCollection(
+                    shown,
+                    listView = prefs.libraryView == "list",
+                    onOpen = onOpen,
+                    onLongPress = { menuFor = it },
+                )
             }
         }
         BookMenuHost(library, menuFor) { menuFor = null }

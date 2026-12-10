@@ -39,6 +39,7 @@ import app.maktaba.reader.data.Library
 @Composable
 fun FormatsScreen(
     library: Library,
+    prefs: ReaderPrefs,
     onOpen: (String) -> Unit,
     onLongPress: (Book) -> Unit,
     onMenu: () -> Unit,
@@ -61,6 +62,7 @@ fun FormatsScreen(
             title = chosen,
             books = groups.firstOrNull { it.format == chosen }?.books ?: emptyList(),
             emptyText = "لم يبقَ كتابٌ بهذه الصيغة.",
+            prefs = prefs,
             onOpen = onOpen,
             onLongPress = onLongPress,
             onMenu = onMenu,

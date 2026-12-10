@@ -43,6 +43,7 @@ import app.maktaba.reader.data.Library
 @Composable
 fun AuthorsScreen(
     library: Library,
+    prefs: ReaderPrefs,
     onMenu: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
@@ -64,7 +65,15 @@ fun AuthorsScreen(
             .background(Cream)
             .safeDrawingPadding(),
     ) {
-        TopBar(onMenu = onMenu, title = author ?: "المؤلفون")
+        TopBar(
+            onMenu = onMenu,
+            title = author ?: "المؤلفون",
+            trailing = if (author != null) {
+                ({ LayoutToggle(prefs) })
+            } else {
+                null
+            },
+        )
 
         if (byAuthor.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -107,17 +116,12 @@ fun AuthorsScreen(
             }
         } else {
             val list: List<Book> = byAuthor.firstOrNull { it.first == author }?.second.orEmpty()
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 28.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(list, key = { it.id }) { book ->
-                    BookCell(book = book, onOpen = { onOpen(book.id) }, onLongPress = {})
-                }
-            }
+            BookCollection(
+                books = list,
+                listView = prefs.libraryView == "list",
+                onOpen = onOpen,
+                onLongPress = {},
+            )
         }
     }
 }

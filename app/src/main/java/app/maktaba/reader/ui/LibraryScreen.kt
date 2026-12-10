@@ -145,28 +145,7 @@ fun LibraryScreen(
                 onAdd = { picker.launch(arrayOf("*/*")) },
                 // The way between the two views sits beside the add button, and the choice is kept
                 // in the app's own settings, so it is the same view the next time he opens it.
-                trailing = {
-                    Box(
-                        Modifier
-                            .size(38.dp)
-                            .background(CreamDeep, CircleShape)
-                            .clickable {
-                                prefs.chooseLibraryView(if (listView) "grid" else "list")
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            if (listView) Icons.Filled.GridView else Icons.Filled.ViewList,
-                            contentDescription = if (listView) {
-                                "عرض كتابين في الصف"
-                            } else {
-                                "عرض صفًّا لكل كتاب"
-                            },
-                            tint = Charcoal,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                },
+                trailing = { LayoutToggle(prefs) },
             )
         } else {
             // While he is choosing, the bar carries the choice: how many, all of them, the action
@@ -538,7 +517,7 @@ private fun ContinueCard(book: Book, onOpen: (String) -> Unit, onMenu: () -> Uni
  * the author, how far he has read, where he stopped, and what the file is.
  */
 @Composable
-private fun BookRow(
+internal fun BookRow(
     book: Book,
     selected: Boolean,
     onOpen: () -> Unit,

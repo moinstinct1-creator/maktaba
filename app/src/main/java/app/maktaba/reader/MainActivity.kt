@@ -248,6 +248,7 @@ private fun App(
                         val list by library.favorites.collectAsState(initial = emptyList())
                         BookListScreen(
                             title = "المفضلة",
+                            prefs = prefs,
                             books = list,
                             emptyText = "لا كتاب في المفضلة بعد. اضغط مطوّلًا على كتاب واختر «المفضلة».",
                             onOpen = { openBook = it },
@@ -261,6 +262,7 @@ private fun App(
                         val list by library.later.collectAsState(initial = emptyList())
                         BookListScreen(
                             title = "لاحقًا",
+                            prefs = prefs,
                             books = list,
                             emptyText = "لا كتاب في «لاحقًا» بعد. اضغط مطوّلًا على كتاب واختر «القراءة لاحقًا».",
                             onOpen = { openBook = it },
@@ -274,6 +276,7 @@ private fun App(
                         val list by library.finished.collectAsState(initial = emptyList())
                         BookListScreen(
                             title = "المقروء",
+                            prefs = prefs,
                             books = list,
                             emptyText = "لا كتاب في «المقروء» بعد. يُضاف الكتاب إليه من نفسه حين تبلغ آخر صفحة وتغلقه.",
                             onOpen = { openBook = it },
@@ -290,6 +293,7 @@ private fun App(
                         BackHandler { windowId = null }
                         CollectionsScreen(
                             library = library,
+                            prefs = prefs,
                             onOpen = { openBook = it },
                             onMenu = openDrawer,
                         )
@@ -298,6 +302,7 @@ private fun App(
                         BackHandler { windowId = null }
                         AuthorsScreen(
                             library = library,
+                            prefs = prefs,
                             onMenu = openDrawer,
                             onOpen = { openBook = it },
                         )
@@ -318,6 +323,7 @@ private fun App(
                         BackHandler { windowId = null }
                         FormatsScreen(
                             library = library,
+                            prefs = prefs,
                             onOpen = { openBook = it },
                             onLongPress = { bookMenu = it },
                             onMenu = openDrawer,
