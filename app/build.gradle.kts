@@ -96,6 +96,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // CBR: a comic in a RAR. Pure Java, so it costs a few hundred kilobytes, not a native library.
     implementation("com.github.junrar:junrar:7.5.5")
+    // junrar logs through slf4j and brings the API without a binding; the no-op binding keeps the
+    // class R8 looks for present, so the release build has nothing missing and nothing to print.
+    runtimeOnly("org.slf4j:slf4j-nop:1.7.36")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.fragment:fragment-ktx:1.9.0")
     implementation("org.readium.kotlin-toolkit:readium-shared:3.4.0")

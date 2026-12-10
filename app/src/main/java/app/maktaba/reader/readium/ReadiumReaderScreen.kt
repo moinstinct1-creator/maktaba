@@ -312,7 +312,9 @@ fun ReadiumReaderScreen(
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical),
                     )
-                    .padding(vertical = PAGE_SAFE_MARGIN),
+                    // No band of our own at the top: the system inset already clears the status
+                    // bar and the camera, and the first line of an Arabic page sits right under it.
+                    .padding(top = 0.dp, bottom = PAGE_SAFE_MARGIN),
                 factory = { ctx ->
                     FragmentContainerView(ctx).apply {
                         id = R.id.readium_host
@@ -753,8 +755,8 @@ private fun Failure(message: String, onClose: () -> Unit) {
 
 private val RULER_HEIGHT = 30.dp
 
-/** The reading page's own top and bottom margin, kept even when the system bars are hidden. */
-private val PAGE_SAFE_MARGIN = 18.dp
+/** The reading page's own bottom margin, kept even when the system bars are hidden. */
+private val PAGE_SAFE_MARGIN = 8.dp
 
 /** The activity a view lives in, through whatever context wrappers sit between them. */
 private fun android.content.Context.findActivity(): android.app.Activity? {
