@@ -340,6 +340,14 @@ class Library(private val context: Context) {
         db.books().leaveReadingList(id)
     }
 
+    suspend fun leaveReadingList(ids: List<String>) = withContext(Dispatchers.IO) {
+        if (ids.isNotEmpty()) db.books().leaveReadingList(ids)
+    }
+
+    suspend fun restoreReadingList(ids: List<String>) = withContext(Dispatchers.IO) {
+        if (ids.isNotEmpty()) db.books().restoreReadingList(ids)
+    }
+
     suspend fun touch(id: String) = withContext(Dispatchers.IO) {
         db.books().touch(id, System.currentTimeMillis())
     }

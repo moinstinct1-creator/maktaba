@@ -42,6 +42,14 @@ interface BookDao {
     @Query("UPDATE books SET inReading = 0 WHERE id = :id")
     suspend fun leaveReadingList(id: String)
 
+    /** The same, for a selection he made: only the ids he picked are touched. */
+    @Query("UPDATE books SET inReading = 0 WHERE id IN (:ids)")
+    suspend fun leaveReadingList(ids: List<String>)
+
+    /** Puts a selection back where it was, for «تراجع». */
+    @Query("UPDATE books SET inReading = 1 WHERE id IN (:ids)")
+    suspend fun restoreReadingList(ids: List<String>)
+
     @Query("SELECT * FROM books WHERE folderId = :folderId AND relativePath = :path LIMIT 1")
     suspend fun byPath(folderId: String, path: String): Book?
 

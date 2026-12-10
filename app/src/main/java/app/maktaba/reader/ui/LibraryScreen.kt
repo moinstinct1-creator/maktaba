@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -84,6 +85,10 @@ fun LibraryScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var rejected by remember { mutableStateOf<List<Rejected>>(emptyList()) }
     var menuFor by remember { mutableStateOf<Book?>(null) }
+    // A selection he makes in the list: a long press starts it, taps add and remove, and
+    // «إزالة من القائمة» applies to exactly those books and to no others.
+    var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var removed by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) return@rememberLauncherForActivityResult
@@ -116,11 +121,63 @@ fun LibraryScreen(
             .background(Cream)
             .safeDrawingPadding(),
     ) {
-        TopBar(
-            onMenu = onMenu,
-            title = "يُقرأ",
-            onAdd = { picker.launch(arrayOf("*/*")) },
-        )
+        if (selection.isEmpty()) {
+            TopBar(
+                onMenu = onMenu,
+                title = "يُقرأ",
+                onAdd = { picker.launch(arrayOf("*/*")) },
+            )
+        } else {
+            // While he is choosing, the bar carries the choice: how many, all of them, the action
+            // itself, and a way out that loses nothing.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${selection.size} محدَّد",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Charcoal,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "تحديد الكل",
+                    fontSize = 13.sp,
+                    color = Terracotta,
+                    modifier = Modifier
+                        .clickable { selection = books.map { it.id }.toSet() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+                Text(
+                    "إزالة من القائمة",
+                    fontSize = 13.sp,
+                    color = Cream,
+                    modifier = Modifier
+                        .background(Terracotta, RoundedCornerShape(10.dp))
+                        .clickable {
+                            val ids = selection.toList()
+                            scope.launch {
+                                library.leaveReadingList(ids)
+                                removed = ids
+                                selection = emptySet()
+                                message = "أُزيل ${ids.size} من «يُقرأ»."
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+                Text(
+                    "إلغاء",
+                    fontSize = 13.sp,
+                    color = Soft,
+                    modifier = Modifier
+                        .clickable { selection = emptySet() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+        }
 
         message?.let {
             Text(
@@ -129,6 +186,29 @@ fun LibraryScreen(
                 style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                 color = Soft,
             )
+        }
+
+        // The removal is undoable rather than guarded by a question: nothing fires by accident
+        // that cannot be put back in one tap.
+        if (removed.isNotEmpty()) {
+            Row(
+                Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "تراجع",
+                    fontSize = 13.sp,
+                    color = Terracotta,
+                    modifier = Modifier
+                        .clickable {
+                            val ids = removed
+                            removed = emptyList()
+                            message = "أُعيدت إلى «يُقرأ»."
+                            scope.launch { library.restoreReadingList(ids) }
+                        }
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                )
+            }
         }
 
         if (rejected.isNotEmpty() || outsideFailure != null) {
@@ -185,8 +265,23 @@ fun LibraryScreen(
                 items(books, key = { it.id }) { book ->
                     BookCell(
                         book = book,
-                        onOpen = { onOpen(book.id) },
-                        onLongPress = { menuFor = book },
+                        selected = book.id in selection,
+                        onOpen = {
+                            if (selection.isEmpty()) {
+                                onOpen(book.id)
+                            } else {
+                                selection = if (book.id in selection) {
+                                    selection - book.id
+                                } else {
+                                    selection + book.id
+                                }
+                            }
+                        },
+                        onLongPress = {
+                            // A long press starts the selection; once it is running, a long press
+                            // still opens that book's own menu.
+                            if (selection.isEmpty()) selection = setOf(book.id) else menuFor = book
+                        },
                     )
                 }
             }
@@ -352,7 +447,12 @@ private fun ContinueCard(book: Book, onOpen: (String) -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun BookCell(book: Book, onOpen: () -> Unit, onLongPress: () -> Unit) {
+internal fun BookCell(
+    book: Book,
+    onOpen: () -> Unit,
+    onLongPress: () -> Unit,
+    selected: Boolean = false,
+) {
     Column {
         Box {
             Cover(
@@ -380,6 +480,29 @@ internal fun BookCell(book: Book, onOpen: () -> Unit, onLongPress: () -> Unit) {
                         Icons.Filled.Star,
                         contentDescription = "في المفضلة",
                         tint = Terracotta,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            // While he is choosing, a chosen book says so on its own cover.
+            if (selected) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(Terracotta.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(26.dp)
+                        .background(Terracotta, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = "محدَّد",
+                        tint = Cream,
                         modifier = Modifier.size(16.dp),
                     )
                 }
