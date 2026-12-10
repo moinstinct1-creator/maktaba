@@ -29,6 +29,7 @@ class ReaderSession(
     var toc by mutableStateOf<List<TocEntry>>(emptyList())
     var pluginsJson by mutableStateOf("[]")
     var loaded by mutableStateOf(false)
+    var ready by mutableStateOf(false)
     var bars by mutableStateOf(false)
     var tocOpen by mutableStateOf(false)
     var settingsOpen by mutableStateOf(false)
@@ -59,7 +60,19 @@ class ReaderSession(
     }
 
     fun js(code: String) {
-        webView?.evaluateJavascript(code, null)
+        try {
+            webView?.evaluateJavascript(code, null)
+        } catch (e: Exception) {
+            failure = e.message
+        }
+    }
+
+    /** If the page never reports that the book opened, say so instead of showing a blank page. */
+    suspend fun watchOpen() {
+        delay(12000)
+        if (loaded && !ready && failure == null) {
+            failure = "الكتاب مفتحش. اقفل الصفحة وافتحه تاني."
+        }
     }
 
     fun applyPrefs() {
@@ -100,6 +113,7 @@ class ReaderSession(
         override fun onPageLoaded() = this@ReaderSession.onPageLoaded()
 
         override fun onReady(title: String, author: String, toc: String) {
+            this@ReaderSession.ready = true
             if (title.isNotBlank()) this@ReaderSession.title = title
             this@ReaderSession.toc = parseToc(toc)
         }

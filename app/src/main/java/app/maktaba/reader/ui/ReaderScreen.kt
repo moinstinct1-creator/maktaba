@@ -26,7 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -78,7 +80,10 @@ fun ReaderScreen(
     val scope = rememberCoroutineScope()
     val session = remember(bookId) { ReaderSession(library, bookId, prefs, scope) }
 
-    LaunchedEffect(bookId) { session.load() }
+    LaunchedEffect(bookId) {
+        session.load()
+        session.watchOpen()
+    }
 
     DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
@@ -140,7 +145,22 @@ fun ReaderScreen(
                 session.webView = web
                 web
             },
+            onRelease = { web ->
+                try {
+                    web.loadUrl("about:blank")
+                    web.destroy()
+                } catch (e: Exception) {
+                    // already gone
+                }
+                if (session.webView === web) session.webView = null
+            },
         )
+
+        if (!session.ready) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Leather)
+            }
+        }
 
         AnimatedVisibility(
             visible = session.bars,
