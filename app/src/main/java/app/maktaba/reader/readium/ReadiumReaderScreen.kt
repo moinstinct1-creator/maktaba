@@ -75,6 +75,7 @@ fun ReadiumReaderScreen(
     var tocOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var bars by remember { mutableStateOf(true) }
+    var fallbackNote by remember { mutableStateOf(true) }
 
     LaunchedEffect(bookId) {
         val book = library.book(bookId)
@@ -157,6 +158,22 @@ fun ReadiumReaderScreen(
                     IconButton(onClick = { settingsOpen = true }) {
                         Icon(Icons.Filled.Settings, contentDescription = "الإعدادات")
                     }
+                }
+            }
+
+            if (handle.autoFellBack && fallbackNote) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 56.dp)
+                        .clickable { fallbackNote = false },
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = "فُتح الكتاب في وضع التمرير، إذ لم تُرسم الصفحات على هذا الجهاز.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
                 }
             }
 

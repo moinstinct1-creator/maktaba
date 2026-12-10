@@ -20,6 +20,10 @@ class ReadiumHandle {
     var chapter by mutableStateOf("")
     var ready by mutableStateOf(false)
 
+    /** True when the paged view painted no glyphs and we switched to scrolling ourselves. */
+    var autoFellBack by mutableStateOf(false)
+        private set
+
     private var navigator: EpubNavigatorFragment? = null
 
     fun attach(navigator: EpubNavigatorFragment) {
@@ -37,6 +41,14 @@ class ReadiumHandle {
     fun prev() { navigator?.goBackward(true) }
 
     fun goTo(entry: TocEntry) { navigator?.go(entry.link, true) }
+
+    fun markFellBack() {
+        autoFellBack = true
+    }
+
+    fun clearFellBack() {
+        autoFellBack = false
+    }
 
     fun applyPreferences(preferences: EpubPreferences) {
         navigator?.submitPreferences(preferences)

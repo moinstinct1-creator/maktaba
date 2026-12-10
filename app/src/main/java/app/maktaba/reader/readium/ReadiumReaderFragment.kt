@@ -12,6 +12,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.maktaba.reader.R
 import app.maktaba.reader.ui.ReaderPrefs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
@@ -75,6 +78,8 @@ class ReadiumReaderFragment : Fragment() {
         navigator = nav
         handle.attach(nav)
 
+        watchForBlankPage(nav, handle, prefs)
+
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 nav.currentLocator.collect { locator ->
@@ -85,6 +90,40 @@ class ReadiumReaderFragment : Fragment() {
             }
         }
     }
+
+    /**
+     * A page that has text but paints no glyphs is the failure this device showed on the old
+     * engine: the document loads, nothing is drawn. Watch the paginated view after it settles and,
+     * only if two probes in a row find text and not one painted glyph, switch to scrolling and say
+     * so once. A healthy page paints on the first probe and nothing happens.
+     */
+    private fun watchForBlankPage(nav: EpubNavigatorFragment, handle: ReadiumHandle, prefs: ReaderPrefs) {
+        if (prefs.layoutMode != "paged") return
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                runCatching { nav.currentLocator.filterNotNull().first() }
+                delay(SETTLE_MS)
+                val first = probePaintedGlyphs(nav)
+                if (first != 0) return@repeatOnLifecycle
+                delay(SETTLE_MS)
+                val second = probePaintedGlyphs(nav)
+                if (second != 0) return@repeatOnLifecycle
+                handle.markFellBack()
+                prefs.chooseLayoutMode("scroll")
+                handle.applyPreferences(prefs.toEpubPreferences())
+            }
+        }
+    }
+
+    /**
+     * Counts painted glyph boxes in the navigator, looking inside its frames. Returns the count,
+     * or null when the answer is unknown (no document, no text, bridge error). Only an exact zero
+     * is treated as "nothing painted".
+     */
+    private suspend fun probePaintedGlyphs(nav: EpubNavigatorFragment): Int? = runCatching {
+        val raw = nav.evaluateJavascript(PAINT_PROBE) ?: return@runCatching null
+        raw.trim().trim('"').toIntOrNull()
+    }.getOrNull()
 
     override fun onDestroyView() {
         ReadiumSession.handle(requireArguments().getString(ARG_BOOK_ID) ?: "").detach()
@@ -102,6 +141,45 @@ class ReadiumReaderFragment : Fragment() {
 
     companion object {
         private const val ARG_BOOK_ID = "bookId"
+        private const val SETTLE_MS = 3000L
+
+        /**
+         * Returns the number of painted glyph rectangles found in the navigator and its frames,
+         * -2 when there is no text at all, -1 when there is no document.
+         */
+        private val PAINT_PROBE = """
+            (function () {
+              var docs = [];
+              function collect(w) {
+                try { docs.push(w.document); } catch (e) {}
+                for (var i = 0; i < w.frames.length; i++) {
+                  try { collect(w.frames[i]); } catch (e) {}
+                }
+              }
+              collect(window);
+              var texts = 0, rects = 0;
+              for (var k = 0; k < docs.length; k++) {
+                var d = docs[k];
+                if (!d || !d.body) continue;
+                var walker = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT, null, false);
+                var n;
+                while ((n = walker.nextNode())) {
+                  if (!n.nodeValue || !n.nodeValue.trim()) continue;
+                  texts++;
+                  var range = d.createRange();
+                  range.selectNodeContents(n);
+                  var rs = range.getClientRects();
+                  for (var j = 0; j < rs.length; j++) {
+                    if (rs[j].width > 1 && rs[j].height > 1) rects++;
+                  }
+                  if (texts >= 25 || rects > 0) break;
+                }
+                if (rects > 0) break;
+              }
+              if (texts === 0) return -2;
+              return rects;
+            })()
+        """.trimIndent()
         private const val NAVIGATOR_TAG = "readium-navigator"
 
         fun newInstance(bookId: String): ReadiumReaderFragment =
