@@ -441,6 +441,7 @@ class View {
             if (!(this.#size > 0)) return
             const pageCount = Math.max(1, Math.ceil(contentSize / this.#size))
             const expandedSize = pageCount * this.#size
+            this.__mkExpand = { contentStart, contentSize, pageCount, expandedSize }
             this.#element.style.padding = '0'
             this.#iframe.style[side] = `${expandedSize}px`
             this.#element.style[side] = `${expandedSize + this.#size * 2}px`
@@ -746,6 +747,11 @@ export class Paginator extends HTMLElement {
     #beforeRender({ vertical, rtl, background }) {
         this.#vertical = vertical
         this.#rtl = rtl
+        // Maktaba patch: a right-to-left page is scrolled with a negative offset,
+        // and an element whose own direction is left-to-right clamps that offset
+        // to zero — which parks the view on the empty strip beside the text and
+        // shows a blank page with the layout perfectly correct.
+        try { this.#container.style.direction = rtl ? 'rtl' : 'ltr' } catch (e) { }
         this.#top.classList.toggle('vertical', vertical)
 
         // set background to `doc` background
@@ -826,6 +832,24 @@ export class Paginator extends HTMLElement {
             rtl: this.#rtl,
         }))
         this.#scrollToAnchor(this.#anchor)
+        this.#ensureInContent()
+        requestAnimationFrame(() => this.#ensureInContent())
+    }
+    // Maktaba patch: whatever a layout pass leaves behind, the window must be
+    // over the text and not over the empty columns the frame is padded with.
+    #ensureInContent() {
+        const element = this.#container
+        if (!element || this.scrolled) return
+        const { size, pages } = this
+        if (!(size > 0) || !(pages > 0)) return
+        const value = element[this.scrollProp]
+        const min = this.#rtl ? -(pages - 1) * size : 0
+        const max = this.#rtl ? 0 : (pages - 1) * size
+        const wanted = Math.max(min, Math.min(max,
+            this.#rtl ? -this.page * size : this.page * size))
+        if (!Number.isFinite(value) || value < min || value > max) {
+            element[this.scrollProp] = wanted
+        }
     }
     get scrolled() {
         return this.getAttribute('flow') === 'scrolled'
@@ -1136,6 +1160,26 @@ export class Paginator extends HTMLElement {
         })
         if (shouldGo || !this.hasAttribute('animated')) await wait(100)
         this.#locked = false
+    }
+    // Maktaba: what the last layout measured, and a way to park the view, so the
+    // numbers can be read instead of guessed at.
+    get __mkDiag() {
+        const element = this.#container
+        return {
+            ...(this.__mkExpand || {}),
+            size: this.size,
+            rtl: this.#rtl,
+            scroll: element ? element[this.scrollProp] : null,
+            scrollWidth: element ? element.scrollWidth : null,
+            clientWidth: element ? element.clientWidth : null,
+            page: this.page,
+            pages: this.pages,
+        }
+    }
+    __mkPark(value) {
+        const element = this.#container
+        if (!element) return
+        element[this.scrollProp] = value
     }
     prev(distance) {
         return this.#turnPage(-1, distance)
