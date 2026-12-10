@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -59,10 +61,20 @@ import kotlin.math.abs
 /** The tools a page of a document carries. A note app's text tools have no place on a page that is
  *  a picture: there is no text layer here to align, indent or re-font. */
 enum class EditTool(val label: String) {
+    Text("كتابة"),
     Pen("قلم"),
     Highlighter("مُبرِز"),
     Eraser("ممحاة"),
+    Laser("مؤشر"),
 }
+
+/** How the words in a box are set: their weight, their slant, their rule and where they sit. */
+data class TextSet(
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val align: Int = 0,
+)
 
 /** The colours he is offered first, his own among them. */
 val INK_COLOURS = listOf(
@@ -101,6 +113,8 @@ fun PdfEditBar(
     onRedo: () -> Unit,
     onLayers: () -> Unit,
     onDone: () -> Unit,
+    textSet: TextSet = TextSet(),
+    onTextSet: (TextSet) -> Unit = {},
 ) {
     var pickingColour by remember { mutableStateOf(false) }
 
@@ -112,9 +126,11 @@ fun PdfEditBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            ToolButton(EditTool.Text, tool == EditTool.Text) { onTool(EditTool.Text) }
             ToolButton(EditTool.Pen, tool == EditTool.Pen) { onTool(EditTool.Pen) }
             ToolButton(EditTool.Highlighter, tool == EditTool.Highlighter) { onTool(EditTool.Highlighter) }
             ToolButton(EditTool.Eraser, tool == EditTool.Eraser) { onTool(EditTool.Eraser) }
+            ToolButton(EditTool.Laser, tool == EditTool.Laser) { onTool(EditTool.Laser) }
             Spacer(Modifier.width(4.dp))
             IconButton(onClick = onUndo, enabled = canUndo) {
                 Icon(
@@ -145,6 +161,40 @@ fun PdfEditBar(
         }
 
         when (tool) {
+            EditTool.Text -> {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SetButton("غ", textSet.bold, bold = true) { onTextSet(textSet.copy(bold = !textSet.bold)) }
+                    SetButton("م", textSet.italic, italic = true) { onTextSet(textSet.copy(italic = !textSet.italic)) }
+                    SetButton("ت", textSet.underline, underline = true) { onTextSet(textSet.copy(underline = !textSet.underline)) }
+                    Spacer(Modifier.width(10.dp))
+                    listOf("بداية" to 0, "وسط" to 1, "نهاية" to 2).forEach { (label, value) ->
+                        Text(
+                            label,
+                            fontSize = 12.sp,
+                            color = if (textSet.align == value) Cream else Charcoal,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onTextSet(textSet.copy(align = value)) }
+                                .background(
+                                    if (textSet.align == value) Accent else Cream,
+                                    RoundedCornerShape(9.dp),
+                                )
+                                .padding(vertical = 7.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
+                SizeRow(size, onSize)
+                ColourRow(colour, onColour) { pickingColour = true }
+            }
+            EditTool.Laser -> {
+                SizeRow(size, onSize)
+                ColourRow(colour, onColour) { pickingColour = true }
+            }
             EditTool.Pen -> {
                 NibRow(nib, onNib)
                 SizeRow(size, onSize)
@@ -190,6 +240,33 @@ fun PdfEditBar(
     }
 }
 
+/** One letter that says what it does: غ for bold, م for italic, ت for underlined. */
+@Composable
+private fun SetButton(
+    label: String,
+    active: Boolean,
+    bold: Boolean = false,
+    italic: Boolean = false,
+    underline: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val style = androidx.compose.ui.text.TextStyle(
+        fontWeight = if (bold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
+        fontStyle = if (italic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+        textDecoration = if (underline) androidx.compose.ui.text.style.TextDecoration.Underline else null,
+        fontSize = 15.sp,
+    )
+    Text(
+        label,
+        style = style,
+        color = if (active) Cream else Charcoal,
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .background(if (active) Accent else Cream, RoundedCornerShape(9.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
+}
+
 @Composable
 private fun ToolButton(tool: EditTool, active: Boolean, onClick: () -> Unit) {
     Row(
@@ -201,9 +278,11 @@ private fun ToolButton(tool: EditTool, active: Boolean, onClick: () -> Unit) {
     ) {
         Icon(
             when (tool) {
+                EditTool.Text -> Icons.Filled.TextFields
                 EditTool.Pen -> Icons.Filled.Create
                 EditTool.Highlighter -> Icons.Filled.BorderColor
                 EditTool.Eraser -> Icons.Outlined.AutoFixNormal
+                EditTool.Laser -> Icons.Filled.PlayArrow
             },
             contentDescription = tool.label,
             tint = if (active) Cream else Charcoal,

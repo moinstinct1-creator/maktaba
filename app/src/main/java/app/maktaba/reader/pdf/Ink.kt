@@ -73,11 +73,27 @@ data class InkStroke(
         copy(colour = colour, width = width)
 }
 
+/** Typed words on the page: a box he placed, with the size, colour and alignment he chose. */
+data class InkText(
+    val id: Long,
+    val x: Float,
+    val y: Float,
+    val text: String,
+    val size: Float,
+    val colour: Int,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    /** 0 at the start of the line, 1 in the middle, 2 at its end. */
+    val align: Int = 0,
+)
+
 data class InkLayer(
     val id: String,
     val name: String,
     val visible: Boolean = true,
     val strokes: List<InkStroke> = emptyList(),
+    val texts: List<InkText> = emptyList(),
 )
 
 private fun distanceToSegment(px: Float, py: Float, a: InkPoint, b: InkPoint): Float {
@@ -214,7 +230,7 @@ class InkStore(context: Context) {
             val root = JSONObject()
             val pagesJson = JSONObject()
             pages.forEach { (index, layers) ->
-                if (layers.any { it.strokes.isNotEmpty() }) {
+                if (layers.any { it.strokes.isNotEmpty() || it.texts.isNotEmpty() }) {
                     pagesJson.put(index.toString(), writeLayers(layers))
                 }
             }
@@ -255,12 +271,32 @@ class InkStore(context: Context) {
                     ),
                 )
             }
+            val textsJson = layer.optJSONArray("texts") ?: JSONArray()
+            val texts = ArrayList<InkText>()
+            for (t in 0 until textsJson.length()) {
+                val text = textsJson.getJSONObject(t)
+                texts.add(
+                    InkText(
+                        id = text.optLong("id"),
+                        x = text.optDouble("x").toFloat(),
+                        y = text.optDouble("y").toFloat(),
+                        text = text.optString("text"),
+                        size = text.optDouble("size", 0.03).toFloat(),
+                        colour = text.optInt("colour"),
+                        bold = text.optBoolean("bold"),
+                        italic = text.optBoolean("italic"),
+                        underline = text.optBoolean("underline"),
+                        align = text.optInt("align"),
+                    ),
+                )
+            }
             out.add(
                 InkLayer(
                     id = layer.optString("id"),
                     name = layer.optString("name"),
                     visible = layer.optBoolean("visible", true),
                     strokes = strokes,
+                    texts = texts,
                 ),
             )
         }
@@ -287,12 +323,29 @@ class InkStore(context: Context) {
                         .put("points", pointsJson),
                 )
             }
+            val textsJson = JSONArray()
+            layer.texts.forEach { text ->
+                textsJson.put(
+                    JSONObject()
+                        .put("id", text.id)
+                        .put("x", text.x.toDouble())
+                        .put("y", text.y.toDouble())
+                        .put("text", text.text)
+                        .put("size", text.size.toDouble())
+                        .put("colour", text.colour)
+                        .put("bold", text.bold)
+                        .put("italic", text.italic)
+                        .put("underline", text.underline)
+                        .put("align", text.align),
+                )
+            }
             out.put(
                 JSONObject()
                     .put("id", layer.id)
                     .put("name", layer.name)
                     .put("visible", layer.visible)
-                    .put("strokes", strokesJson),
+                    .put("strokes", strokesJson)
+                    .put("texts", textsJson),
             )
         }
         return out

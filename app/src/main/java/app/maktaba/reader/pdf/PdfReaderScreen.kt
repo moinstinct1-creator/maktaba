@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -60,9 +62,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -169,6 +175,10 @@ fun PdfReaderScreen(
     var straightenOn by remember { mutableStateOf(false) }
     var strokeEraser by remember { mutableStateOf(true) }
     var layersOpen by remember { mutableStateOf(false) }
+    var textSet by remember { mutableStateOf(TextSet()) }
+    var openText by remember { mutableStateOf<Long?>(null) }
+    var laser by remember { mutableStateOf<List<Pair<Long, InkStroke>>>(emptyList()) }
+    var laserNow by remember { mutableStateOf(0L) }
     var live by remember { mutableStateOf<InkStroke?>(null) }
     val undoStack = remember { androidx.compose.runtime.mutableStateListOf<Map<Int, List<InkLayer>>>() }
     val redoStack = remember { androidx.compose.runtime.mutableStateListOf<Map<Int, List<InkLayer>>>() }
@@ -294,6 +304,15 @@ fun PdfReaderScreen(
         }
     }
 
+    // A laser stroke burns for a moment and goes; while any is alight the screen keeps drawing.
+    LaunchedEffect(laser.isEmpty()) {
+        while (laser.isNotEmpty()) {
+            laserNow = System.currentTimeMillis()
+            delay(60)
+            laser = laser.filter { laserNow - it.first < 1400 }
+        }
+    }
+
     // His paper, from the same choice a book uses, laid over the page as a filter: the file itself
     // is never touched, and «نهار» hands back no filter at all so a plain page stays a plain page.
     val paperPage = prefs.paperPage()
@@ -337,6 +356,11 @@ fun PdfReaderScreen(
         val stroke = live ?: return
         live = null
         if (stroke.points.isEmpty()) return
+        if (tool == EditTool.Laser) {
+            // A laser leaves nothing: it burns for a moment and goes.
+            laser = laser + (System.currentTimeMillis() to stroke)
+            return
+        }
         val points = if (straightenOn) straighten(stroke.points) else stroke.points
         keepUndo()
         val current = layersOf(page)
@@ -348,6 +372,60 @@ fun PdfReaderScreen(
         }
         withLayers(page, layers)
         strokeSeq += 1
+    }
+
+    /** How tall the words in a box are, as a share of the page's height. */
+    fun textHeight(): Float = 0.018f + inkSize * 0.05f
+
+    /** Tapping with the pen away from the page: a box opens where he tapped, or one he tapped on. */
+    fun placeText(at: Offset) {
+        val spot = onPage(at) ?: return
+        val existing = layersOf(page).flatMap { it.texts }.firstOrNull { box ->
+            spot.x >= box.x - 0.02f && spot.y >= box.y - 0.02f && spot.y <= box.y + box.size * 2.4f
+        }
+        if (existing != null) {
+            textSet = TextSet(existing.bold, existing.italic, existing.underline, existing.align)
+            openText = existing.id
+            return
+        }
+        keepUndo()
+        val id = System.currentTimeMillis()
+        val fresh = InkText(
+            id = id,
+            x = spot.x.coerceIn(0f, 0.8f),
+            y = spot.y.coerceIn(0f, 0.9f),
+            text = "",
+            size = textHeight(),
+            colour = inkColour,
+            bold = textSet.bold,
+            italic = textSet.italic,
+            underline = textSet.underline,
+            align = textSet.align,
+        )
+        val target = layersOf(page).firstOrNull { it.id == layerId }?.id
+            ?: layersOf(page).firstOrNull()?.id
+            ?: FIRST_LAYER
+        withLayers(
+            page,
+            layersOf(page).map { layer ->
+                if (layer.id == target) layer.copy(texts = layer.texts + fresh) else layer
+            },
+        )
+        openText = id
+    }
+
+    /** The words he types, and the way he set them, put back into the record of the page. */
+    fun changeText(id: Long, change: (InkText) -> InkText) {
+        withLayers(
+            page,
+            layersOf(page).map { layer ->
+                if (layer.texts.any { it.id == id }) {
+                    layer.copy(texts = layer.texts.map { if (it.id == id) change(it) else it })
+                } else {
+                    layer
+                }
+            },
+        )
     }
 
     /** The thickness a stroke is drawn at, as a share of the page's width. */
@@ -444,7 +522,7 @@ fun PdfReaderScreen(
             // accident when he means only to look.
             .pointerInput(pages, rtl, scrolling) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     var pinching = false
                     var travelled = Offset.Zero
                     var taken = false
@@ -464,7 +542,9 @@ fun PdfReaderScreen(
                             event.changes.forEach { it.consume() }
                         } else if (!pinching) {
                             val change = pressed.first()
-                            if (editing) {
+                            if (editing && tool == EditTool.Text) {
+                                // A tap with the text tool opens a box; nothing is drawn.
+                            } else if (editing) {
                                 // A finger on the page writes; two fingers still bring it closer.
                                 when (tool) {
                                     EditTool.Eraser -> eraseAt(change.position)
@@ -500,7 +580,15 @@ fun PdfReaderScreen(
                             }
                         }
                     }
-                    if (editing) finishStroke()
+                    if (editing) {
+                        if (tool == EditTool.Text) {
+                            if (!pinching && travelled.getDistance() < viewConfiguration.touchSlop) {
+                                placeText(down.position)
+                            }
+                        } else {
+                            finishStroke()
+                        }
+                    }
                     if (!pinching && !taken) {
                         val slop = viewConfiguration.touchSlop
                         val sideways =
@@ -591,6 +679,28 @@ fun PdfReaderScreen(
                                 }
                             }
                             live?.let { drawInkStroke(it, size.width, size.height) }
+                            val now = laserNow
+                            laser.forEach { (at, stroke) ->
+                                val life = 1f - (now - at) / 1400f
+                                if (life > 0f) {
+                                    val faded = (stroke.colour and 0x00FFFFFF) or
+                                        ((life.coerceIn(0f, 1f) * 255).toInt() shl 24)
+                                    drawInkStroke(stroke.copy(colour = faded), size.width, size.height)
+                                }
+                            }
+                        }
+                        layersOf(page).forEach { layer ->
+                            if (layer.visible) {
+                                layer.texts.forEach { box ->
+                                    TextOnPage(
+                                        box = box,
+                                        pageWidth = fitted.x,
+                                        pageHeight = fitted.y,
+                                        open = box.id == openText,
+                                        onText = { typed -> changeText(box.id) { it.copy(text = typed) } },
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {
@@ -690,9 +800,15 @@ fun PdfReaderScreen(
                         nib = nib,
                         onNib = { nib = it },
                         colour = inkColour,
-                        onColour = { inkColour = it },
+                        onColour = { picked ->
+                            inkColour = picked
+                            openText?.let { id -> changeText(id) { it.copy(colour = picked) } }
+                        },
                         size = inkSize,
-                        onSize = { inkSize = it },
+                        onSize = { value ->
+                            inkSize = value
+                            openText?.let { id -> changeText(id) { it.copy(size = textHeight()) } }
+                        },
                         straighten = straightenOn,
                         onStraighten = { straightenOn = it },
                         strokeEraser = strokeEraser,
@@ -714,7 +830,24 @@ fun PdfReaderScreen(
                             }
                         },
                         onLayers = { layersOpen = true },
-                        onDone = { editing = false },
+                        onDone = {
+                            editing = false
+                            openText = null
+                        },
+                        textSet = textSet,
+                        onTextSet = { updated ->
+                            textSet = updated
+                            openText?.let { id ->
+                                changeText(id) {
+                                    it.copy(
+                                        bold = updated.bold,
+                                        italic = updated.italic,
+                                        underline = updated.underline,
+                                        align = updated.align,
+                                    )
+                                }
+                            }
+                        },
                     )
                 }
             } else {
@@ -859,6 +992,52 @@ fun PdfReaderScreen(
                 }
             }
         }
+    }
+}
+
+/** A box of typed words, sitting on the page at the place he put it and moving with it. */
+@Composable
+private fun TextOnPage(
+    box: InkText,
+    pageWidth: Float,
+    pageHeight: Float,
+    open: Boolean,
+    onText: (String) -> Unit,
+) {
+    if (pageWidth <= 0f || pageHeight <= 0f) return
+    val density = LocalDensity.current
+    val style = androidx.compose.ui.text.TextStyle(
+        color = Color(box.colour),
+        fontSize = with(density) { (box.size * pageHeight).toSp() },
+        fontWeight = if (box.bold) FontWeight.Bold else FontWeight.Normal,
+        fontStyle = if (box.italic) FontStyle.Italic else FontStyle.Normal,
+        textDecoration = if (box.underline) TextDecoration.Underline else null,
+        textAlign = when (box.align) {
+            1 -> androidx.compose.ui.text.style.TextAlign.Center
+            2 -> androidx.compose.ui.text.style.TextAlign.End
+            else -> androidx.compose.ui.text.style.TextAlign.Start
+        },
+    )
+    val x = with(density) { (box.x * pageWidth).toDp() }
+    val y = with(density) { (box.y * pageHeight).toDp() }
+    val wide = with(density) { (pageWidth * 0.86f).toDp() }
+    val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(open) {
+        if (open) runCatching { focus.requestFocus() }
+    }
+    if (open) {
+        androidx.compose.foundation.text.BasicTextField(
+            value = box.text,
+            onValueChange = onText,
+            textStyle = style,
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(box.colour)),
+            modifier = Modifier
+                .offset(x = x, y = y)
+                .width(wide)
+                .focusRequester(focus),
+        )
+    } else if (box.text.isNotEmpty()) {
+        Text(box.text, style = style, modifier = Modifier.offset(x = x, y = y).width(wide))
     }
 }
 
