@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -73,11 +77,13 @@ private data class Rejected(val name: String, val reason: String)
 @Composable
 fun LibraryScreen(
     library: Library,
+    prefs: ReaderPrefs,
     onOpen: (String) -> Unit,
     onMenu: () -> Unit,
     outsideFailure: String? = null,
     onDismissOutsideFailure: () -> Unit = {},
 ) {
+    val listView = prefs.libraryView == "list"
     val scope = rememberCoroutineScope()
     // «يُقرأ» lists what he opened, not what he imported: importing is not reading.
     val books by library.started.collectAsState(initial = emptyList())
@@ -130,6 +136,30 @@ fun LibraryScreen(
                 onMenu = onMenu,
                 title = "يُقرأ",
                 onAdd = { picker.launch(arrayOf("*/*")) },
+                // The way between the two views sits beside the add button, and the choice is kept
+                // in the app's own settings, so it is the same view the next time he opens it.
+                trailing = {
+                    Box(
+                        Modifier
+                            .size(38.dp)
+                            .background(CreamDeep, CircleShape)
+                            .clickable {
+                                prefs.chooseLibraryView(if (listView) "grid" else "list")
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (listView) Icons.Filled.GridView else Icons.Filled.ViewList,
+                            contentDescription = if (listView) {
+                                "عرض كتابين في الصف"
+                            } else {
+                                "عرض صفًّا لكل كتاب"
+                            },
+                            tint = Charcoal,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
             )
         } else {
             // While he is choosing, the bar carries the choice: how many, all of them, the action
@@ -253,6 +283,37 @@ fun LibraryScreen(
                     )
                 }
             }
+        } else if (listView) {
+            // One book a row, with what the book says about itself beside it.
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (continueReading != null) {
+                    item { ContinueCard(continueReading!!, onOpen) }
+                }
+                listItems(books, key = { it.id }) { book ->
+                    BookRow(
+                        book = book,
+                        selected = book.id in selection,
+                        onOpen = {
+                            if (selection.isEmpty()) {
+                                onOpen(book.id)
+                            } else {
+                                selection = if (book.id in selection) {
+                                    selection - book.id
+                                } else {
+                                    selection + book.id
+                                }
+                            }
+                        },
+                        onLongPress = {
+                            if (selection.isEmpty()) selection = setOf(book.id) else menuFor = book
+                        },
+                    )
+                }
+            }
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
@@ -303,6 +364,7 @@ internal fun TopBar(
     title: String,
     onAdd: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         Modifier
@@ -359,6 +421,10 @@ internal fun TopBar(
                     modifier = Modifier.size(20.dp),
                 )
             }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(6.dp))
+            trailing()
         }
     }
 }
@@ -450,6 +516,105 @@ private fun ContinueCard(book: Book, onOpen: (String) -> Unit) {
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+/**
+ * One book as a row: its cover small at the side, and beside it the book's own facts — the title,
+ * the author, how far he has read, where he stopped, and what the file is.
+ */
+@Composable
+private fun BookRow(
+    book: Book,
+    selected: Boolean,
+    onOpen: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val percent = (book.fraction.coerceIn(0f, 1f) * 100f).toInt()
+    val where = when {
+        book.finished -> "تمّ"
+        book.totalPages > 0 -> "الصفحة ${(book.page + 1).coerceAtMost(book.totalPages)} من ${book.totalPages}"
+        book.fraction > 0f -> "$percent٪"
+        else -> "في أوّله"
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                if (selected) Terracotta.copy(alpha = 0.16f) else CreamDeep.copy(alpha = 0.38f),
+                RoundedCornerShape(14.dp),
+            )
+            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            Cover(
+                path = book.coverFile,
+                title = book.title,
+                author = book.author,
+                modifier = Modifier
+                    .width(58.dp)
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+            if (selected) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(Terracotta.copy(alpha = 0.28f), RoundedCornerShape(8.dp)),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                book.title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = Charcoal,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (book.author.isNotEmpty()) {
+                Text(
+                    book.author,
+                    fontSize = 12.sp,
+                    color = Soft,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(7.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(CreamDeep, RoundedCornerShape(2.dp)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(book.fraction.coerceIn(0f, 1f))
+                        .height(4.dp)
+                        .background(Terracotta, RoundedCornerShape(2.dp)),
+                )
+            }
+            Spacer(Modifier.height(5.dp))
+            Text(
+                listOf(where, "$percent٪", book.format).filter { it.isNotBlank() }.joinToString(" · "),
+                fontSize = 11.sp,
+                color = Soft,
+            )
+        }
+        if (book.favorite) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                Icons.Filled.Star,
+                contentDescription = "في المفضلة",
+                tint = Terracotta,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
 @Composable
 internal fun BookCell(
     book: Book,

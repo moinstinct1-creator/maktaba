@@ -283,6 +283,7 @@ private fun App(
                     }
                     current == null || current.home -> LibraryScreen(
                         library = library,
+                        prefs = prefs,
                         onOpen = { openBook = it },
                         onMenu = openDrawer,
                         outsideFailure = handedFailure,

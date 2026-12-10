@@ -127,6 +127,15 @@ class ReaderPrefs(context: Context) {
     var shownLatin by mutableStateOf(storedShown("shownLatin", DEFAULT_LATIN))
         private set
 
+    /** How the library shows itself: two books a row, or one a row with the book's details. */
+    var libraryView by mutableStateOf(prefs.getString("libraryView", "grid") ?: "grid")
+        private set
+
+    fun chooseLibraryView(value: String) {
+        libraryView = value
+        prefs.edit().putString("libraryView", value).apply()
+    }
+
     fun shownFor(script: FontScript): List<String> =
         if (script == FontScript.ARABIC) shownArabic else shownLatin
 
