@@ -21,27 +21,27 @@ class ReaderPrefs(context: Context) {
     var bookStyles by mutableStateOf(prefs.getBoolean("bookStyles", false))
         private set
 
-    fun setTheme(value: String) {
+    fun chooseTheme(value: String) {
         theme = value
         prefs.edit().putString("theme", value).apply()
     }
 
-    fun setFontSize(value: Int) {
+    fun chooseFontSize(value: Int) {
         fontSize = value.coerceIn(14, 34)
         prefs.edit().putInt("fontSize", fontSize).apply()
     }
 
-    fun setLineHeight(value: Float) {
+    fun chooseLineHeight(value: Float) {
         lineHeight = value.coerceIn(1.6f, 2.6f)
         prefs.edit().putFloat("lineHeight", lineHeight).apply()
     }
 
-    fun setDirection(value: String) {
+    fun chooseDirection(value: String) {
         direction = value
         prefs.edit().putString("direction", value).apply()
     }
 
-    fun setBookStyles(value: Boolean) {
+    fun chooseBookStyles(value: Boolean) {
         bookStyles = value
         prefs.edit().putBoolean("bookStyles", value).apply()
     }

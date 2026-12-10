@@ -343,26 +343,26 @@ private fun SettingsSheet(session: ReaderSession, prefs: ReaderPrefs, onClose: (
                 label = "الوضع",
                 options = listOf("day" to "نهاري", "sepia" to "سيبيا", "night" to "ليلي"),
                 selected = prefs.theme,
-                onSelect = { prefs.setTheme(it); session.applyPrefs() },
+                onSelect = { prefs.chooseTheme(it); session.applyPrefs() },
             )
             ChoiceRow(
                 label = "اتجاه التقليب",
                 options = listOf("auto" to "تلقائي", "rtl" to "عربي", "ltr" to "إنجليزي"),
                 selected = prefs.direction,
-                onSelect = { prefs.setDirection(it); session.applyPrefs() },
+                onSelect = { prefs.chooseDirection(it); session.applyPrefs() },
             )
             ChoiceRow(
                 label = "أنماط الكتاب",
                 options = listOf("off" to "مقفولة", "on" to "مفتوحة"),
                 selected = if (prefs.bookStyles) "on" else "off",
-                onSelect = { prefs.setBookStyles(it == "on"); session.applyPrefs() },
+                onSelect = { prefs.chooseBookStyles(it == "on"); session.applyPrefs() },
             )
 
             Spacer(Modifier.height(10.dp))
             Text("حجم الخط: ${prefs.fontSize}", style = MaterialTheme.typography.labelMedium, color = Muted)
             Slider(
                 value = prefs.fontSize.toFloat(),
-                onValueChange = { prefs.setFontSize(it.roundToInt()) },
+                onValueChange = { prefs.chooseFontSize(it.roundToInt()) },
                 onValueChangeFinished = { session.applyPrefs() },
                 valueRange = 14f..34f,
                 steps = 19,
@@ -374,7 +374,7 @@ private fun SettingsSheet(session: ReaderSession, prefs: ReaderPrefs, onClose: (
             )
             Slider(
                 value = prefs.lineHeight,
-                onValueChange = { prefs.setLineHeight(it) },
+                onValueChange = { prefs.chooseLineHeight(it) },
                 onValueChangeFinished = { session.applyPrefs() },
                 valueRange = 1.6f..2.6f,
                 steps = 9,

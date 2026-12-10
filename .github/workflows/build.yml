@@ -88,7 +88,24 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$VERSION"
-          notes="Signed arm64 build of المكتبة $VERSION."
-          gh release create "$tag" "dist/maktaba-$VERSION-arm64.apk" \
-            --title "المكتبة $VERSION" --notes "$notes" --clobber \
-            || gh release upload "$tag" "dist/maktaba-$VERSION-arm64.apk" --clobber
+          asset="dist/maktaba-$VERSION-arm64.apk"
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          auth="Authorization: Bearer $GH_TOKEN"
+          code=$(curl -s -o /tmp/release.json -w '%{http_code}' -H "$auth" "$api/releases/tags/$tag")
+          if [ "$code" != "200" ]; then
+            curl -sS -X POST -H "$auth" -H "Content-Type: application/json" \
+              -d "{\"tag_name\":\"$tag\",\"name\":\"المكتبة $VERSION\",\"body\":\"Signed arm64 build of المكتبة $VERSION.\"}" \
+              "$api/releases" > /tmp/release.json
+          fi
+          release_id=$(jq -r '.id' /tmp/release.json)
+          existing=$(curl -sS -H "$auth" "$api/releases/$release_id/assets" \
+            | jq -r '.[] | select(.name=="maktaba-'"$VERSION"'-arm64.apk") | .id')
+          for asset_id in $existing; do
+            curl -sS -X DELETE -H "$auth" "$api/releases/assets/$asset_id"
+          done
+          curl -sS -X POST -H "$auth" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary @"$asset" \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/$release_id/assets?name=maktaba-$VERSION-arm64.apk" \
+            | jq -r '"asset: \(.name) \(.size) bytes"'
+          echo "https://github.com/${GITHUB_REPOSITORY}/releases/download/$tag/maktaba-$VERSION-arm64.apk"
