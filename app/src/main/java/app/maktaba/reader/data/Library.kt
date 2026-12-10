@@ -33,7 +33,13 @@ class Library(private val context: Context) {
     private companion object {
         /** A folder of books is not a disk image: these stop a runaway tree without hurting him. */
         /** Formats the library knows of and cannot open yet: listed, marked, and said plainly. */
-        val UNREADABLE = setOf("mobi", "azw", "azw3", "txt", "djvu", "lit")
+        val UNREADABLE = setOf("djvu", "lit")
+
+        /**
+         * The formats that only read after being turned into an EPUB. His own file is never
+         * written to: the book he gets is built beside it.
+         */
+        val CONVERTED = setOf("fb2", "cbz", "cbr", "docx", "txt", "mobi", "azw", "azw3")
         const val MAX_DEPTH = 12
         const val MAX_FILES = 2000
     }
@@ -66,8 +72,35 @@ class Library(private val context: Context) {
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** The file to read: his own, materialised for the reading and then dropped. */
+    /** The extension the book came in with, before it was turned into an EPUB. */
+    private fun sourceExtension(book: Book): String =
+        (book.relativePath ?: book.originalName ?: book.fileName)
+            .substringAfterLast('.', "").lowercase()
+
+    /** True when the book only reads after it has been turned into an EPUB first. */
+    private fun needsConversion(book: Book): Boolean = sourceExtension(book) in CONVERTED
+
+    /** The books whose files are in hand, so a release by id alone can still let the copy go. */
+    private val openedBooks = java.util.concurrent.ConcurrentHashMap<String, Book>()
+
     fun bookFile(book: Book): File {
-        val uri = book.sourceUri ?: return File(booksDir, book.fileName)
+        openedBooks[book.id] = book
+        val own = File(booksDir, book.fileName)
+        val uri = book.sourceUri ?: return own
+        // A book from his folder that has to be turned into an EPUB before it can be read. The copy
+        // is made when he opens it and dropped when he leaves, so a folder costs him the space once,
+        // not twice, and his own file is never written to.
+        if (needsConversion(book)) {
+            if (own.length() == 0L) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(Uri.parse(uri))
+                        ?.use { it.readBytes() }
+                        ?: return own
+                    convertInto(bytes, own, sourceExtension(book), book.title)
+                }.onFailure { own.delete() }
+            }
+            return own
+        }
         val name = book.fileName.ifBlank { book.relativePath?.substringAfterLast('/') ?: "book" }
         val target = File(openDir, "${book.id}-$name")
         if (target.length() > 0L) return target
@@ -79,14 +112,32 @@ class Library(private val context: Context) {
         return target
     }
 
-    /** Called when he leaves a book: the copy made for reading goes, and the space with it. */
-    fun releaseFile(bookId: String) {
+    private fun dropOpenCopies(bookId: String) {
         runCatching {
             openDir.listFiles()?.filter { it.name.startsWith("$bookId-") }?.forEach { it.delete() }
         }
     }
 
-    fun releaseFile(book: Book) = releaseFile(book.id)
+    /**
+     * Called when he leaves a book: the copy made for reading goes, and the space with it. A book
+     * from his folder that had to be converted goes entirely: his own file is still in the folder,
+     * untouched, and the EPUB is built again the next time he opens the book.
+     */
+    fun releaseFile(book: Book) {
+        dropOpenCopies(book.id)
+        openedBooks.remove(book.id)
+        runCatching {
+            if (book.sourceUri != null && needsConversion(book)) {
+                File(booksDir, book.fileName).delete()
+            }
+        }
+    }
+
+    /** For a caller that holds only the id: the book it opened is remembered, so its copy goes too. */
+    fun releaseFile(bookId: String) {
+        val known = openedBooks.remove(bookId)
+        if (known != null) releaseFile(known) else dropOpenCopies(bookId)
+    }
 
     /**
      * A small rolling log of what the reader did, so a book that will not open can be
@@ -161,6 +212,7 @@ class Library(private val context: Context) {
             val outcome = when {
                 ext in UNREADABLE -> recordUnsupported(uri, folder.id, path)
                 ext == "epub" || ext == "pdf" -> recordInPlace(uri, folder.id, path)
+                ext in CONVERTED -> recordConverted(uri, folder.id, path)
                 else -> importFile(uri, folder.id, path)
             }
             outcome.fold(
@@ -207,6 +259,38 @@ class Library(private val context: Context) {
      * he left it and the app can say plainly why it will not open, instead of the file disappearing
      * from a folder he knows is full of books.
      */
+    /**
+     * A book from his folder that has to be turned into an EPUB before it can be read. Nothing is
+     * built yet: the copy is made the moment he opens the book and dropped the moment he leaves, so
+     * a folder of Word documents costs him nothing until he actually reads one of them.
+     */
+    private suspend fun recordConverted(uri: Uri, folderId: String, path: String): Result<Book> =
+        withContext(Dispatchers.IO) {
+            val name = path.substringAfterLast('/')
+            val ext = name.substringAfterLast('.', "").lowercase()
+            val id = UUID.randomUUID().toString()
+            val book = Book(
+                id = id,
+                title = name.substringBeforeLast('.').ifBlank { "بلا عنوان" },
+                author = "",
+                fileName = "$id.epub",
+                coverFile = null,
+                addedAt = System.currentTimeMillis(),
+                lastOpenedAt = 0L,
+                cfi = null,
+                fraction = 0f,
+                page = 0,
+                totalPages = 0,
+                folderId = folderId,
+                relativePath = path,
+                originalName = name,
+                format = ext.uppercase(),
+                sourceUri = uri.toString(),
+            )
+            db.books().put(book)
+            Result.success(book)
+        }
+
     private suspend fun recordUnsupported(uri: Uri, folderId: String, path: String): Result<Book> =
         withContext(Dispatchers.IO) {
             val name = path.substringAfterLast('/')
@@ -273,6 +357,8 @@ class Library(private val context: Context) {
                     name.endsWith(".epub", true) || name.endsWith(".fb2", true) ||
                     name.endsWith(".cbz", true) || name.endsWith(".cbr", true) ||
                     name.endsWith(".pdf", true) || name.endsWith(".docx", true) ||
+                    name.endsWith(".txt", true) || name.endsWith(".mobi", true) ||
+                    name.endsWith(".azw", true) || name.endsWith(".azw3", true) ||
                     // Formats the library cannot open yet. They are listed rather than dropped, so
                     // a book he can see in his folder does not simply vanish from the app.
                     UNREADABLE.any { name.endsWith(".$it", true) }
@@ -301,50 +387,32 @@ class Library(private val context: Context) {
             // The library reads EPUB. A book in another format is turned into one here, so the
             // reader never has to know it came from anywhere else.
             val ext = displayName(uri).substringAfterLast('.', "").lowercase()
+            // A book that came from his folder needs no copy of its own: the original is right
+            // there, and a copy would be the same bytes twice on his phone.
+            val inFolder = folderId != null && relativePath != null
+            val bareName = displayName(uri).substringBeforeLast('.')
             // The file he picked, kept beside the book when the book had to be turned into
             // something else to be read.
             var keptOriginal: String? = null
-            if (ext == "fb2" || ext == "cbz" || ext == "cbr") {
+            // What the file was, kept for «التفاصيل»; the file itself is an EPUB by the time it is
+            // read, whichever of these it came in as.
+            var formatLabel = "EPUB"
+            if (ext in CONVERTED) {
                 val source = file.readBytes()
-                val converted = when (ext) {
-                    "fb2" -> if (app.maktaba.reader.convert.Fb2ToEpub.isFb2(source)) {
-                        app.maktaba.reader.convert.Fb2ToEpub.convert(source)
-                    } else {
-                        null
-                    }
-                    "cbz" -> app.maktaba.reader.convert.CbzToEpub.convert(source)
-                    else -> app.maktaba.reader.convert.CbrToEpub.convert(source)
-                }
-                if (converted == null) {
+                val refusal = convertInto(source, file, ext, bareName)
+                if (refusal != null) {
                     file.delete()
-                    val why = when (ext) {
-                        "fb2" -> "ملف FB2 تالف أو غير مكتمل، فلم يُضَف."
-                        "cbz" -> "ملف CBZ لا يحوي صفحات صورة، فلم يُضَف."
-                        else -> "ملف CBR تالف أو مقفل، فلم يُضَف."
-                    }
-                    return@withContext Result.failure(ImportError(why))
+                    return@withContext Result.failure(ImportError(refusal))
                 }
-                file.writeBytes(converted)
-            }
-
-            // A DOCX is turned into an EPUB that keeps its shape: its chapters, its paragraphs and
-            // its pictures. Its look is not carried, because an EPUB lets the reader choose the
-            // face and the size; the screen says so when it is added.
-            if (ext == "docx") {
-                val source = file.readBytes()
-                val converted = app.maktaba.reader.convert.DocxToEpub
-                    .toEpubBytes(source, displayName(uri))
-                if (converted == null) {
-                    file.delete()
-                    return@withContext Result.failure(ImportError("ملف DOCX لا يحوي نصًّا، فلم يُضَف."))
-                }
+                formatLabel = ext.uppercase()
                 // His document is kept exactly as it came, so nothing is lost even if the shape the
                 // converter built leaves something out. It sits beside the EPUB, same folder.
-                val kept = File(booksDir, "$id.docx")
-                runCatching { kept.writeBytes(source) }
-                    .onSuccess { keptOriginal = kept.name }
-                    .onFailure { kept.delete() }
-                file.writeBytes(converted)
+                if (!inFolder) {
+                    val kept = File(booksDir, "$id.$ext")
+                    runCatching { kept.writeBytes(source) }
+                        .onSuccess { keptOriginal = kept.name }
+                        .onFailure { kept.delete() }
+                }
             }
 
             // A PDF is not turned into anything: it is kept as it is and read page by page.
@@ -426,6 +494,8 @@ class Library(private val context: Context) {
                 description = meta.description,
                 originalName = displayName(uri),
                 originalFile = keptOriginal,
+                format = formatLabel,
+                sourceUri = if (inFolder) uri.toString() else null,
             )
             db.books().put(book)
             Result.success(book)
@@ -443,6 +513,42 @@ class Library(private val context: Context) {
      * costs only that. Returns null when the page cannot be drawn, and the book keeps the cover the
      * app makes for itself.
      */
+    /**
+     * One file in, an EPUB at [dest] out, for every format the library reads by converting. Returns
+     * the reason, in his words, when the file cannot be read, and null when it was.
+     */
+    private fun convertInto(bytes: ByteArray, dest: File, ext: String, title: String): String? {
+        val converted: ByteArray? = when (ext) {
+            "fb2" -> if (app.maktaba.reader.convert.Fb2ToEpub.isFb2(bytes)) {
+                app.maktaba.reader.convert.Fb2ToEpub.convert(bytes)
+            } else {
+                null
+            }
+            "cbz" -> app.maktaba.reader.convert.CbzToEpub.convert(bytes)
+            "cbr" -> app.maktaba.reader.convert.CbrToEpub.convert(bytes)
+            "docx" -> app.maktaba.reader.convert.DocxToEpub.toEpubBytes(bytes, title)
+            "txt" -> app.maktaba.reader.convert.TxtToEpub.convert(bytes, title)
+            "mobi", "azw", "azw3" ->
+                when (val outcome = app.maktaba.reader.convert.MobiToEpub.convert(bytes, title)) {
+                    is app.maktaba.reader.convert.MobiToEpub.Result.Book -> outcome.epub
+                    is app.maktaba.reader.convert.MobiToEpub.Result.Refused -> return outcome.reason
+                }
+            else -> return "صيغة هذا الملف غير معروفة، فلم يُضَف."
+        }
+        if (converted == null) {
+            return when (ext) {
+                "fb2" -> "ملف FB2 تالف أو غير مكتمل، فلم يُضَف."
+                "cbz" -> "ملف CBZ لا يحوي صفحات صورة، فلم يُضَف."
+                "cbr" -> "ملف CBR تالف أو مقفل، فلم يُضَف."
+                "docx" -> "ملف DOCX لا يحوي نصًّا، فلم يُضَف."
+                "txt" -> "ملف نصّي فارغ، فلم يُضَف."
+                else -> "ملف هذا الكتاب تالف أو غير مكتمل، فلم يُضَف."
+            }
+        }
+        dest.writeBytes(converted)
+        return null
+    }
+
     private fun pdfCover(pdf: File, target: File): File? = runCatching {
         android.os.ParcelFileDescriptor.open(
             pdf,
@@ -505,7 +611,10 @@ class Library(private val context: Context) {
      */
     suspend fun freeRedundantCopies(): Long = withContext(Dispatchers.IO) {
         var freed = 0L
-        val books = db.books().every().filter { it.folderId != null && it.sourceUri == null }
+        // Two kinds of dead weight in one pass: the copy an older build made of a book that lives in
+        // his folder, and the EPUB an older build built from a Word, FB2 or comic file and then kept
+        // for good. A converted book is built again from his own file when he next opens it.
+        val books = db.books().every().filter { it.folderId != null && it.relativePath != null }
         if (books.isEmpty()) return@withContext 0L
         val byFolder = HashMap<String, Map<String, Uri>>()
         for (book in books) {
@@ -523,11 +632,22 @@ class Library(private val context: Context) {
                 context.contentResolver.openInputStream(uri)?.use { it.read() } != null
             }.getOrDefault(false)
             if (!readable) continue
-            val privateCopy = File(booksDir, book.fileName)
-            val size = privateCopy.length()
-            if (privateCopy.delete()) freed += size
-            book.originalFile?.let { kept -> File(booksDir, kept).let { if (it.delete()) freed += it.length() } }
-            db.books().put(book.copy(sourceUri = uri.toString(), originalFile = null))
+            if (book.fileName.isNotBlank()) {
+                val privateCopy = File(booksDir, book.fileName)
+                val size = privateCopy.length()
+                if (privateCopy.delete()) freed += size
+            }
+            book.originalFile?.let { kept ->
+                File(booksDir, kept).let { if (it.delete()) freed += it.length() }
+            }
+            val converted = sourceExtension(book) in CONVERTED
+            db.books().put(
+                book.copy(
+                    sourceUri = uri.toString(),
+                    originalFile = null,
+                    format = if (converted) sourceExtension(book).uppercase() else book.format,
+                ),
+            )
         }
         freed
     }

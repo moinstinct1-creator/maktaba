@@ -183,7 +183,9 @@ fun ReadiumReaderScreen(
             return@LaunchedEffect
         }
         title = book.title
-        bookFile = library.bookFile(book)
+        // A book that has to be built from his own file is built off the main thread: a Word
+        // document or a comic can take a moment, and the screen must not wait for it.
+        bookFile = withContext(Dispatchers.IO) { library.bookFile(book) }
         try {
             stage = "يفتح الملف"
             withContext(Dispatchers.IO) {
