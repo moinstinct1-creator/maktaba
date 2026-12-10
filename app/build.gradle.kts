@@ -15,8 +15,8 @@ android {
         applicationId = "app.maktaba.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.3.15 beta"
+        versionCode = 31
+        versionName = "0.3.16 beta"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -94,6 +94,8 @@ dependencies {
     ksp("androidx.room:room-compiler:2.7.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // CBR: a comic in a RAR. Pure Java, so it costs a few hundred kilobytes, not a native library.
+    implementation("com.github.junrar:junrar:7.5.5")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.fragment:fragment-ktx:1.9.0")
     implementation("org.readium.kotlin-toolkit:readium-shared:3.4.0")

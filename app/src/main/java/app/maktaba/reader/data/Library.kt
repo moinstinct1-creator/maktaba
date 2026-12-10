@@ -170,7 +170,10 @@ class Library(private val context: Context) {
                 val mime = cursor.getString(2)
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                     walk(treeUri, id, "$prefix$name/", out, depth + 1)
-                } else if (name.endsWith(".epub", ignoreCase = true)) {
+                } else if (
+                    name.endsWith(".epub", true) || name.endsWith(".fb2", true) ||
+                    name.endsWith(".cbz", true) || name.endsWith(".cbr", true)
+                ) {
                     out += DocumentsContract.buildDocumentUriUsingTree(treeUri, id) to "$prefix$name"
                 }
             }
@@ -190,6 +193,32 @@ class Library(private val context: Context) {
             }
             input.use { source ->
                 file.outputStream().use { output -> source.copyTo(output) }
+            }
+
+            // The library reads EPUB. A book in another format is turned into one here, so the
+            // reader never has to know it came from anywhere else.
+            val ext = displayName(uri).substringAfterLast('.', "").lowercase()
+            if (ext == "fb2" || ext == "cbz" || ext == "cbr") {
+                val source = file.readBytes()
+                val converted = when (ext) {
+                    "fb2" -> if (app.maktaba.reader.convert.Fb2ToEpub.isFb2(source)) {
+                        app.maktaba.reader.convert.Fb2ToEpub.convert(source)
+                    } else {
+                        null
+                    }
+                    "cbz" -> app.maktaba.reader.convert.CbzToEpub.convert(source)
+                    else -> app.maktaba.reader.convert.CbrToEpub.convert(source)
+                }
+                if (converted == null) {
+                    file.delete()
+                    val why = when (ext) {
+                        "fb2" -> "ملف FB2 تالف أو غير مكتمل، فلم يُضَف."
+                        "cbz" -> "ملف CBZ لا يحوي صفحات صورة، فلم يُضَف."
+                        else -> "ملف CBR تالف أو مقفل، فلم يُضَف."
+                    }
+                    return@withContext Result.failure(ImportError(why))
+                }
+                file.writeBytes(converted)
             }
 
             if (file.length() < 1024L) {
