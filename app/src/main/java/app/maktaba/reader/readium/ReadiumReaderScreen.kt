@@ -282,6 +282,24 @@ fun ReadiumReaderScreen(
         }
     }
 
+    // Where he stopped is written down as he reads and kept when he leaves, so the library shows his
+    // real percentage and the book opens where he left it. Nothing was written before this, so
+    // every EPUB read so far showed 0% and reopened at its first page.
+    var restored by remember(bookId) { mutableStateOf(false) }
+    LaunchedEffect(handle.ready) {
+        if (!handle.ready || restored) return@LaunchedEffect
+        restored = true
+        val stored = library.book(bookId)?.cfi ?: return@LaunchedEffect
+        val href = stored.substringBeforeLast('#', "")
+        val progression = stored.substringAfterLast('#', "").toDoubleOrNull()
+        if (href.isNotBlank() && progression != null) handle.goToHref(href, progression)
+    }
+    LaunchedEffect(handle.ready, handle.fraction, handle.href, handle.progression) {
+        if (!handle.ready || !restored) return@LaunchedEffect
+        val at = handle.href?.let { "$it#${handle.progression}" } ?: return@LaunchedEffect
+        library.saveProgress(bookId, at, handle.fraction, handle.position, handle.pages ?: 0)
+    }
+
     DisposableEffect(bookId) {
         onDispose {
             val window = rootView.context.findActivity()?.window
@@ -294,6 +312,14 @@ fun ReadiumReaderScreen(
 
     DisposableEffect(bookId) {
         onDispose {
+            // The place he was in is written on the way out as well, so closing the app straight
+            // after a page turn cannot lose it.
+            if (handle.ready) {
+                val at = handle.href?.let { "$it#${handle.progression}" }
+                if (at != null) scope.launch {
+                    library.saveProgress(bookId, at, handle.fraction, handle.position, handle.pages ?: 0)
+                }
+            }
             // «المقروء» fills itself: a book closed at its last page joins the list on its own.
             if (handle.fraction >= FINISHED_FRACTION) library.markFinished(bookId)
             activity?.supportFragmentManager?.findFragmentById(R.id.readium_host)?.let { fragment ->
