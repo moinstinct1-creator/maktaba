@@ -318,7 +318,7 @@ const startPlugins = () => {
     loadPlugins(state.plugins, pluginContext())
 }
 
-const open = async (url, cfi, prefsJson, pluginsJson) => {
+const open = async (url, cfi, prefsJson, pluginsJson, fraction) => {
     const stage = name => post('log', name)
     try {
         if (prefsJson) Object.assign(state.prefs, JSON.parse(prefsJson))
@@ -327,6 +327,7 @@ const open = async (url, cfi, prefsJson, pluginsJson) => {
         }
         state.url = url
         state.cfi = cfi || null
+        state.fraction = Number(fraction) || 0
         state.ready = false
         applyThemeToShell()
 
@@ -370,6 +371,12 @@ const open = async (url, cfi, prefsJson, pluginsJson) => {
         stage('view:init')
         sizeView()
         await view.init({ lastLocation: state.cfi })
+        // A position that carries no range is only the start of the section, and
+        // restoring it puts him at the top of the section instead of the page he
+        // left. The stored fraction of the book knows the page.
+        if (state.fraction > 0 && !/,/.test(state.cfi || '')) {
+            try { await view.goToFraction(state.fraction) } catch (e) { /* stay where it is */ }
+        }
         stage('view:inited')
 
         state.ready = true

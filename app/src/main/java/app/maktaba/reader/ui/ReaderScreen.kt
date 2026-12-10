@@ -3,9 +3,11 @@ package app.maktaba.reader.ui
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.os.Build
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -130,6 +132,20 @@ fun ReaderScreen(
                     displayZoomControls = false
                     mediaPlaybackRequiresUserGesture = true
                     textZoom = 100
+                }
+                // Algorithmic darkening rewrites the page's colours behind the
+                // app's back, and light text on a light background is exactly
+                // what it can produce. The reader draws its own themes.
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        web.settings.isAlgorithmicDarkeningAllowed = false
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        @Suppress("DEPRECATION")
+                        web.settings.forceDark = WebSettings.FORCE_DARK_OFF
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) web.setForceDarkAllowed(false)
+                } catch (e: Exception) {
+                    // an older WebView without these switches
                 }
                 web.setBackgroundColor(0xFFFBF7EE.toInt())
                 web.addJavascriptInterface(ReaderBridge(PluginStore(ctx), session.events), "Android")

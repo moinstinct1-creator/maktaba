@@ -280,6 +280,19 @@ class View {
         // Relative paths belong to the section, not to the reader's own page.
         for (const el of Array.from(this.#root.querySelectorAll('[src]')))
             el.setAttribute('src', new URL(el.getAttribute('src'), base).href)
+        // Maktaba: a line of text that belongs to the book's own page element,
+        // in the same tree the book's text lives in, so his phone can tell us
+        // which of the two trees it refuses to draw.
+        try {
+            const mark = document.createElement('div')
+            mark.textContent = 'اختبار من صفحة الكتاب — إن رأيت هذا السطر فالنص يُرسم هنا'
+            mark.setAttribute('style', 'all: initial; display: block; '
+                + 'font: 700 19px/1.5 sans-serif; color: #0B3FC9 !important; '
+                + 'background: #9BFF7A !important; border: 3px solid #0B3FC9; '
+                + 'padding: 4px 6px; margin: 0 0 10px 0; direction: rtl; '
+                + 'text-align: center;')
+            this.#root.prepend(mark)
+        } catch (e) { /* the test line is a luxury */ }
         for (const el of Array.from(this.#root.querySelectorAll('image')))
             el.setAttribute('href',
                 new URL(el.getAttribute('href') || el.getAttribute('xlink:href') || '', base).href)

@@ -3,10 +3,10 @@
 // here and handed on when the engine arrives. Losing an early request is a reader
 // that spins for twelve seconds and then says the book did not open.
 (function () {
-    window.MaktabaBoot = function (url, cfi, prefs, plugins) {
-        window.__mkBoot = [url, cfi, prefs, plugins];
+    window.MaktabaBoot = function (url, cfi, prefs, plugins, fraction) {
+        window.__mkBoot = [url, cfi, prefs, plugins, fraction];
         if (window.Reader && typeof window.Reader.open === 'function') {
-            window.Reader.open(url, cfi, prefs, plugins);
+            window.Reader.open(url, cfi, prefs, plugins, fraction);
         }
     };
 

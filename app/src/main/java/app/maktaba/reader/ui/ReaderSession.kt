@@ -185,7 +185,8 @@ class ReaderSession(
                 "${JSONObject.quote(url)}, " +
                 "${JSONObject.quote(cfi)}, " +
                 "${JSONObject.quote(prefs.json())}, " +
-                "${JSONObject.quote(pluginsJson)})"
+                "${JSONObject.quote(pluginsJson)}, " +
+                "${current.fraction})"
         )
     }
 

@@ -24,9 +24,27 @@
     width: 100%;
     height: 100%;
   }
+  /* A line of text that does not come from the book at all: it belongs to the
+     page the reader itself lives in. If this one shows and the one inside the
+     book does not, the book page is the problem, not the WebView. */
+  #mk-shell-test {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 2147483647;
+    pointer-events: none;
+    background: #FFE94A;
+    color: #C2185B;
+    border-top: 3px solid #C2185B;
+    font: 700 19px/1.5 sans-serif;
+    text-align: center;
+    padding: 4px 6px;
+  }
 </style>
 </head>
 <body>
+<div id="mk-shell-test">اختبار من هيكل القارئ — إن رأيت هذا السطر فالنص يُرسم</div>
 <script type="module" src="reader.js"></script>
 <script src="boot.js"></script>
 </body>
