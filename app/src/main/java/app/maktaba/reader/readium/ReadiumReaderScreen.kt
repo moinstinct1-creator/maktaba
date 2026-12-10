@@ -1,0 +1,318 @@
+package app.maktaba.reader.readium
+
+import android.view.ViewGroup
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentContainerView
+import androidx.fragment.app.commit
+import app.maktaba.reader.R
+import app.maktaba.reader.data.Library
+import app.maktaba.reader.ui.ReaderPrefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.NumberFormat
+import java.util.Locale
+
+/**
+ * The reader screen, on the Readium navigator. Everything outside the page is ours: the bars,
+ * the table of contents, the settings. The page itself is Readium's.
+ */
+@Composable
+fun ReadiumReaderScreen(
+    bookId: String,
+    library: Library,
+    prefs: ReaderPrefs,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
+    val handle = remember(bookId) { ReadiumSession.handle(bookId) }
+    val scope = rememberCoroutineScope()
+
+    var title by remember { mutableStateOf("") }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var tocOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var bars by remember { mutableStateOf(true) }
+
+    LaunchedEffect(bookId) {
+        val book = library.book(bookId)
+        if (book == null) {
+            failure = "الكتاب غير موجود في المكتبة"
+            return@LaunchedEffect
+        }
+        title = book.title
+        try {
+            withContext(Dispatchers.IO) {
+                ReadiumSession.open(context, bookId, library.bookFile(book))
+            }
+        } catch (t: Throwable) {
+            failure = t.message ?: "تعذّر فتح الكتاب"
+        }
+    }
+
+    DisposableEffect(bookId) {
+        onDispose {
+            activity?.supportFragmentManager?.findFragmentById(R.id.readium_host)?.let { fragment ->
+                activity.supportFragmentManager.commit { remove(fragment) }
+            }
+            ReadiumSession.close(bookId)
+        }
+    }
+
+    val error = failure
+    Box(Modifier.fillMaxSize()) {
+        when {
+            error != null -> Failure(error, onClose)
+            !handle.ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        }
+
+        if (activity != null && error == null) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    FragmentContainerView(ctx).apply {
+                        id = R.id.readium_host
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    }
+                },
+                update = { view ->
+                    val manager = activity.supportFragmentManager
+                    if (handle.ready && manager.findFragmentById(R.id.readium_host) == null) {
+                        manager.commit {
+                            replace(R.id.readium_host, ReadiumReaderFragment.newInstance(bookId))
+                        }
+                    }
+                },
+            )
+        }
+
+        if (handle.ready && bars) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                    }
+                    Text(
+                        text = handle.chapter.ifBlank { title },
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { tocOpen = true }) {
+                        Icon(Icons.Filled.List, contentDescription = "الفهرس")
+                    }
+                    IconButton(onClick = { settingsOpen = true }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "الإعدادات")
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    IconButton(onClick = { handle.prev() }) {
+                        Icon(Icons.Filled.ChevronRight, contentDescription = "السابق")
+                    }
+                    Text(
+                        text = percent(handle.fraction),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    IconButton(onClick = { handle.next() }) {
+                        Icon(Icons.Filled.ChevronLeft, contentDescription = "التالي")
+                    }
+                }
+            }
+        }
+    }
+
+    if (tocOpen) {
+        Dialog(onDismissRequest = { tocOpen = false }) {
+            Surface(shape = MaterialTheme.shapes.large) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("الفهرس", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(Modifier.fillMaxWidth().height(420.dp)) {
+                        items(handle.toc) { entry ->
+                            Text(
+                                text = entry.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        handle.goTo(entry)
+                                        tocOpen = false
+                                    }
+                                    .padding(start = (entry.depth * 16).dp, top = 10.dp, bottom = 10.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (settingsOpen) {
+        Dialog(onDismissRequest = { settingsOpen = false }) {
+            Surface(shape = MaterialTheme.shapes.large) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("حجم الخط", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Slider(
+                        value = prefs.fontSize.toFloat(),
+                        onValueChange = { value ->
+                            prefs.chooseFontSize(value.toInt())
+                            handle.applyPreferences(prefs.toEpubPreferences())
+                        },
+                        valueRange = 14f..34f,
+                        steps = 19,
+                    )
+                    Text("تباعد الأسطر", style = MaterialTheme.typography.titleMedium)
+                    Slider(
+                        value = prefs.lineHeight,
+                        onValueChange = { value ->
+                            prefs.chooseLineHeight(value)
+                            handle.applyPreferences(prefs.toEpubPreferences())
+                        },
+                        valueRange = 1.6f..2.6f,
+                    )
+                    Text("الاتجاه", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("auto" to "تلقائي", "rtl" to "يمين", "ltr" to "يسار").forEach { (value, label) ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .clickable {
+                                        prefs.chooseDirection(value)
+                                        handle.applyPreferences(prefs.toEpubPreferences())
+                                    }
+                                    .background(
+                                        if (prefs.direction == value) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surface,
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("day" to "نهار", "sepia" to "سيبيا", "night" to "ليل").forEach { (value, label) ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .clickable {
+                                        prefs.chooseTheme(value)
+                                        handle.applyPreferences(prefs.toEpubPreferences())
+                                    }
+                                    .background(
+                                        if (prefs.theme == value) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surface,
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (prefs.bookStyles) "أنماط الكتاب: مفعّلة" else "أنماط الكتاب: متجاهلة",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.clickable {
+                                prefs.chooseBookStyles(!prefs.bookStyles)
+                                handle.applyPreferences(prefs.toEpubPreferences())
+                            },
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            text = "تم",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.clickable { settingsOpen = false }.padding(8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Failure(message: String, onClose: () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(message, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "رجوع",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.clickable(onClick = onClose).padding(8.dp),
+            )
+        }
+    }
+}
+
+private fun percent(fraction: Float): String {
+    val safe = fraction.coerceIn(0f, 1f)
+    return NumberFormat.getPercentInstance(Locale.US).format(safe.toDouble())
+}

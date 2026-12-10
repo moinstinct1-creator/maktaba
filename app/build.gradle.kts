@@ -9,7 +9,7 @@ plugins {
 
 android {
     namespace = "app.maktaba.reader"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "app.maktaba.reader"
@@ -46,6 +46,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -62,6 +63,19 @@ android {
 
 kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+configurations.configureEach {
+    // Readium 3.4.0 pulls AndroidX versions that demand AGP 9. This branch keeps the app on
+    // AGP 8.13, so pin the AndroidX generations the rest of the app is built against.
+    resolutionStrategy.eachDependency {
+        if (requested.group == "androidx.core" && requested.name in setOf("core", "core-ktx")) {
+            useVersion("1.16.0")
+        }
+        if (requested.group == "androidx.lifecycle" && requested.name.startsWith("lifecycle-")) {
+            useVersion("2.8.7")
+        }
+    }
 }
 
 dependencies {
@@ -81,4 +95,9 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.fragment:fragment-ktx:1.9.0")
+    implementation("org.readium.kotlin-toolkit:readium-shared:3.4.0")
+    implementation("org.readium.kotlin-toolkit:readium-streamer:3.4.0")
+    implementation("org.readium.kotlin-toolkit:readium-navigator:3.4.0")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

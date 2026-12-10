@@ -3,7 +3,6 @@ package app.maktaba.reader
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
@@ -12,16 +11,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.ui.LibraryScreen
 import app.maktaba.reader.ui.MaktabaTheme
 import app.maktaba.reader.ui.PluginsScreen
 import app.maktaba.reader.ui.ReaderPrefs
-import app.maktaba.reader.ui.ReaderScreen
+import app.maktaba.reader.readium.ReadiumReaderScreen
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private lateinit var library: Library
     private var handedBook by mutableStateOf<String?>(null)
@@ -93,7 +93,7 @@ private fun App(
     when {
         book != null -> {
             BackHandler { openBook = null }
-            ReaderScreen(book, library, prefs) { openBook = null }
+            ReadiumReaderScreen(book, library, prefs) { openBook = null }
         }
         showPlugins -> {
             BackHandler { showPlugins = false }
