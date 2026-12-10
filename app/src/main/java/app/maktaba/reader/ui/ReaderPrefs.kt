@@ -20,6 +20,8 @@ class ReaderPrefs(context: Context) {
         private set
     var bookStyles by mutableStateOf(prefs.getBoolean("bookStyles", false))
         private set
+    var renderMode by mutableStateOf(prefs.getString("renderMode", "hw") ?: "hw")
+        private set
 
     fun chooseTheme(value: String) {
         theme = value
@@ -44,6 +46,11 @@ class ReaderPrefs(context: Context) {
     fun chooseBookStyles(value: Boolean) {
         bookStyles = value
         prefs.edit().putBoolean("bookStyles", value).apply()
+    }
+
+    fun chooseRenderMode(value: String) {
+        renderMode = value
+        prefs.edit().putString("renderMode", value).apply()
     }
 
     fun json(): String = JSONObject()

@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -174,6 +176,7 @@ fun ReaderScreen(
                 web.onSwipe = { direction -> session.js("Reader.swipe($direction)") }
                 session.webView = web
                 session.onPageCreated()
+                session.applyRenderMode()
                 web.loadUrl("$BASE_URL/assets/reader.html")
                 web
             },
@@ -330,13 +333,19 @@ private fun BottomBar(session: ReaderSession, onSettings: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (session.total > 0) "${session.page} / ${session.total}" else "",
+                // Only when the two numbers agree; the engine sometimes reports a
+                // position where a page number belongs, and "6309 / 1" helps nobody.
+                if (session.total in 1..5000 && session.page in 1..session.total)
+                    "${session.page} / ${session.total}" else "",
                 style = MaterialTheme.typography.labelMedium,
                 color = Muted,
                 // Latin order: an RTL paragraph would render this as "249 / 1".
                 textDirection = TextDirection.Ltr,
             )
-            Spacer(Modifier.width(12.dp))
+            IconButton(onClick = { session.turnPage(next = false) }) {
+                Icon(Icons.Filled.ChevronLeft, contentDescription = "الصفحة اللي فاتت", tint = Ink)
+            }
+            Spacer(Modifier.width(4.dp))
             Box(Modifier.weight(1f)) {
                 ProgressBar(session.fraction, Modifier.fillMaxWidth())
             }
@@ -346,6 +355,9 @@ private fun BottomBar(session: ReaderSession, onSettings: () -> Unit) {
                 style = MaterialTheme.typography.labelMedium,
                 color = Muted,
             )
+            IconButton(onClick = { session.turnPage(next = true) }) {
+                Icon(Icons.Filled.ChevronRight, contentDescription = "الصفحة اللي جاية", tint = Ink)
+            }
             IconButton(onClick = onSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = "الإعدادات", tint = Ink)
             }
@@ -429,6 +441,12 @@ private fun SettingsSheet(session: ReaderSession, prefs: ReaderPrefs, onClose: (
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
                 modifier = Modifier.padding(bottom = 8.dp),
+            )
+            ChoiceRow(
+                label = "وضع الرسم",
+                options = listOf("hw" to "عادي", "sw" to "بديل"),
+                selected = prefs.renderMode,
+                onSelect = { prefs.chooseRenderMode(it); session.applyRenderMode() },
             )
             ChoiceRow(
                 label = "الوضع",

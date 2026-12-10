@@ -261,6 +261,25 @@ class ReaderSession(
         "?"
     }
 
+    /** Some phones run the page without ever painting it. Software drawing always paints. */
+    fun applyRenderMode() {
+        val web = webView ?: return
+        try {
+            web.setLayerType(
+                if (prefs.renderMode == "sw") WebView.LAYER_TYPE_SOFTWARE else WebView.LAYER_TYPE_HARDWARE,
+                null,
+            )
+            web.invalidate()
+        } catch (e: Exception) {
+            // the page is gone
+        }
+    }
+
+    /** A way through the book that does not depend on gestures at all. */
+    fun turnPage(next: Boolean) {
+        js(if (next) "Reader.next()" else "Reader.prev()")
+    }
+
     fun applyPrefs() {
         js("Reader.applyPrefs(${JSONObject.quote(prefs.json())})")
     }
