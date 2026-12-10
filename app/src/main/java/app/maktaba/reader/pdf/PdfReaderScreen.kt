@@ -75,7 +75,11 @@ import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.ui.Cream
 import app.maktaba.reader.ui.CreamDeep
 import app.maktaba.reader.ui.MaktabaPalette
-import app.maktaba.reader.ui.ProgressBar
+import app.maktaba.reader.ui.FullscreenEffect
+import app.maktaba.reader.ui.GoToPageDialog
+import app.maktaba.reader.ui.ProgressRuler
+import app.maktaba.reader.ui.ReaderBottomBar
+import app.maktaba.reader.ui.ReaderTopBar
 import app.maktaba.reader.ui.Soft
 import app.maktaba.reader.ui.Terracotta
 import app.maktaba.reader.ui.isRightToLeft
@@ -141,6 +145,7 @@ fun PdfReaderScreen(
     var failure by remember(loaded.id) { mutableStateOf<String?>(null) }
     var barsVisible by remember { mutableStateOf(!prefs.fullscreen) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var goToPageOpen by remember { mutableStateOf(false) }
 
     // «صفحات»: how close he has brought the page, and where he has moved it inside its edges.
     var zoom by remember { mutableStateOf(1f) }
@@ -172,29 +177,8 @@ fun PdfReaderScreen(
         }
     }
 
-    // The window itself, not only this screen: full screen means the system bars are gone and the
-    // page reaches every edge, and the ground behind it is the page's own tone.
-    val view = LocalView.current
-    val context = LocalContext.current
-    DisposableEffect(prefs.fullscreen) {
-        val window = (context as? Activity)?.window ?: (view.context as? Activity)?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        if (prefs.fullscreen) {
-            window?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
-            controller?.let {
-                it.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                it.hide(WindowInsetsCompat.Type.systemBars())
-            }
-        } else {
-            window?.let { WindowCompat.setDecorFitsSystemWindows(it, true) }
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            window?.let { WindowCompat.setDecorFitsSystemWindows(it, true) }
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-        }
-    }
+    // The window itself, not only this screen: the shared rule does the same here as in a book.
+    FullscreenEffect(prefs.fullscreen)
 
     fun turn(forward: Boolean) {
         val target = if (forward) (page + 1).coerceAtMost(pages - 1) else (page - 1).coerceAtLeast(0)
@@ -455,32 +439,11 @@ fun PdfReaderScreen(
         }
 
         if (barsVisible) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
-                color = Cream.copy(alpha = 0.97f),
-            ) {
-                // The arrow stands alone at one end; the gear and the lock are grouped at the
-                // other, with the title between them taking what is left and shortening itself
-                // rather than pushing either group off the bar.
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onClose) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "رجوع",
-                            tint = Charcoal,
-                        )
-                    }
-                    Text(
-                        text = loaded.title,
-                        fontSize = 15.sp,
-                        color = Charcoal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
-                    )
+            ReaderTopBar(
+                title = loaded.title,
+                onBack = onClose,
+                modifier = Modifier.align(Alignment.TopCenter),
+                actions = {
                     if (locked || zoom > 1f) {
                         Row(
                             Modifier
@@ -523,46 +486,40 @@ fun PdfReaderScreen(
                             tint = Charcoal,
                         )
                     }
-                }
-            }
+                },
+            )
 
-            // The same bar the book reader carries, in the same order: the page, the two ways to
-            // turn, the line of progress, the percentage.
-            Surface(
-                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
-                color = Cream.copy(alpha = 0.97f),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        if (pages > 0) "صفحة ${page + 1} من $pages" else "",
-                        fontSize = 12.sp,
-                        color = Soft,
-                    )
-                    IconButton(onClick = { if (rtl) turn(true) else turn(false) }) {
-                        Icon(Icons.Filled.ChevronLeft, contentDescription = "الصفحة السابقة", tint = Charcoal)
-                    }
-                    Spacer(Modifier.size(4.dp))
-                    Box(Modifier.weight(1f)) {
-                        ProgressBar(
-                            if (pages > 1) page.toFloat() / (pages - 1) else 0f,
-                            Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Spacer(Modifier.size(12.dp))
-                    Text(
-                        "${((if (pages > 1) page.toFloat() / (pages - 1) else 0f) * 100).roundToInt()}%",
-                        fontSize = 12.sp,
-                        color = Soft,
-                    )
-                    IconButton(onClick = { if (rtl) turn(false) else turn(true) }) {
-                        Icon(Icons.Filled.ChevronRight, contentDescription = "الصفحة التالية", tint = Charcoal)
-                    }
-                }
+            // The book reader's own bottom chrome, the same components and the same rule: the ruler
+            // he can take hold of, and the bar with the page and the way to another.
+            Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter)) {
+                ProgressRuler(
+                    fraction = if (pages > 1) page.toFloat() / (pages - 1) else 0f,
+                    big = true,
+                    onSeek = { where ->
+                        // The bead is his handle: he drags it and the document follows it.
+                        if (pages > 1) {
+                            page = (where * (pages - 1)).roundToInt().coerceIn(0, pages - 1)
+                        }
+                    },
+                )
+                ReaderBottomBar(
+                    position = page + 1,
+                    total = pages,
+                    fraction = if (pages > 1) page.toFloat() / (pages - 1) else 0f,
+                    rtl = rtl,
+                    onTurn = { forward -> turn(forward) },
+                    onGoToPage = { goToPageOpen = true },
+                )
             }
         }
+    }
+
+    if (goToPageOpen) {
+        GoToPageDialog(
+            pages = pages,
+            onGo = { wanted -> page = (wanted - 1).coerceIn(0, (pages - 1).coerceAtLeast(0)) },
+            onClose = { goToPageOpen = false },
+        )
     }
 
     if (settingsOpen) {
