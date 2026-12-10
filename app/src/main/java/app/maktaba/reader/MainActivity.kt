@@ -339,8 +339,7 @@ private fun BookRoute(
         "PDF" -> app.maktaba.reader.pdf.PdfReaderScreen(
             bookId = bookId,
             library = library,
-            rtl = app.maktaba.reader.ui.isRightToLeft(prefs.direction),
-            vertical = prefs.layoutMode == "scroll",
+            prefs = prefs,
             onClose = onClose,
         )
         else -> ReadiumReaderScreen(bookId, library, prefs, zones, onClose)

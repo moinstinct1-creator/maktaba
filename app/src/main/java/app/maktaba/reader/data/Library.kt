@@ -381,8 +381,13 @@ class Library(private val context: Context) {
      * shown, its first page is drawn and kept, so he does not have to add the book again.
      */
     suspend fun fillMissingPdfCovers() = withContext(Dispatchers.IO) {
-        val pending = db.books().every()
-            .filter { it.format.equals("PDF", true) && it.coverFile == null }
+        // A cover path that points at nothing is as good as no cover: without this the row keeps a
+        // dead path, the backfill never retries, and the book stays on the drawn placeholder for
+        // good.
+        val pending = db.books().every().filter { book ->
+            book.format.equals("PDF", true) &&
+                (book.coverFile == null || File(book.coverFile).let { !it.exists() || it.length() == 0L })
+        }
         for (book in pending) {
             val file = bookFile(book)
             if (!file.exists()) continue

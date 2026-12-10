@@ -18,16 +18,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +61,7 @@ import app.maktaba.reader.ui.Accent
 import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.ui.Cream
 import app.maktaba.reader.ui.CreamDeep
+import app.maktaba.reader.ui.Soft
 import app.maktaba.reader.ui.Terracotta
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -74,10 +78,14 @@ import java.io.File
 fun PdfReaderScreen(
     bookId: String,
     library: Library,
-    rtl: Boolean,
-    vertical: Boolean,
+    prefs: app.maktaba.reader.ui.ReaderPrefs,
     onClose: () -> Unit,
 ) {
+    // A page of a document has no face, no size and no line spacing to set, so this screen carries
+    // only what a page image can obey: the direction pages turn, whether they turn with movement,
+    // the size lock, and the full screen. It reads the same saved values the book reader does.
+    val rtl = app.maktaba.reader.ui.isRightToLeft(prefs.direction)
+    val vertical = prefs.layoutMode == "scroll"
     val scope = rememberCoroutineScope()
     var book by remember(bookId) { mutableStateOf<Book?>(null) }
     LaunchedEffect(bookId) {
@@ -112,7 +120,8 @@ fun PdfReaderScreen(
     var page by remember(loaded.id) { mutableStateOf(loaded.page.coerceAtLeast(0)) }
     var bitmap by remember(loaded.id) { mutableStateOf<Bitmap?>(null) }
     var failure by remember(loaded.id) { mutableStateOf<String?>(null) }
-    var barsVisible by remember { mutableStateOf(true) }
+    var barsVisible by remember { mutableStateOf(!prefs.fullscreen) }
+    var settingsOpen by remember { mutableStateOf(false) }
     var zoom by remember { mutableStateOf(1f) }
     var panX by remember { mutableStateOf(0f) }
     var panY by remember { mutableStateOf(0f) }
@@ -124,6 +133,18 @@ fun PdfReaderScreen(
 
     var viewWidth by remember { mutableStateOf(0) }
     var viewHeight by remember { mutableStateOf(0) }
+
+    // A page of a document arrives whole. When he asks for movement it slides in from the side the
+    // page comes from, and when he does not it simply appears.
+    val entry = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(page) {
+        if (prefs.animatedTurns) {
+            entry.snapTo(if (rtl) 1f else -1f)
+            entry.animateTo(0f, androidx.compose.animation.core.tween(durationMillis = 170))
+        } else {
+            entry.snapTo(0f)
+        }
+    }
 
     fun turn(forward: Boolean) {
         if (forward) {
@@ -225,11 +246,64 @@ fun PdfReaderScreen(
         }
     }
 
+    if (settingsOpen) {
+        Dialog(onDismissRequest = { settingsOpen = false }) {
+            Surface(shape = RoundedCornerShape(18.dp), color = CreamDeep) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("إعدادات الصفحة", fontSize = 17.sp, color = Charcoal)
+                    Spacer(Modifier.height(10.dp))
+                    PageSettingRow(
+                        title = "قفل التكبير",
+                        subtitle = "يثبّت حجم الصفحة وهي تُقلَّب",
+                        checked = locked,
+                    ) { on ->
+                        if (on) lockedZoom = zoom
+                        locked = on
+                    }
+                    PageSettingRow(
+                        title = "تقليب متحرك",
+                        subtitle = "تنتقل الصفحة بحركة لا فجأة",
+                        checked = prefs.animatedTurns,
+                    ) { prefs.chooseAnimatedTurns(it) }
+                    PageSettingRow(
+                        title = "ملء الشاشة",
+                        subtitle = "تشغل الصفحة الشاشة كلها",
+                        checked = prefs.fullscreen,
+                    ) { prefs.chooseFullscreen(it) }
+                    Spacer(Modifier.height(10.dp))
+                    Text("اتجاه التقليب", fontSize = 14.sp, color = Soft)
+                    app.maktaba.reader.ui.ChoiceField(
+                        label = null,
+                        options = listOf(
+                            "auto" to "تلقائي",
+                            "rtl" to "من اليمين",
+                            "ltr" to "من اليسار",
+                        ),
+                        current = prefs.direction,
+                    ) { prefs.chooseDirection(it) }
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            "تمّ",
+                            fontSize = 16.sp,
+                            color = Accent,
+                            modifier = Modifier
+                                .clickable { settingsOpen = false }
+                                .padding(8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
             .background(Color(0xFF2A2A2A))
-            .safeDrawingPadding()
+            // In full screen the page uses the whole screen, camera cutout and curved edges
+            // included; otherwise it keeps the safe area.
+            .then(if (prefs.fullscreen) Modifier else Modifier.safeDrawingPadding())
             // The size of the page area is measured here, on the screen itself. It used to be read
             // from the image, and the image only exists after the first page is drawn, so the
             // renderer waited for a width that could never arrive and the file never opened.
@@ -255,8 +329,9 @@ fun PdfReaderScreen(
                     .graphicsLayer(
                         scaleX = zoom,
                         scaleY = zoom,
-                        translationX = panX,
+                        translationX = panX + entry.value * viewWidth * 0.3f,
                         translationY = panY,
+                        alpha = 1f - kotlin.math.abs(entry.value) * 0.6f,
                     )
                     .pointerInput(zoom) {
                         if (zoom > 1f) {
@@ -395,6 +470,13 @@ fun PdfReaderScreen(
                     Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    IconButton(onClick = { settingsOpen = true }) {
+                        Icon(
+                            Icons.Outlined.Settings,
+                            contentDescription = "إعدادات الصفحة",
+                            tint = Charcoal,
+                        )
+                    }
                     IconButton(onClick = onClose) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
@@ -457,5 +539,38 @@ fun PdfReaderScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * One setting of a page of a document. Only what acts on a page image is offered here: a face, a
+ * size or a line height would be promises this screen cannot keep.
+ */
+@androidx.compose.runtime.Composable
+private fun PageSettingRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, color = Charcoal)
+            Text(subtitle, fontSize = 12.sp, color = Soft)
+        }
+        androidx.compose.material3.Checkbox(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = androidx.compose.material3.CheckboxDefaults.colors(
+                checkedColor = Terracotta,
+                uncheckedColor = Soft,
+                checkmarkColor = Cream,
+            ),
+        )
     }
 }
