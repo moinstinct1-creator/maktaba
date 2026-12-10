@@ -59,7 +59,13 @@ import kotlinx.coroutines.launch
  * to confirm what he just chose.
  */
 @Composable
-fun BookMenuHost(library: Library, book: Book?, onDismiss: () -> Unit) {
+fun BookMenuHost(
+    library: Library,
+    book: Book?,
+    /** The books he has selected: when there are some, «إزالة من القائمة» acts on them. */
+    selection: Set<String> = emptySet(),
+    onDismiss: () -> Unit,
+) {
     if (book == null) return
     val scope = rememberCoroutineScope()
     var mode by remember(book.id) { mutableStateOf(MENU) }
@@ -123,12 +129,19 @@ fun BookMenuHost(library: Library, book: Book?, onDismiss: () -> Unit) {
                         MenuRow("إضافة إلى مجموعة", Icons.Outlined.LibraryBooks) { mode = COLLECTIONS }
                         // «إزالة من القائمة» takes the book out of «يُقرأ» and nothing else; opening
                         // it again puts it back.
-                        if (current.lastOpenedAt > 0 && current.inReading) {
+                        // A selection made at the top of the library is what this acts on; with
+                        // nothing selected it takes this one book out of «يُقرأ».
+                        val removal = if (selection.isNotEmpty()) selection else setOf(current.id)
+                        if (selection.isNotEmpty() || (current.lastOpenedAt > 0 && current.inReading)) {
                             MenuRow(
-                                label = "إزالة من القائمة",
+                                label = if (selection.size > 1) {
+                                    "إزالة من القائمة (${selection.size})"
+                                } else {
+                                    "إزالة من القائمة"
+                                },
                                 icon = Icons.Outlined.RemoveCircleOutline,
                             ) {
-                                scope.launch { library.leaveReadingList(current.id) }
+                                scope.launch { library.leaveReadingList(removal.toList()) }
                                 onDismiss()
                             }
                         }

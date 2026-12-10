@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -292,7 +293,7 @@ fun LibraryScreen(
             // One book a row, with what the book says about itself beside it.
             Column(Modifier.fillMaxSize()) {
             if (continueReading != null) {
-                ContinueCard(continueReading!!, onOpen)
+                ContinueCard(continueReading!!, onOpen) { menuFor = continueReading }
                 Spacer(Modifier.height(6.dp))
             }
             LazyColumn(
@@ -318,6 +319,7 @@ fun LibraryScreen(
                         onLongPress = {
                             if (selection.isEmpty()) selection = setOf(book.id) else menuFor = book
                         },
+                        onMenu = { menuFor = book },
                     )
                 }
             }
@@ -327,7 +329,7 @@ fun LibraryScreen(
             // The book he was last in takes the whole width and stands above the shelf, so the
             // books scroll under it instead of carrying it away.
             if (continueReading != null) {
-                ContinueCard(continueReading!!, onOpen)
+                ContinueCard(continueReading!!, onOpen) { menuFor = continueReading }
                 Spacer(Modifier.height(6.dp))
             }
             LazyVerticalGrid(
@@ -357,6 +359,7 @@ fun LibraryScreen(
                             // still opens that book's own menu.
                             if (selection.isEmpty()) selection = setOf(book.id) else menuFor = book
                         },
+                        onMenu = { menuFor = book },
                     )
                 }
             }
@@ -366,7 +369,7 @@ fun LibraryScreen(
 
     // A long press on a book opens its menu: what the file says about it, its marks, its
     // collections, and the way to remove it.
-    BookMenuHost(library, menuFor) { menuFor = null }
+    BookMenuHost(library, menuFor, selection) { menuFor = null }
 }
 
 @Composable
@@ -481,12 +484,12 @@ private fun ImportProblems(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContinueCard(book: Book, onOpen: (String) -> Unit) {
+private fun ContinueCard(book: Book, onOpen: (String) -> Unit, onMenu: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
             .background(CreamDeep, RoundedCornerShape(18.dp))
-            .combinedClickable(onClick = { onOpen(book.id) }, onLongClick = {})
+            .combinedClickable(onClick = { onOpen(book.id) }, onLongClick = onMenu)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -537,6 +540,7 @@ private fun BookRow(
     selected: Boolean,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
+    onMenu: () -> Unit = onLongPress,
 ) {
     val percent = (book.fraction.coerceIn(0f, 1f) * 100f).toInt()
     val where = when {
@@ -556,6 +560,22 @@ private fun BookRow(
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // One tap to this book's own actions. It is drawn here, at the edge of the row, so it is
+        // found without a gesture he has to guess at.
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onMenu),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.MoreVert,
+                contentDescription = "أفعال الكتاب",
+                tint = Charcoal,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         Box {
             Cover(
                 path = book.coverFile,
@@ -631,6 +651,7 @@ internal fun BookCell(
     book: Book,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
+    onMenu: () -> Unit = onLongPress,
     selected: Boolean = false,
 ) {
     Column {
@@ -646,6 +667,24 @@ internal fun BookCell(
                     .clip(RoundedCornerShape(10.dp))
                     .combinedClickable(onClick = onOpen, onLongClick = onLongPress),
             )
+            // One tap to the book's own actions, on every book. A long press still starts a
+            // selection; this is for the actions he was looking for and could not find.
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .size(30.dp)
+                    .background(Cream.copy(alpha = 0.92f), CircleShape)
+                    .clickable(onClick = onMenu),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.MoreVert,
+                    contentDescription = "أفعال الكتاب",
+                    tint = Charcoal,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             // His favourite mark, on the book itself, so he sees it from the shelf without opening
             // anything.
             if (book.favorite) {
