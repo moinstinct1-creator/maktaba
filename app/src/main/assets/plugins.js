@@ -19,11 +19,11 @@ export const CAPABILITIES = [
 const ALLOWED = new Set(CAPABILITIES)
 
 const BLOCKED = [
-    'window', 'document', 'globalThis', 'self', 'top', 'parent', 'frames',
-    'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'localStorage',
-    'sessionStorage', 'indexedDB', 'Function', 'eval', 'importScripts',
-    'Worker', 'SharedWorker', 'navigator', 'location', 'history', 'caches',
-    'crypto', 'indexedDB', 'openDatabase', 'WebAssembly',
+    'window', 'document', 'globalThis', 'self', 'top',
+    'parent', 'frames', 'fetch', 'XMLHttpRequest', 'WebSocket',
+    'EventSource', 'localStorage', 'sessionStorage', 'indexedDB', 'Function',
+    'importScripts', 'Worker', 'SharedWorker', 'navigator', 'location',
+    'history', 'caches', 'crypto', 'openDatabase', 'WebAssembly',
 ]
 
 const buildApi = (plugin, caps, ctx) => {

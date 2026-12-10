@@ -53,6 +53,10 @@ maktaba.storage.get(key) / .set(key, value)
 
 Each group only exists if the manifest asked for its capability.
 
+The reader page allows `'unsafe-eval'` in its CSP because the host runs plugin
+code with `new Function`, which is the only way to hand a plugin a scope without
+the browser globals. The page itself loads nothing from the network.
+
 ## Where the line is
 
 This is an API boundary, not a security sandbox. A determined plugin can still
