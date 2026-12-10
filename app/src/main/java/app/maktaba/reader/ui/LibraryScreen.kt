@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +88,9 @@ fun LibraryScreen(
     var menuFor by remember { mutableStateOf<Book?>(null) }
     // A selection he makes in the list: a long press starts it, taps add and remove, and
     // «إزالة من القائمة» applies to exactly those books and to no others.
+    // A PDF added before the covers change gets its first page drawn once, the first time the
+    // library is seen. Books that already have a cover cost nothing.
+    LaunchedEffect(Unit) { runCatching { library.fillMissingPdfCovers() } }
     var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
     var removed by remember { mutableStateOf<List<String>>(emptyList()) }
 

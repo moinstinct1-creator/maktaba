@@ -14,6 +14,10 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE id = :id")
     suspend fun byId(id: String): Book?
 
+    /** Every book, for work that has to look at all of them once, such as filling a missing cover. */
+    @Query("SELECT * FROM books")
+    suspend fun every(): List<Book>
+
     @Query("SELECT * FROM books WHERE lastOpenedAt > 0 ORDER BY lastOpenedAt DESC LIMIT 1")
     fun observeContinue(): Flow<Book?>
 

@@ -266,13 +266,17 @@ class Library(private val context: Context) {
                     pdfFile.delete()
                     return@withContext Result.failure(ImportError("ملف PDF تالف أو مقفل، فلم يُضَف."))
                 }
+                // The document shows itself: its own first page is its cover. It is drawn here,
+                // once, at the same moment the pages are counted, so it is there the moment the
+                // book appears and a long document costs no more than a short one.
+                val pdfCover = pdfCover(pdfFile, File(coversDir, "$id.jpg"))
                 val pdfName = displayName(uri).substringBeforeLast('.')
                 val book = Book(
                     id = id,
                     title = pdfName.ifBlank { "بلا عنوان" },
                     author = "",
                     fileName = pdfFile.name,
-                    coverFile = null,
+                    coverFile = pdfCover?.absolutePath,
                     addedAt = System.currentTimeMillis(),
                     lastOpenedAt = 0L,
                     cfi = null,
@@ -331,6 +335,60 @@ class Library(private val context: Context) {
         } catch (e: Exception) {
             file.delete()
             Result.failure(ImportError("تعذّر نسخ الملف. حاول مرة أخرى."))
+        }
+    }
+
+    /**
+     * Page one of a PDF, drawn as its cover. One page at a small size, so even a long document
+     * costs only that. Returns null when the page cannot be drawn, and the book keeps the cover the
+     * app makes for itself.
+     */
+    private fun pdfCover(pdf: File, target: File): File? = runCatching {
+        android.os.ParcelFileDescriptor.open(
+            pdf,
+            android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+        ).use { descriptor ->
+            android.graphics.pdf.PdfRenderer(descriptor).use { renderer ->
+                if (renderer.pageCount <= 0) return null
+                renderer.openPage(0).use { page ->
+                    val width = 600
+                    val scale = width.toFloat() / page.width.coerceAtLeast(1)
+                    val height = (page.height * scale).toInt().coerceAtLeast(1)
+                    val bitmap = android.graphics.Bitmap.createBitmap(
+                        width,
+                        height,
+                        android.graphics.Bitmap.Config.ARGB_8888,
+                    )
+                    android.graphics.Canvas(bitmap).drawColor(android.graphics.Color.WHITE)
+                    page.render(
+                        bitmap,
+                        null,
+                        null,
+                        android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                    )
+                    target.outputStream().use { output ->
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, output)
+                    }
+                    bitmap.recycle()
+                }
+            }
+        }
+        target.takeIf { it.length() > 0 }
+    }.getOrNull()
+
+    /**
+     * A PDF added before this change has no cover of its own yet. The first time the library is
+     * shown, its first page is drawn and kept, so he does not have to add the book again.
+     */
+    suspend fun fillMissingPdfCovers() = withContext(Dispatchers.IO) {
+        val pending = db.books().every()
+            .filter { it.format.equals("PDF", true) && it.coverFile == null }
+        for (book in pending) {
+            val file = bookFile(book)
+            if (!file.exists()) continue
+            val target = File(coversDir, "${book.id}.jpg")
+            val cover = pdfCover(file, target) ?: continue
+            db.books().put(book.copy(coverFile = cover.absolutePath))
         }
     }
 
