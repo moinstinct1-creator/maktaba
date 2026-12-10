@@ -150,17 +150,9 @@ fun ReadiumReaderScreen(
 
         if (activity != null && error == null) {
             AndroidView(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        // Pages re-lay out around the bars so no line hides under them. Scrolling
-                        // keeps its size, so the text never jumps under his eyes.
-                        if (prefs.layoutMode == "paged" && handle.barsVisible) {
-                            Modifier.padding(top = 56.dp, bottom = 48.dp)
-                        } else {
-                            Modifier
-                        },
-                    ),
+                // The bars float above the page and never change its size, so the text cannot
+                // jump when they appear or leave.
+                modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     FragmentContainerView(ctx).apply {
                         id = R.id.readium_host
@@ -310,7 +302,7 @@ fun ReadiumReaderScreen(
                         steps = 29,
                     )
                     Text(
-                        text = "المطبَّق: ${(handle.appliedFontSize ?: 0.0).toInt()}٪",
+                        text = "المطبَّق: ${((handle.appliedFontSize ?: 0.0) * 100).toInt()}٪",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(8.dp))

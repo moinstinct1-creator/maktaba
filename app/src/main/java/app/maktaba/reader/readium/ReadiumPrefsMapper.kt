@@ -17,9 +17,10 @@ const val AMIRI = "Amiri"
  */
 fun ReaderPrefs.toEpubPreferences(): EpubPreferences = EpubPreferences(
     fontFamily = FontFamily(AMIRI),
-    // Readium takes a CSS percentage (100 = 100%), not points. Our stored value keeps the
-    // reader's old scale where 20 is the normal size, so 20 -> 100%.
-    fontSize = (fontSize * 5).toDouble(),
+    // Readium writes this setting into the book with a percent formatter, so it is a fraction of
+    // the normal size: 1.0 is 100%. Our stored value keeps the reader's old scale where 20 is
+    // normal, so 20 -> 1.0 -> "100%". Passing 70 here produced "7,000%" on his phone.
+    fontSize = fontSize / 20.0,
     lineHeight = lineHeight.toDouble(),
     pageMargins = 1.2,
     paragraphSpacing = 0.6,

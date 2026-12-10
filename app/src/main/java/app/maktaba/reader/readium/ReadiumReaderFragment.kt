@@ -95,7 +95,7 @@ class ReadiumReaderFragment : Fragment() {
         }
 
         watchForBlankPage(nav, handle, prefs)
-        watchScrollEnd(nav, handle, prefs)
+        watchScrollPull(nav, handle, prefs)
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -133,37 +133,44 @@ class ReadiumReaderFragment : Fragment() {
     }
 
     /**
-     * Scroll mode shows one resource at a time, so the end of a section is a dead end unless
-     * something carries the reader into the next one. Watch the scroll position and, when it
-     * reaches the bottom, turn forward once. If there is nothing after it, stop asking.
+     * Scroll mode shows one resource at a time. Carrying the reader into the next one must follow
+     * his gesture, never his position: only a pull past the bottom of the page turns forward, and
+     * never right after arriving somewhere or right after a step backwards.
      */
-    private fun watchScrollEnd(nav: EpubNavigatorFragment, handle: ReadiumHandle, prefs: ReaderPrefs) {
+    private fun watchScrollPull(nav: EpubNavigatorFragment, handle: ReadiumHandle, prefs: ReaderPrefs) {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                var atEnd = false
-                var refusals = 0
+                var arrivalAt = System.currentTimeMillis()
+                var lastPull = 0L
+                var lastResource: String? = null
+                launch {
+                    // Only a change of section counts as an arrival: scrolling inside one must
+                    // not keep pushing the guard forward.
+                    nav.currentLocator.collect { locator ->
+                        if (locator.href.toString() != lastResource) {
+                            lastResource = locator.href.toString()
+                            arrivalAt = System.currentTimeMillis()
+                        }
+                    }
+                }
                 while (true) {
-                    delay(SCROLL_WATCH_MS)
-                    if (prefs.layoutMode != "scroll") {
-                        atEnd = false
-                        continue
-                    }
-                    val state = probeScrollEnd(nav) ?: continue
-                    if (state == 0) {
-                        atEnd = false
-                    } else if (!atEnd && refusals < MAX_REFUSALS) {
-                        atEnd = true
-                        if (!nav.goForward(true)) refusals++
-                    }
+                    delay(PULL_WATCH_MS)
+                    if (prefs.layoutMode != "scroll") continue
+                    val pull = probePull(nav) ?: continue
+                    if (pull <= lastPull) continue
+                    lastPull = pull
+                    if (System.currentTimeMillis() - arrivalAt < ARRIVAL_GUARD_MS) continue
+                    nav.goForward(true)
+                    arrivalAt = System.currentTimeMillis()
                 }
             }
         }
     }
 
-    /** 1 when the visible document is scrolled to its end, 0 when it is not, null when unknown. */
-    private suspend fun probeScrollEnd(nav: EpubNavigatorFragment): Int? = runCatching {
-        val raw = nav.evaluateJavascript(SCROLL_PROBE) ?: return@runCatching null
-        raw.trim().trim('"').toIntOrNull()?.takeIf { it == 0 || it == 1 }
+    /** Timestamp of the last pull past the bottom, as the document itself recorded it. */
+    private suspend fun probePull(nav: EpubNavigatorFragment): Long? = runCatching {
+        val raw = nav.evaluateJavascript(PULL_PROBE) ?: return@runCatching null
+        raw.trim().trim('"').toLongOrNull()
     }.getOrNull()
 
     /**
@@ -193,32 +200,58 @@ class ReadiumReaderFragment : Fragment() {
     companion object {
         private const val ARG_BOOK_ID = "bookId"
         private const val SETTLE_MS = 3000L
-        private const val SCROLL_WATCH_MS = 600L
-        private const val MAX_REFUSALS = 3
+        private const val PULL_WATCH_MS = 500L
+        private const val ARRIVAL_GUARD_MS = 1_500L
 
-        /** Returns 1 when the visible scrolling document has reached its end, 0 when it has not. */
-        private val SCROLL_PROBE = """
+        /**
+         * Watches for a deliberate pull past the bottom of the visible document and reports when
+         * the last one happened. Being at the bottom is not a pull: only a finger that starts at
+         * the bottom and drags further up counts.
+         */
+        private val PULL_PROBE = """
             (function () {
-              var found = null;
-              function scan(w) {
+              function install(w) {
                 try {
                   var d = w.document;
-                  if (d && d.documentElement) {
+                  if (!d || d.__maktabaPull) return;
+                  var state = { armed: false, startY: 0, fired: 0 };
+                  d.__maktabaPull = state;
+                  d.addEventListener('touchstart', function (e) {
+                    var t = e.touches && e.touches[0];
+                    if (!t) return;
                     var el = d.scrollingElement || d.documentElement;
-                    var sh = el.scrollHeight || 0;
-                    var ch = w.innerHeight || el.clientHeight || 0;
-                    if (sh > ch + 8) {
-                      found = { top: (w.scrollY || el.scrollTop || 0), sh: sh, ch: ch };
+                    var top = w.scrollY || el.scrollTop || 0;
+                    var view = w.innerHeight || el.clientHeight || 0;
+                    var full = el.scrollHeight || 0;
+                    state.armed = (top + view >= full - 4);
+                    state.startY = t.clientY;
+                  }, { passive: true });
+                  d.addEventListener('touchmove', function (e) {
+                    var t = e.touches && e.touches[0];
+                    if (!t || !state.armed) return;
+                    if (state.startY - t.clientY > 28) {
+                      state.fired = Date.now();
+                      state.armed = false;
                     }
-                  }
-                } catch (e) {}
+                  }, { passive: true });
+                } catch (err) {}
                 for (var i = 0; i < w.frames.length; i++) {
-                  try { scan(w.frames[i]); } catch (e) {}
+                  try { install(w.frames[i]); } catch (err) {}
                 }
               }
-              scan(window);
-              if (!found) return 0;
-              return (found.top + found.ch >= found.sh - 8) ? 1 : 0;
+              install(window);
+              var latest = 0;
+              function read(w) {
+                try {
+                  var d = w.document;
+                  if (d && d.__maktabaPull && d.__maktabaPull.fired > latest) latest = d.__maktabaPull.fired;
+                } catch (err) {}
+                for (var i = 0; i < w.frames.length; i++) {
+                  try { read(w.frames[i]); } catch (err) {}
+                }
+              }
+              read(window);
+              return latest;
             })()
         """.trimIndent()
 
