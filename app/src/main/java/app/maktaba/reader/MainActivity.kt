@@ -302,6 +302,7 @@ private fun App(
                     windowId == "settings" -> {
                         BackHandler { windowId = null }
                         SettingsScreen(
+                            library = library,
                             prefs = prefs,
                             zones = zones,
                             onMenu = openDrawer,

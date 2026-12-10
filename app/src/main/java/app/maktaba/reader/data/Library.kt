@@ -652,6 +652,126 @@ class Library(private val context: Context) {
         freed
     }
 
+    /**
+     * What the app is holding, split by what it is and by whether it can be let go.
+     *
+     * The books he brought in from outside live here: nothing else holds them, so they are counted
+     * apart and left alone. The books that live in his own folder cost him nothing but a copy made
+     * for reading or an EPUB built from his file, and both are built again the next time he opens
+     * the book. Files that belong to no book are what a deleted book or an interrupted build left
+     * behind.
+     */
+    data class StorageReport(
+        val copiesBytes: Long,
+        val copiesCount: Int,
+        val convertedBytes: Long,
+        val convertedCount: Int,
+        val orphanBytes: Long,
+        val orphanCount: Int,
+        val keptBytes: Long,
+        val keptCount: Int,
+        val coversBytes: Long,
+        val otherBytes: Long,
+        val totalBytes: Long,
+    ) {
+        val clearableBytes: Long get() = copiesBytes + convertedBytes + orphanBytes
+        val clearableCount: Int get() = copiesCount + convertedCount + orphanCount
+    }
+
+    private class StorageScan(val report: StorageReport, val delete: List<File>)
+
+    private fun dirBytes(dir: File, depth: Int = 0): Long {
+        if (depth > 6) return 0L
+        return dir.listFiles()?.sumOf { file ->
+            if (file.isDirectory) dirBytes(file, depth + 1) else file.length()
+        } ?: 0L
+    }
+
+    private fun folderFileReadable(uri: String?): Boolean {
+        if (uri == null) return false
+        return runCatching {
+            context.contentResolver.openInputStream(Uri.parse(uri))?.use { it.read() } != null
+        }.getOrDefault(false)
+    }
+
+    private suspend fun scanStorage(): StorageScan {
+        val books = db.books().every()
+        val byName = HashMap<String, Book>()
+        val originals = HashSet<String>()
+        val rebuilt = HashMap<String, Book>()
+        for (book in books) {
+            if (book.fileName.isNotBlank()) byName[book.fileName] = book
+            book.originalFile?.let { originals += it }
+            // The EPUB built from a file that lives in his folder: his own file is the source, so
+            // the built one is made again whenever he opens the book.
+            if (book.sourceUri != null && needsConversion(book)) rebuilt["${book.id}.epub"] = book
+        }
+
+        var copiesB = 0L; var copiesN = 0
+        var rebuiltB = 0L; var rebuiltN = 0
+        var orphanB = 0L; var orphanN = 0
+        var keptB = 0L; var keptN = 0
+        val delete = ArrayList<File>()
+
+        // A copy made for reading is dropped when he leaves the book; one still here is dead weight,
+        // unless the book is open right now.
+        openDir.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            val id = file.name.substringBefore('-')
+            if (openedBooks.containsKey(id)) return@forEach
+            copiesB += file.length(); copiesN++; delete += file
+        }
+
+        booksDir.listFiles()?.forEach { file ->
+            if (!file.isFile) return@forEach
+            val size = file.length()
+            val asRebuilt = rebuilt[file.name]
+            val asBook = byName[file.name]
+            when {
+                asRebuilt != null && asRebuilt.fileName != file.name -> {
+                    rebuiltB += size; rebuiltN++; delete += file
+                }
+                asBook != null && asBook.sourceUri != null && folderFileReadable(asBook.sourceUri) -> {
+                    copiesB += size; copiesN++; delete += file
+                }
+                asBook != null -> { keptB += size; keptN++ }
+                file.name in originals -> { keptB += size; keptN++ }
+                else -> { orphanB += size; orphanN++; delete += file }
+            }
+        }
+
+        val covers = dirBytes(coversDir)
+        val total = dirBytes(context.filesDir) + dirBytes(context.cacheDir)
+        val report = StorageReport(
+            copiesBytes = copiesB, copiesCount = copiesN,
+            convertedBytes = rebuiltB, convertedCount = rebuiltN,
+            orphanBytes = orphanB, orphanCount = orphanN,
+            keptBytes = keptB, keptCount = keptN,
+            coversBytes = covers,
+            otherBytes = (total - copiesB - rebuiltB - orphanB - keptB - covers).coerceAtLeast(0L),
+            totalBytes = total,
+        )
+        return StorageScan(report, delete)
+    }
+
+    /** What the app holds, measured now. */
+    suspend fun storageReport(): StorageReport = withContext(Dispatchers.IO) { scanStorage().report }
+
+    /**
+     * Clears what can be cleared and nothing else: the copies made for reading, the EPUBs built from
+     * files that live in his folder, and files that belong to no book. A book the app alone holds
+     * stays where it is, because clearing it would clear the book.
+     */
+    suspend fun clearStorage(): Long = withContext(Dispatchers.IO) {
+        val scan = scanStorage()
+        var freed = 0L
+        for (file in scan.delete) {
+            val size = file.length()
+            if (runCatching { file.delete() }.getOrDefault(false)) freed += size
+        }
+        freed
+    }
+
     suspend fun delete(book: Book) = withContext(Dispatchers.IO) {
         // A book kept in his folder is never deleted from there: only what the app itself holds.
         if (book.sourceUri == null) File(booksDir, book.fileName).delete() else releaseFile(book)

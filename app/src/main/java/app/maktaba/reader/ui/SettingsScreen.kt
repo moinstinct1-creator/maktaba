@@ -26,12 +26,14 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
+import app.maktaba.reader.data.Library
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.sp
  */
 @Composable
 fun SettingsScreen(
+    library: Library,
     prefs: ReaderPrefs,
     zones: ZonePrefs,
     onMenu: () -> Unit,
@@ -67,6 +70,11 @@ fun SettingsScreen(
     var fontsOpen by remember { mutableStateOf(false) }
     var coloursOpen by remember { mutableStateOf(false) }
     var uiColoursOpen by remember { mutableStateOf(false) }
+    var storageOpen by remember { mutableStateOf(false) }
+    // The total sits on the settings row itself; it is re-measured after anything is cleared.
+    var storageTotal by remember { mutableStateOf<Long?>(null) }
+    var storageVersion by remember { mutableStateOf(0) }
+    LaunchedEffect(storageVersion) { storageTotal = library.storageReport().totalBytes }
 
     if (coloursOpen) {
         CustomColoursScreen(prefs = prefs, onBack = { coloursOpen = false })
@@ -75,6 +83,15 @@ fun SettingsScreen(
 
     if (uiColoursOpen) {
         InterfaceColoursScreen(onBack = { uiColoursOpen = false })
+        return
+    }
+
+    if (storageOpen) {
+        StorageScreen(
+            library = library,
+            onBack = { storageOpen = false },
+            onCleared = { storageVersion++ },
+        )
         return
     }
 
@@ -189,6 +206,24 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("ألوان الواجهة", fontSize = 17.sp, color = Charcoal, modifier = Modifier.weight(1f))
+                Text("‹", fontSize = 20.sp, color = Soft)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Panel, RoundedCornerShape(14.dp))
+                    .clickable { storageOpen = true }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("المساحة", fontSize = 17.sp, color = Charcoal, modifier = Modifier.weight(1f))
+                Text(
+                    storageTotal?.let { humanSize(it) } ?: "…",
+                    fontSize = 13.sp,
+                    color = Soft,
+                )
+                Spacer(Modifier.width(8.dp))
                 Text("‹", fontSize = 20.sp, color = Soft)
             }
             Spacer(Modifier.height(18.dp))
