@@ -515,6 +515,7 @@ export class Paginator extends HTMLElement {
     #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
     #mediaQueryListener
     #offset = 0
+    #fixTries = 0
     #scrollBounds
     #touchState
     #touchScrolled
@@ -850,9 +851,39 @@ export class Paginator extends HTMLElement {
         if (container && container[this.scrollProp] !== 0) container[this.scrollProp] = 0
         const strip = element.getBoundingClientRect()[this.sideProp]
         const size = this.size
-        const t = Math.round(-(strip - size) - offset)
+        const pages = this.pages
+        const frame = this.#view.document?.defaultView?.frameElement
+        const frameSize = frame ? frame.getBoundingClientRect()[this.sideProp] : 0
+        if (!(size > 0) || !(frameSize > 0)) return
+        // The frame is centred inside the strip, and where the page sits inside
+        // the frame depends on the direction the book runs in. So the strip's
+        // own width is measured, not assumed: an assumed width is how the two
+        // numbers in the probe came apart.
+        const pad = Math.max(0, (strip - frameSize) / 2)
+        const page = Math.max(1, Math.round(Math.abs(offset) / size))
+        const inFrame = this.#rtl ? frameSize - page * size : (page - 1) * size
+        const t = Math.round(-(pad + inFrame))
         element.style.transform = `translateX(${t}px)`
         this.__mkTransform = t
+        this.__mkStrip = Math.round(strip)
+        // If the strip and the frame have not caught up with the page count, the
+        // transform would be computed against yesterday's geometry — that is how
+        // the intended offset and the applied transform came apart on his phone.
+        // Re-expand the view, then move again with the real numbers.
+        const wanted = pages * size + size * 2
+        const frameWanted = pages * size
+        if (Math.abs(strip - wanted) > 2 || Math.abs(frameSize - frameWanted) > 2) {
+            if (this.#fixTries < 3) {
+                this.#fixTries += 1
+                requestAnimationFrame(() => {
+                    if (!this.#view) return
+                    try { this.#view.expand() } catch (e) { /* nothing to expand */ }
+                    this.#applyOffset(this.#offset)
+                })
+            }
+        } else {
+            this.#fixTries = 0
+        }
     }
     // Whatever a layout pass leaves behind, the window must be over the text.
     #ensureInContent() {
