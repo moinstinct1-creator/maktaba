@@ -118,8 +118,8 @@ class ReaderSession(
     }
 
     fun onConsole(message: String) {
-        lastConsole = message
         library.note("console: $message")
+        if (message.startsWith("ERROR") || message.contains("frame:")) lastConsole = message
     }
 
     private fun mark(line: String) {
@@ -308,6 +308,19 @@ class ReaderSession(
         override fun onLog(message: String) {
             mark("js: $message")
             library.note("js: $message")
+            // What he sees while it loads, in plain words, without pressing anything.
+            status = when {
+                message.startsWith("frame: src") -> "الصفحة بتفتح - المسار العادي"
+                message.startsWith("frame: srcdoc") -> "الصفحة بتفتح - مسار بديل"
+                message.startsWith("frame: write") -> "الصفحة بتفتح - كتابة مباشرة"
+                message == "read:start" -> "بنقرا الكتاب"
+                message == "read:done" -> "الكتاب اتقرا، بنجهّز الصفحات"
+                message == "view:open" -> "بنفتح صفحات الكتاب"
+                message == "view:opened" -> "الصفحات اتفتحت، بنرتّبها"
+                message == "view:init" -> "بنحسب الصفحة الأولى"
+                message == "view:inited" -> "الصفحة الأولى جاهزة"
+                else -> status
+            }
         }
 
         override fun onPluginPanel(pluginId: String, title: String, html: String) {

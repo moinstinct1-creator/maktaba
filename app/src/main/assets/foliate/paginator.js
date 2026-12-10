@@ -252,47 +252,88 @@ class View {
     }
     async load(src, afterLoad, beforeRender) {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
-        const loaded = new Promise(resolve => {
-            this.#iframe.addEventListener('load', () => {
-                const doc = this.document
-                afterLoad?.(doc)
+        const apply = () => {
+            const doc = this.document
+            afterLoad?.(doc)
 
-                // it needs to be visible for Firefox to get computed style
-                this.#iframe.style.display = 'block'
-                const { vertical, rtl } = getDirection(doc)
-                const background = getBackground(doc)
-                this.#iframe.style.display = 'none'
+            // it needs to be visible for Firefox to get computed style
+            this.#iframe.style.display = 'block'
+            const { vertical, rtl } = getDirection(doc)
+            const background = getBackground(doc)
+            this.#iframe.style.display = 'none'
 
-                this.#vertical = vertical
-                this.#rtl = rtl
+            this.#vertical = vertical
+            this.#rtl = rtl
 
-                this.#contentRange.selectNodeContents(doc.body)
-                const layout = beforeRender?.({ vertical, rtl, background })
-                this.#iframe.style.display = 'block'
-                this.render(layout)
-                this.#observer.observe(doc.body)
+            this.#contentRange.selectNodeContents(doc.body)
+            const layout = beforeRender?.({ vertical, rtl, background })
+            this.#iframe.style.display = 'block'
+            this.render(layout)
+            this.#observer.observe(doc.body)
 
-                // the resize observer above doesn't work in Firefox
-                // (see https://bugzilla.mozilla.org/show_bug.cgi?id=1832939)
-                // until the bug is fixed we can at least account for font load
-                doc.fonts.ready.then(() => this.expand())
+            // the resize observer above doesn't work in Firefox
+            // (see https://bugzilla.mozilla.org/show_bug.cgi?id=1832939)
+            // until the bug is fixed we can at least account for font load
+            doc.fonts.ready.then(() => this.expand())
+        }
 
-                resolve()
-            }, { once: true })
+        // Three ways to get the book document into the frame, tried in order until
+        // one of them actually loads. A frame that never loads leaves the reader
+        // blank with nothing to report, so the next way is tried instead of waiting.
+        let loaded = false
+        const waitForLoad = ms => new Promise(resolve => {
+            let settled = false
+            const onLoad = () => {
+                if (settled) return
+                settled = true
+                loaded = true
+                this.#iframe.removeEventListener('load', onLoad)
+                resolve(true)
+            }
+            this.#iframe.addEventListener('load', onLoad)
+            setTimeout(() => {
+                if (settled) return
+                settled = true
+                this.#iframe.removeEventListener('load', onLoad)
+                resolve(false)
+            }, ms)
         })
-        this.#iframe.src = src
-        // A blob: frame that never loads leaves the reader blank with nothing to
-        // report. After a few seconds, hand the same document over as srcdoc
-        // instead, which goes through a different path in the browser.
-        const rescue = setTimeout(async () => {
+
+        const order = ['src', 'srcdoc', 'write']
+        const start = order.indexOf(window.__mkFrameMode)
+        const modes = start >= 0 ? order.slice(start) : order
+        let used = null
+        for (const mode of modes) {
             try {
-                const text = await (await fetch(src)).text()
-                this.#iframe.removeAttribute('src')
-                this.#iframe.srcdoc = text
-            } catch (e) { /* nothing else to try; the app reports the stall */ }
-        }, 4000)
-        await loaded
-        clearTimeout(rescue)
+                if (mode === 'src') {
+                    this.#iframe.src = src
+                } else if (mode === 'srcdoc') {
+                    const text = await (await fetch(src)).text()
+                    this.#iframe.removeAttribute('src')
+                    this.#iframe.srcdoc = text
+                } else {
+                    const text = await (await fetch(src)).text()
+                    this.#iframe.removeAttribute('srcdoc')
+                    this.#iframe.src = 'about:blank'
+                    await new Promise(r => setTimeout(r, 250))
+                    const doc = this.#iframe.contentDocument
+                    doc.open()
+                    doc.write(text)
+                    doc.close()
+                    loaded = true
+                }
+            } catch (e) {
+                continue
+            }
+            if (!loaded) await waitForLoad(3000)
+            if (loaded) {
+                used = mode
+                break
+            }
+        }
+        if (!loaded) throw new Error('content frame never loaded')
+        try { console.log('frame: ' + used) } catch (e) { /* console is a luxury */ }
+        apply()
     }
     render(layout) {
         if (!layout) return
