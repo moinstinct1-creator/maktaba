@@ -514,6 +514,7 @@ export class Paginator extends HTMLElement {
     #styleMap = new WeakMap()
     #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
     #mediaQueryListener
+    #offset = 0
     #scrollBounds
     #touchState
     #touchScrolled
@@ -747,11 +748,10 @@ export class Paginator extends HTMLElement {
     #beforeRender({ vertical, rtl, background }) {
         this.#vertical = vertical
         this.#rtl = rtl
-        // Maktaba patch: a right-to-left page is scrolled with a negative offset,
-        // and an element whose own direction is left-to-right clamps that offset
-        // to zero — which parks the view on the empty strip beside the text and
-        // shows a blank page with the layout perfectly correct.
-        try { this.#container.style.direction = rtl ? 'rtl' : 'ltr' } catch (e) { }
+        // The page is moved by a transform, so the container is kept in a
+        // left-to-right frame of reference where its own scroll is always zero.
+        try { this.#container.style.direction = 'ltr' } catch (e) { }
+
         this.#top.classList.toggle('vertical', vertical)
 
         // set background to `doc` background
@@ -835,21 +835,37 @@ export class Paginator extends HTMLElement {
         this.#ensureInContent()
         requestAnimationFrame(() => this.#ensureInContent())
     }
-    // Maktaba patch: whatever a layout pass leaves behind, the window must be
-    // over the text and not over the empty columns the frame is padded with.
-    #ensureInContent() {
-        const element = this.#container
+    // Maktaba patch: the page is moved by a transform on the strip, never by
+    // scrolling. A scroll offset can be clamped by the container — a negative
+    // one in a left-to-right container collapses to zero and parks the window on
+    // the empty strip beside the text — while a transform cannot be clamped.
+    #applyOffset(offset) {
+        this.#offset = offset
+        const element = this.#view?.element
         if (!element || this.scrolled) return
+        // The container must not hold a scroll of its own: in a right-to-left
+        // container the browser parks it at the far end by itself, and that
+        // would be added to the transform below.
+        const container = this.#container
+        if (container && container[this.scrollProp] !== 0) container[this.scrollProp] = 0
+        const strip = element.getBoundingClientRect()[this.sideProp]
+        const size = this.size
+        const t = Math.round(-(strip - size) - offset)
+        element.style.transform = `translateX(${t}px)`
+        this.__mkTransform = t
+    }
+    // Whatever a layout pass leaves behind, the window must be over the text.
+    #ensureInContent() {
+        if (this.scrolled) return
         const { size, pages } = this
         if (!(size > 0) || !(pages > 0)) return
-        const value = element[this.scrollProp]
         const min = this.#rtl ? -(pages - 1) * size : 0
         const max = this.#rtl ? 0 : (pages - 1) * size
         const wanted = Math.max(min, Math.min(max,
             this.#rtl ? -this.page * size : this.page * size))
-        if (!Number.isFinite(value) || value < min || value > max) {
-            element[this.scrollProp] = wanted
-        }
+        const value = this.#offset
+        if (!Number.isFinite(value) || value < min || value > max) this.#applyOffset(wanted)
+        else this.#applyOffset(value)
     }
     get scrolled() {
         return this.getAttribute('flow') === 'scrolled'
@@ -871,7 +887,7 @@ export class Paginator extends HTMLElement {
         return this.#view.element.getBoundingClientRect()[this.sideProp]
     }
     get start() {
-        return Math.abs(this.#container[this.scrollProp])
+        return Math.abs(this.#offset)
     }
     get end() {
         return this.start + this.size
@@ -890,8 +906,10 @@ export class Paginator extends HTMLElement {
         const rtl = this.#rtl
         const min = rtl ? offset - b : offset - a
         const max = rtl ? offset + a : offset + b
-        element[scrollProp] = Math.max(min, Math.min(max,
-            element[scrollProp] + delta))
+        // The strip is moved by a transform, so a right-to-left page follows the
+        // finger in the opposite direction to a left-to-right one.
+        const step = this.#rtl ? -delta : delta
+        this.#applyOffset(Math.max(min, Math.min(max, this.#offset + step)))
     }
     snap(vx, vy) {
         const velocity = this.#vertical ? vy : vx
@@ -899,7 +917,9 @@ export class Paginator extends HTMLElement {
         const { start, end, pages, size } = this
         const min = Math.abs(offset) - a
         const max = Math.abs(offset) + b
-        const d = velocity * (this.#rtl ? -size : size)
+        // Maktaba patch: with the strip moved by a transform, a right-to-left
+        // page advances when the finger moves left, the way a reader turns it.
+        const d = velocity * size
         const page = Math.floor(
             Math.max(min, Math.min(max, (start + end) / 2
                 + (isNaN(d) ? 0 : d))) / size)
@@ -983,7 +1003,7 @@ export class Paginator extends HTMLElement {
     async #scrollTo(offset, reason, smooth) {
         const element = this.#container
         const { scrollProp, size } = this
-        if (element[scrollProp] === offset) {
+        if (this.#offset === offset) {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
             return
@@ -991,14 +1011,14 @@ export class Paginator extends HTMLElement {
         // FIXME: vertical-rl only, not -lr
         if (this.scrolled && this.#vertical) offset = -offset
         if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return animate(
-            element[scrollProp], offset, 300, easeOutQuad,
-            x => element[scrollProp] = x,
+            this.#offset, offset, 300, easeOutQuad,
+            x => this.#applyOffset(x),
         ).then(() => {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
         })
         else {
-            element[scrollProp] = offset
+            this.#applyOffset(offset)
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
         }
@@ -1169,9 +1189,10 @@ export class Paginator extends HTMLElement {
             ...(this.__mkExpand || {}),
             size: this.size,
             rtl: this.#rtl,
+            offset: Math.round(this.#offset),
+            transform: this.__mkTransform ?? null,
             scroll: element ? element[this.scrollProp] : null,
-            scrollWidth: element ? element.scrollWidth : null,
-            clientWidth: element ? element.clientWidth : null,
+            direction: element ? getComputedStyle(element).direction : null,
             page: this.page,
             pages: this.pages,
         }

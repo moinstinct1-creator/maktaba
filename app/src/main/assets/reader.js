@@ -219,7 +219,11 @@ const sendProbe = () => {
         const w = Math.round(view ? view.clientWidth : 0)
         const h = Math.round(view ? view.clientHeight : 0)
         const pages = Number((renderer && renderer.pages) || 0)
-        post('log', `page: حروف=${text} صور=${shown}/${images.length} · عرض=${w} ارتفاع=${h} صفحات=${pages}`)
+        const d = (renderer && renderer.__mkDiag) || {}
+        post('log', `page: حروف=${text} صور=${shown}/${images.length}`
+            + ` · عرض=${w} ارتفاع=${h} صفحات=${pages}`
+            + ` · إزاحة=${d.offset ?? '?'} تحويل=${d.transform ?? '?'}`
+            + ` تمرير=${d.scroll ?? '?'} اتجاه=${d.direction ?? '?'}`)
     } catch (e) { /* the page moved on; nothing to measure */ }
 }
 
