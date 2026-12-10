@@ -127,7 +127,7 @@ class MainActivity : FragmentActivity() {
         if (bookId != null && ::prefs.isInitialized && prefs.volumeKeys) {
             // A document turns its own pages: it is not a Readium book, so the handle below would
             // swallow the key and do nothing.
-            app.maktaba.reader.pdf.PdfKeys.turn?.let { turnPdf ->
+            app.maktaba.reader.ui.ReadingKeys.turn?.let { turnPdf ->
                 when (keyCode) {
                     KeyEvent.KEYCODE_VOLUME_DOWN -> {
                         turnPdf(true)

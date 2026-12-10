@@ -80,6 +80,9 @@ import app.maktaba.reader.ui.GoToPageDialog
 import app.maktaba.reader.ui.ProgressRuler
 import app.maktaba.reader.ui.ReaderBottomBar
 import app.maktaba.reader.ui.ReaderTopBar
+import app.maktaba.reader.ui.ReadingKeys
+import app.maktaba.reader.ui.ReadingTapArea
+import app.maktaba.reader.ui.rememberReadingBars
 import app.maktaba.reader.ui.Soft
 import app.maktaba.reader.ui.Terracotta
 import app.maktaba.reader.ui.isRightToLeft
@@ -143,7 +146,8 @@ fun PdfReaderScreen(
     var pages by remember(loaded.id) { mutableStateOf(loaded.totalPages) }
     var page by remember(loaded.id) { mutableStateOf(loaded.page.coerceAtLeast(0)) }
     var failure by remember(loaded.id) { mutableStateOf<String?>(null) }
-    var barsVisible by remember { mutableStateOf(!prefs.fullscreen) }
+    val bars = rememberReadingBars()
+    val barsVisible = bars.visible
     var settingsOpen by remember { mutableStateOf(false) }
     var goToPageOpen by remember { mutableStateOf(false) }
 
@@ -191,8 +195,8 @@ fun PdfReaderScreen(
     // The volume keys turn the page here as they do in a book, on the same rule the arrows use, so
     // a button can never disagree with a swipe or a zone.
     DisposableEffect(loaded.id, pages) {
-        PdfKeys.turn = { forward -> turn(forward) }
-        onDispose { PdfKeys.turn = null }
+        ReadingKeys.turn = { forward -> turn(forward) }
+        onDispose { ReadingKeys.turn = null }
     }
 
     DisposableEffect(loaded.id) {
@@ -238,12 +242,6 @@ fun PdfReaderScreen(
         if (locked && lockedZoom > 1f) zoom = lockedZoom
     }
 
-    LaunchedEffect(barsVisible) {
-        if (barsVisible) {
-            delay(4000)
-            barsVisible = false
-        }
-    }
 
     // Entering «تمرير» puts the column at the page he was on; from then the column leads and the
     // page number follows it.
@@ -289,17 +287,24 @@ fun PdfReaderScreen(
         } else if (scrolling) {
             // The whole document in one column: it moves as one long page, and a page is drawn only
             // when it comes into view.
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
+            ReadingTapArea(
+                rtl = rtl,
+                onForward = { turn(true) },
+                onBackward = { turn(false) },
+                onToggleBars = { bars.toggle() },
             ) {
-                items(count = pages) { index ->
-                    ScrolledPage(
-                        index = index,
-                        width = viewWidth,
-                        draw = { draw(index, viewWidth) },
-                    )
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
+                ) {
+                    items(count = pages) { index ->
+                        ScrolledPage(
+                            index = index,
+                            width = viewWidth,
+                            draw = { draw(index, viewWidth) },
+                        )
+                    }
                 }
             }
         } else {
@@ -316,27 +321,13 @@ fun PdfReaderScreen(
             // while the page is no larger than the screen a sideways drag turns it, and once it is
             // larger the same drag moves it.
             val largerThanScreen = fitted.x * zoom > viewWidth + 1f || fitted.y * zoom > viewHeight + 1f
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(pages, rtl) {
-                        detectTapGestures { offset ->
-                            // In an Arabic book the page that follows lies on the left, so the left
-                            // side goes forward and the right side goes back, exactly as the two
-                            // buttons under the page do.
-                            val leftZone = offset.x < size.width * 0.3f
-                            val rightZone = offset.x > size.width * 0.7f
-                            val forward = if (rtl) leftZone else rightZone
-                            val backward = if (rtl) rightZone else leftZone
-                            when {
-                                forward -> if (page < pages - 1) page++ else barsVisible = true
-                                backward -> if (page > 0) page-- else barsVisible = true
-                                else -> barsVisible = !barsVisible
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center,
+            ReadingTapArea(
+                rtl = rtl,
+                onForward = { turn(true) },
+                onBackward = { turn(false) },
+                onToggleBars = { bars.toggle() },
             ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (shown != null && fitted.x > 0f) {
                     Image(
                         bitmap = shown.asImageBitmap(),
@@ -395,6 +386,7 @@ fun PdfReaderScreen(
                     )
                 } else {
                     Text("يُصوَّر…", color = Soft, fontSize = 13.sp)
+                }
                 }
             }
         }
@@ -574,15 +566,6 @@ fun PdfReaderScreen(
             }
         }
     }
-}
-
-/**
- * The volume keys, from the activity that owns the window. A PDF is not a Readium book, so nothing
- * else was turning its pages: it answers for itself while it is on screen, and stays silent once it
- * is gone.
- */
-object PdfKeys {
-    var turn: ((Boolean) -> Unit)? = null
 }
 
 /** One page of the document inside the scrolling column, drawn when it comes into view. */

@@ -8,6 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -54,6 +57,39 @@ import java.util.Locale
  * a document supplies a fixed page. Neither supplies its own version of any of this.
  */
 
+/**
+ * Whether the bars are up, and for how long after he last called for them. The screen does not keep
+ * this itself: a surface that owns its own bars forgets them the moment it is rewritten, which is
+ * exactly what happened when the document reader was replaced.
+ */
+class ReadingBars internal constructor(private val state: androidx.compose.runtime.MutableState<Boolean>) {
+    val visible: Boolean get() = state.value
+    fun toggle() { state.value = !state.value }
+    fun reveal() { state.value = true }
+    fun hide() { state.value = false }
+}
+
+@Composable
+fun rememberReadingBars(startVisible: Boolean = true): ReadingBars {
+    val state = remember { androidx.compose.runtime.mutableStateOf(startVisible) }
+    LaunchedEffect(state.value) {
+        if (state.value) {
+            kotlinx.coroutines.delay(4_000)
+            state.value = false
+        }
+    }
+    return remember { ReadingBars(state) }
+}
+
+/**
+ * The volume keys, routed from the activity to whichever reading surface is on screen. A surface
+ * registers what a turn means for it and unregisters when it goes, so the key never reaches a
+ * screen that is not there.
+ */
+object ReadingKeys {
+    var turn: ((Boolean) -> Unit)? = null
+}
+
 /** The height the ruler keeps for itself, so the page is never laid out under it. */
 val RULER_HEIGHT = 30.dp
 
@@ -90,6 +126,45 @@ fun FullscreenEffect(enabled: Boolean) {
             }
         }
     }
+}
+
+/**
+ * Where a tap goes on a reading page, decided once for every format: the side the page comes from
+ * goes forward, the other side goes back, and the middle brings the bars up or puts them away. It
+ * is a layer, not a screen's own handler, so a new reading surface cannot be built without it.
+ */
+@Composable
+fun ReadingTapArea(
+    rtl: Boolean,
+    onForward: () -> Unit,
+    onBackward: () -> Unit,
+    onToggleBars: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val forward = rememberUpdatedState(onForward)
+    val backward = rememberUpdatedState(onBackward)
+    val toggle = rememberUpdatedState(onToggleBars)
+    Box(
+        modifier
+            .fillMaxSize()
+            .pointerInput(rtl) {
+                detectTapGestures { offset ->
+                    // In an Arabic book the page that follows lies on the left, so the left side
+                    // goes forward, exactly as the arrows under the page do.
+                    val leftZone = offset.x < size.width * 0.3f
+                    val rightZone = offset.x > size.width * 0.7f
+                    val isForward = if (rtl) leftZone else rightZone
+                    val isBackward = if (rtl) rightZone else leftZone
+                    when {
+                        isForward -> forward.value()
+                        isBackward -> backward.value()
+                        else -> toggle.value()
+                    }
+                }
+            },
+        content = content,
+    )
 }
 
 /** The bar at the top: the way back, the title, and whatever the format needs beside them. */
