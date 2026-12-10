@@ -70,6 +70,7 @@ import app.maktaba.reader.R
 import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
+import org.readium.r2.navigator.preferences.Theme
 import app.maktaba.reader.ui.Accent
 import app.maktaba.reader.ui.MaktabaPalette
 import app.maktaba.reader.ui.readerTheme
@@ -296,13 +297,17 @@ fun ReadiumReaderScreen(
     }
 
     val error = failure
-    // The bands above and below the page are the page's own colour, so the safe area never shows
-    // as a strip of another shade in any of his three themes.
-    val pageColour = when (prefs.readerTheme()) {
-        "night" -> androidx.compose.ui.graphics.Color(0xFF14110F)
-        "sepia" -> androidx.compose.ui.graphics.Color(0xFFF3E7CE)
-        else -> Cream
-    }
+    // The bands above and below the page take the page's colour, and they take it from the engine
+    // itself rather than from a copy of it: Theme.LIGHT paints #FFFFFF, SEPIA #FAF4E8, DARK #000000,
+    // and our own copies of those (#F8F2E4, #F3E7CE, #14110F) were three seams he could see. Reading
+    // the value from the engine means the two can never drift apart again.
+    val pageColour = androidx.compose.ui.graphics.Color(
+        when (prefs.readerTheme()) {
+            "night" -> Theme.DARK.backgroundColor
+            "sepia" -> Theme.SEPIA.backgroundColor
+            else -> Theme.LIGHT.backgroundColor
+        },
+    )
     Box(Modifier.fillMaxSize().background(pageColour)) {
         when {
             error != null -> Failure(error, onClose)
