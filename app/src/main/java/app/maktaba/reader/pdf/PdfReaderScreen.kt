@@ -514,9 +514,9 @@ fun PdfReaderScreen(
             )
         }
 
-        // The lock sits over the page, so it is there while he is looking closely and does not
-        // have to leave the zoom to reach it. Its face says which state it is in.
-        if (locked || zoom > 1f) {
+        // With the bars hidden the lock still has to be reachable, so it stays over the page as a
+        // small pill until the bar comes back and carries it.
+        if (!barsVisible && (locked || zoom > 1f)) {
             Row(
                 Modifier
                     .align(Alignment.TopEnd)
@@ -531,6 +531,7 @@ fun PdfReaderScreen(
                             zoom = 1f
                             panX = 0f
                             panY = 0f
+                            scrollY = 0f
                         } else {
                             lockedZoom = zoom
                             locked = true
@@ -559,17 +560,13 @@ fun PdfReaderScreen(
                 modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
                 color = Cream.copy(alpha = 0.97f),
             ) {
+                // The arrow stands alone at one end; the gear and the lock are grouped at the
+                // other, with the title between them taking what is left and shortening itself
+                // rather than pushing either group off the bar.
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { settingsOpen = true }) {
-                        Icon(
-                            Icons.Outlined.Settings,
-                            contentDescription = "إعدادات الصفحة",
-                            tint = Charcoal,
-                        )
-                    }
                     IconButton(onClick = onClose) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
@@ -583,8 +580,54 @@ fun PdfReaderScreen(
                         color = Charcoal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                     )
+                    if (locked || zoom > 1f) {
+                        // The size he pinned, reachable while he is looking closely: its face says
+                        // which state it is in, and one tap lets the page go.
+                        Row(
+                            Modifier
+                                .background(
+                                    if (locked) Terracotta else CreamDeep,
+                                    RoundedCornerShape(20.dp),
+                                )
+                                .clickable {
+                                    if (locked) {
+                                        locked = false
+                                        zoom = 1f
+                                        panX = 0f
+                                        panY = 0f
+                                        scrollY = 0f
+                                    } else {
+                                        lockedZoom = zoom
+                                        locked = true
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                                contentDescription = if (locked) "الحجم مثبَّت" else "تثبيت الحجم",
+                                tint = if (locked) Cream else Charcoal,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text(
+                                if (locked) "مثبَّت" else "تثبيت",
+                                fontSize = 12.sp,
+                                color = if (locked) Cream else Charcoal,
+                            )
+                        }
+                        Spacer(Modifier.size(4.dp))
+                    }
+                    IconButton(onClick = { settingsOpen = true }) {
+                        Icon(
+                            Icons.Outlined.Settings,
+                            contentDescription = "إعدادات الصفحة",
+                            tint = Charcoal,
+                        )
+                    }
                 }
             }
 
