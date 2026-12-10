@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +30,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.outlined.Settings
@@ -58,6 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -151,6 +155,25 @@ fun PdfReaderScreen(
     var coloursOpen by remember { mutableStateOf(false) }
     var goToPageOpen by remember { mutableStateOf(false) }
 
+    // Writing on the page. His marks are their own record, kept by page and by layer; the file he
+    // opened is never written to.
+    val context = LocalContext.current
+    val inkStore = remember { InkStore(context.applicationContext) }
+    var editing by remember { mutableStateOf(false) }
+    var pagesInk by remember(loaded.id) { mutableStateOf<Map<Int, List<InkLayer>>>(emptyMap()) }
+    var layerId by remember { mutableStateOf(FIRST_LAYER) }
+    var tool by remember { mutableStateOf(EditTool.Pen) }
+    var nib by remember { mutableStateOf(Nib.Fountain) }
+    var inkColour by remember { mutableStateOf(INK_COLOURS.first()) }
+    var inkSize by remember { mutableStateOf(0.4f) }
+    var straightenOn by remember { mutableStateOf(false) }
+    var strokeEraser by remember { mutableStateOf(true) }
+    var layersOpen by remember { mutableStateOf(false) }
+    var live by remember { mutableStateOf<InkStroke?>(null) }
+    val undoStack = remember { androidx.compose.runtime.mutableStateListOf<Map<Int, List<InkLayer>>>() }
+    val redoStack = remember { androidx.compose.runtime.mutableStateListOf<Map<Int, List<InkLayer>>>() }
+    var strokeSeq by remember { mutableStateOf(1L) }
+
     // How close he has brought the page, and where he has moved it inside its edges.
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
@@ -193,6 +216,14 @@ fun PdfReaderScreen(
         if (scrolling) scope.launch { listState.animateScrollToItem(target) }
     }
 
+    /** The layers of the page he is on, with one there for him to write in from the first stroke. */
+    fun layersOf(index: Int): List<InkLayer> =
+        pagesInk[index] ?: listOf(InkLayer(FIRST_LAYER, "الطبقة الأولى"))
+
+    fun withLayers(index: Int, layers: List<InkLayer>) {
+        pagesInk = pagesInk.toMutableMap().also { it[index] = layers }
+    }
+
     // The volume keys turn the page here as they do in a book, on the same rule the arrows use, so
     // a button can never disagree with a swipe or a zone.
     DisposableEffect(loaded.id, pages) {
@@ -223,6 +254,13 @@ fun PdfReaderScreen(
             failure = "تعذّر فتح هذا الملف. قد يكون تالفًا أو مقفلًا."
             library.note("pdf open failed for ${loaded.fileName}: ${error.message}")
         }
+    }
+
+    LaunchedEffect(loaded.id) {
+        pagesInk = inkStore.load(loaded.id)
+    }
+    LaunchedEffect(pagesInk) {
+        inkStore.save(loaded.id, pagesInk)
     }
 
     LaunchedEffect(page, pages) {
@@ -269,6 +307,66 @@ fun PdfReaderScreen(
         else {
             val s = min(viewWidth.toFloat() / shown.width, viewHeight.toFloat() / shown.height)
             Offset(shown.width * s, shown.height * s)
+        }
+    }
+
+    /** The state of the page before a change, so «تراجع» can put it back. */
+    fun keepUndo() {
+        undoStack.add(pagesInk)
+        if (undoStack.size > 40) undoStack.removeAt(0)
+        redoStack.clear()
+    }
+
+    /** A touch on the page, said in the page's own terms: a fraction of its width and its height. */
+    fun onPage(at: Offset): InkPoint? {
+        if (fitted.x <= 0f || zoom <= 0f) return null
+        val localX = (at.x - viewWidth / 2f + fitted.x * zoom / 2f - pan.x) / zoom
+        val localY = (at.y - viewHeight / 2f + fitted.y * zoom / 2f - pan.y) / zoom
+        val nx = localX / fitted.x
+        val ny = localY / fitted.y
+        if (nx < -0.02f || nx > 1.02f || ny < -0.02f || ny > 1.02f) return null
+        return InkPoint(nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f))
+    }
+
+    fun addPoint(point: InkPoint) {
+        val current = live ?: return
+        live = current.copy(points = current.points + point)
+    }
+
+    fun finishStroke() {
+        val stroke = live ?: return
+        live = null
+        if (stroke.points.isEmpty()) return
+        val points = if (straightenOn) straighten(stroke.points) else stroke.points
+        keepUndo()
+        val current = layersOf(page)
+        val target = if (current.any { it.id == layerId }) layerId else current.firstOrNull()?.id ?: FIRST_LAYER
+        if (target != layerId) layerId = target
+        val layers = current.map { layer ->
+            if (layer.id == target) layer.copy(strokes = layer.strokes + stroke.copy(points = points))
+            else layer
+        }
+        withLayers(page, layers)
+        strokeSeq += 1
+    }
+
+    /** The thickness a stroke is drawn at, as a share of the page's width. */
+    fun strokeWidth(): Float = 0.0015f + inkSize * 0.012f
+
+    fun eraseAt(at: Offset) {
+        val point = onPage(at) ?: return
+        // The eraser is as wide as the pen is thick; the area eraser takes a wider bite than the
+        // stroke eraser, which lifts one line at a time.
+        val radius = strokeWidth() * (if (strokeEraser) 1.6f else 3.4f)
+        var changed = false
+        val layers = layersOf(page).map { layer ->
+            val kept = layer.strokes.filterNot { it.touchedBy(point.x, point.y, radius) }
+            if (kept.size != layer.strokes.size) changed = true
+            layer.copy(strokes = kept)
+        }
+        if (changed) {
+            keepUndo()
+            withLayers(page, layers)
         }
     }
 
@@ -366,15 +464,43 @@ fun PdfReaderScreen(
                             event.changes.forEach { it.consume() }
                         } else if (!pinching) {
                             val change = pressed.first()
-                            val delta = change.positionChange()
-                            travelled += delta
-                            if (PdfPlacement.holds(zoom)) {
-                                drag(delta.x, delta.y)
+                            if (editing) {
+                                // A finger on the page writes; two fingers still bring it closer.
+                                when (tool) {
+                                    EditTool.Eraser -> eraseAt(change.position)
+                                    else -> {
+                                        val spot = onPage(change.position)
+                                        if (spot != null) {
+                                            val open = live
+                                            if (open == null) {
+                                                live = InkStroke(
+                                                    id = strokeSeq,
+                                                    nib = nib,
+                                                    colour = inkColour,
+                                                    width = strokeWidth(),
+                                                    points = listOf(spot),
+                                                    highlighter = tool == EditTool.Highlighter,
+                                                )
+                                            } else {
+                                                addPoint(spot)
+                                            }
+                                        }
+                                    }
+                                }
                                 change.consume()
                                 taken = true
+                            } else {
+                                val delta = change.positionChange()
+                                travelled += delta
+                                if (PdfPlacement.holds(zoom)) {
+                                    drag(delta.x, delta.y)
+                                    change.consume()
+                                    taken = true
+                                }
                             }
                         }
                     }
+                    if (editing) finishStroke()
                     if (!pinching && !taken) {
                         val slop = viewConfiguration.touchSlop
                         val sideways =
@@ -436,12 +562,10 @@ fun PdfReaderScreen(
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (shown != null && fitted.x > 0f) {
-                    Image(
-                        bitmap = shown.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.FillBounds,
-                        colorFilter = filter,
-                        modifier = Modifier
+                    // The page and his marks are one surface: they are brought closer, moved and
+                    // turned together, so a mark can never drift away from the line it was drawn on.
+                    Box(
+                        Modifier
                             .size(
                                 with(LocalDensity.current) { fitted.x.toDp() },
                                 with(LocalDensity.current) { fitted.y.toDp() },
@@ -452,7 +576,23 @@ fun PdfReaderScreen(
                                 translationX = pan.x,
                                 translationY = pan.y,
                             ),
-                    )
+                    ) {
+                        Image(
+                            bitmap = shown.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            colorFilter = filter,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Canvas(Modifier.fillMaxSize()) {
+                            layersOf(page).forEach { layer ->
+                                if (layer.visible) {
+                                    layer.strokes.forEach { drawInkStroke(it, size.width, size.height) }
+                                }
+                            }
+                            live?.let { drawInkStroke(it, size.width, size.height) }
+                        }
+                    }
                 } else {
                     Text("يُصوَّر…", color = Soft, fontSize = 13.sp)
                 }
@@ -489,7 +629,7 @@ fun PdfReaderScreen(
             }
         }
 
-        if (barsVisible) {
+        if (barsVisible || editing) {
             ReaderTopBar(
                 title = loaded.title,
                 onBack = onClose,
@@ -521,6 +661,17 @@ fun PdfReaderScreen(
                         }
                         Spacer(Modifier.size(4.dp))
                     }
+                    IconButton(onClick = {
+                        if (!editing && scrolling) prefs.choosePdfViewMode("pages")
+                        editing = !editing
+                        bars.reveal()
+                    }) {
+                        Icon(
+                            if (editing) Icons.Filled.Check else Icons.Filled.Create,
+                            contentDescription = if (editing) "إنهاء الكتابة" else "الكتابة على الصفحة",
+                            tint = if (editing) Accent else Charcoal,
+                        )
+                    }
                     IconButton(onClick = { settingsOpen = true }) {
                         Icon(
                             Icons.Outlined.Settings,
@@ -531,17 +682,54 @@ fun PdfReaderScreen(
                 },
             )
 
-            // The bar with the page and the way to another. The line he drags is not here: he asked
-            // for it gone from a document, and the counter and the percentage stay as they are.
-            ReaderBottomBar(
-                position = page + 1,
-                total = pages,
-                fraction = if (pages > 1) page.toFloat() / (pages - 1) else 0f,
-                rtl = rtl,
-                onTurn = { forward -> turn(forward) },
-                onGoToPage = { goToPageOpen = true },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            if (editing) {
+                Box(Modifier.fillMaxWidth().align(Alignment.BottomCenter)) {
+                    PdfEditBar(
+                        tool = tool,
+                        onTool = { tool = it },
+                        nib = nib,
+                        onNib = { nib = it },
+                        colour = inkColour,
+                        onColour = { inkColour = it },
+                        size = inkSize,
+                        onSize = { inkSize = it },
+                        straighten = straightenOn,
+                        onStraighten = { straightenOn = it },
+                        strokeEraser = strokeEraser,
+                        onStrokeEraser = { strokeEraser = it },
+                        canUndo = undoStack.isNotEmpty(),
+                        onUndo = {
+                            if (undoStack.isNotEmpty()) {
+                                val previous = undoStack.removeAt(undoStack.lastIndex)
+                                redoStack.add(pagesInk)
+                                pagesInk = previous
+                            }
+                        },
+                        canRedo = redoStack.isNotEmpty(),
+                        onRedo = {
+                            if (redoStack.isNotEmpty()) {
+                                val next = redoStack.removeAt(redoStack.lastIndex)
+                                undoStack.add(pagesInk)
+                                pagesInk = next
+                            }
+                        },
+                        onLayers = { layersOpen = true },
+                        onDone = { editing = false },
+                    )
+                }
+            } else {
+                // The bar with the page and the way to another. The line he drags is not here: he
+                // asked for it gone from a document, and the counter and the percentage stay.
+                ReaderBottomBar(
+                    position = page + 1,
+                    total = pages,
+                    fraction = if (pages > 1) page.toFloat() / (pages - 1) else 0f,
+                    rtl = rtl,
+                    onTurn = { forward -> turn(forward) },
+                    onGoToPage = { goToPageOpen = true },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
     }
 
@@ -550,6 +738,32 @@ fun PdfReaderScreen(
             pages = pages,
             onGo = { wanted -> page = (wanted - 1).coerceIn(0, (pages - 1).coerceAtLeast(0)) },
             onClose = { goToPageOpen = false },
+        )
+    }
+
+    if (layersOpen) {
+        LayersDialog(
+            layers = layersOf(page),
+            current = layerId,
+            onPick = { layerId = it },
+            onToggle = { id ->
+                withLayers(
+                    page,
+                    layersOf(page).map { if (it.id == id) it.copy(visible = !it.visible) else it },
+                )
+            },
+            onAdd = {
+                keepUndo()
+                val id = "layer-${System.currentTimeMillis()}"
+                withLayers(page, layersOf(page) + InkLayer(id, "طبقة ${layersOf(page).size + 1}"))
+                layerId = id
+            },
+            onDelete = { id ->
+                keepUndo()
+                withLayers(page, layersOf(page).filterNot { it.id == id })
+                if (layerId == id) layerId = FIRST_LAYER
+            },
+            onClose = { layersOpen = false },
         )
     }
 
@@ -647,6 +861,9 @@ fun PdfReaderScreen(
         }
     }
 }
+
+/** The layer a page starts with, so the first stroke has somewhere to go. */
+private const val FIRST_LAYER = "layer-1"
 
 /** One page of the document inside the scrolling column, drawn when it comes into view. */
 @Composable

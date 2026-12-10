@@ -1,0 +1,300 @@
+package app.maktaba.reader.pdf
+
+import android.content.Context
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * Writing on a page of a document. Nothing here touches the file: a mark is its own record, kept by
+ * page and by layer, so it can be restyled, hidden, undone or thrown away long after it was drawn.
+ * A point is stored as a fraction of the page, so the same mark sits in the same place whatever
+ * size the page is drawn at.
+ */
+enum class Nib(val label: String, val weight: Float) {
+    Fountain("قلم حبر", 1f),
+    Ballpoint("قلم جاف", 0.75f),
+    Pencil("قلم رصاص", 0.65f),
+    Brush("فرشاة", 1.5f),
+    Calligraphy("قلم خط", 1.15f),
+}
+
+data class InkPoint(val x: Float, val y: Float)
+
+data class InkStroke(
+    val id: Long,
+    val nib: Nib,
+    val colour: Int,
+    /** The stroke's thickness, as a fraction of the page's width. */
+    val width: Float,
+    val points: List<InkPoint>,
+    val highlighter: Boolean = false,
+) {
+    fun bounds(): FloatArray {
+        var minX = 1f
+        var minY = 1f
+        var maxX = 0f
+        var maxY = 0f
+        points.forEach {
+            minX = min(minX, it.x); maxX = maxOf(maxX, it.x)
+            minY = min(minY, it.y); maxY = maxOf(maxY, it.y)
+        }
+        return floatArrayOf(minX, minY, maxX, maxY)
+    }
+
+    /** Whether an eraser at this place, this wide, touches the stroke. */
+    fun touchedBy(x: Float, y: Float, radius: Float): Boolean {
+        if (points.isEmpty()) return false
+        val reach = radius + width / 2f
+        if (points.size == 1) return hypot(points[0].x - x, points[0].y - y) <= reach
+        for (i in 1 until points.size) {
+            val a = points[i - 1]
+            val b = points[i]
+            if (distanceToSegment(x, y, a, b) <= reach) return true
+        }
+        return false
+    }
+
+    fun inside(box: FloatArray): Boolean {
+        val b = bounds()
+        return b[2] >= box[0] && b[0] <= box[2] && b[3] >= box[1] && b[1] <= box[3]
+    }
+
+    fun with(colour: Int = this.colour, width: Float = this.width): InkStroke =
+        copy(colour = colour, width = width)
+}
+
+data class InkLayer(
+    val id: String,
+    val name: String,
+    val visible: Boolean = true,
+    val strokes: List<InkStroke> = emptyList(),
+)
+
+private fun distanceToSegment(px: Float, py: Float, a: InkPoint, b: InkPoint): Float {
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val length = dx * dx + dy * dy
+    if (length == 0f) return hypot(px - a.x, py - a.y)
+    var t = ((px - a.x) * dx + (py - a.y) * dy) / length
+    t = t.coerceIn(0f, 1f)
+    return hypot(px - (a.x + t * dx), py - (a.y + t * dy))
+}
+
+/**
+ * A stroke as it is drawn. The five nibs are not decoration: each lays the ink down differently —
+ * a fountain pen thickens where the hand slows, a ballpoint keeps one weight, a pencil is thin and
+ * grainy, a brush swells and thins with the speed of the hand, and a calligraphy pen is a flat nib
+ * whose width depends on the direction it is dragged in.
+ */
+fun DrawScope.drawInkStroke(stroke: InkStroke, pageWidth: Float, pageHeight: Float) {
+    val points = stroke.points
+    if (points.isEmpty()) return
+    val base = stroke.width * pageWidth
+    val ink = Color(stroke.colour)
+    val alpha = if (stroke.highlighter) 0.32f else 1f
+    val colour = ink.copy(alpha = if (stroke.highlighter) alpha else ink.alpha)
+    fun at(p: InkPoint) = Offset(p.x * pageWidth, p.y * pageHeight)
+
+    if (points.size == 1) {
+        drawCircle(colour, radius = base / 2f, center = at(points[0]))
+        return
+    }
+
+    for (i in 1 until points.size) {
+        val a = at(points[i - 1])
+        val b = at(points[i])
+        val run = (b - a).getDistance()
+        if (run <= 0.01f) continue
+        val speed = (run / 18f).coerceIn(0f, 1f)
+        val w = when (stroke.nib) {
+            Nib.Ballpoint -> base
+            Nib.Fountain -> base * (1.15f - 0.45f * speed)
+            Nib.Pencil -> base * 0.9f
+            Nib.Brush -> base * (1.35f - 0.75f * speed)
+            Nib.Calligraphy -> {
+                val angle = atan2(b.y - a.y, b.x - a.x)
+                base * (0.25f + 0.75f * abs(sin(angle - CALLIGRAPHY_ANGLE)))
+            }
+        }
+        val cap = if (stroke.highlighter) StrokeCap.Square else StrokeCap.Round
+        drawLine(
+            color = colour,
+            start = a,
+            end = b,
+            strokeWidth = w.coerceAtLeast(0.8f),
+            cap = cap,
+        )
+        // A pencil leaves a little grain beside the line, which is what makes it read as graphite.
+        if (stroke.nib == Nib.Pencil && !stroke.highlighter) {
+            drawLine(
+                color = colour.copy(alpha = 0.28f),
+                start = a + Offset(0.7f, -0.5f),
+                end = b + Offset(0.7f, -0.5f),
+                strokeWidth = w * 0.8f,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
+/** The angle a calligraphy nib is held at, measured from the page's own horizontal. */
+private const val CALLIGRAPHY_ANGLE = 0.7853982f // 45°
+
+/**
+ * «تسوية الخطوط»: a shaking hand is made to draw a straight line. Points are thinned, then each
+ * stretch that is already nearly straight is pulled onto one line, and the rest is smoothed.
+ */
+fun straighten(points: List<InkPoint>): List<InkPoint> {
+    if (points.size < 3) return points
+    val thinned = ArrayList<InkPoint>(points.size)
+    points.forEach { p ->
+        val last = thinned.lastOrNull()
+        if (last == null || hypot(p.x - last.x, p.y - last.y) > 0.0015f) thinned.add(p)
+    }
+    if (thinned.size < 3) return thinned
+    val first = thinned.first()
+    val last = thinned.last()
+    val spanX = last.x - first.x
+    val spanY = last.y - first.y
+    val span = hypot(spanX, spanY)
+    if (span > 0f) {
+        // How far the hand wandered from the straight line between its first and last point.
+        var wander = 0f
+        thinned.forEach { p ->
+            val d = abs((p.x - first.x) * spanY - (p.y - first.y) * spanX) / span
+            if (d > wander) wander = d
+        }
+        if (wander < span * 0.06f) return listOf(first, last)
+    }
+    // Not a line: a light smoothing that keeps the shape but takes the tremble out.
+    val out = ArrayList<InkPoint>(thinned.size)
+    out.add(thinned.first())
+    for (i in 1 until thinned.size - 1) {
+        val a = thinned[i - 1]
+        val b = thinned[i]
+        val c = thinned[i + 1]
+        out.add(InkPoint((a.x + 2 * b.x + c.x) / 4f, (a.y + 2 * b.y + c.y) / 4f))
+    }
+    out.add(thinned.last())
+    return out
+}
+
+/** His marks on one document, page by page, layer by layer, kept beside the app and not in the file. */
+class InkStore(context: Context) {
+
+    private val dir = File(context.applicationContext.filesDir, "ink").apply { mkdirs() }
+
+    fun load(bookId: String): Map<Int, List<InkLayer>> {
+        val file = File(dir, "$bookId.json")
+        if (!file.exists()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(file.readText())
+            val pages = root.optJSONObject("pages") ?: return emptyMap()
+            val out = LinkedHashMap<Int, List<InkLayer>>()
+            pages.keys().forEach { key ->
+                val index = key.toIntOrNull() ?: return@forEach
+                out[index] = readLayers(pages.getJSONArray(key))
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    fun save(bookId: String, pages: Map<Int, List<InkLayer>>) {
+        runCatching {
+            val root = JSONObject()
+            val pagesJson = JSONObject()
+            pages.forEach { (index, layers) ->
+                if (layers.any { it.strokes.isNotEmpty() }) {
+                    pagesJson.put(index.toString(), writeLayers(layers))
+                }
+            }
+            root.put("pages", pagesJson)
+            File(dir, "$bookId.json").writeText(root.toString())
+        }
+    }
+
+    private fun readLayers(array: JSONArray): List<InkLayer> {
+        val out = ArrayList<InkLayer>()
+        for (i in 0 until array.length()) {
+            val layer = array.getJSONObject(i)
+            val strokesJson = layer.optJSONArray("strokes") ?: JSONArray()
+            val strokes = ArrayList<InkStroke>()
+            for (s in 0 until strokesJson.length()) {
+                val stroke = strokesJson.getJSONObject(s)
+                val pointsJson = stroke.getJSONArray("points")
+                val points = ArrayList<InkPoint>(pointsJson.length() / 2)
+                var p = 0
+                while (p + 1 < pointsJson.length()) {
+                    points.add(
+                        InkPoint(
+                            pointsJson.getDouble(p).toFloat(),
+                            pointsJson.getDouble(p + 1).toFloat(),
+                        ),
+                    )
+                    p += 2
+                }
+                strokes.add(
+                    InkStroke(
+                        id = stroke.optLong("id"),
+                        nib = runCatching { Nib.valueOf(stroke.optString("nib")) }
+                            .getOrDefault(Nib.Fountain),
+                        colour = stroke.optInt("colour"),
+                        width = stroke.optDouble("width", 0.004).toFloat(),
+                        points = points,
+                        highlighter = stroke.optBoolean("highlighter"),
+                    ),
+                )
+            }
+            out.add(
+                InkLayer(
+                    id = layer.optString("id"),
+                    name = layer.optString("name"),
+                    visible = layer.optBoolean("visible", true),
+                    strokes = strokes,
+                ),
+            )
+        }
+        return out
+    }
+
+    private fun writeLayers(layers: List<InkLayer>): JSONArray {
+        val out = JSONArray()
+        layers.forEach { layer ->
+            val strokesJson = JSONArray()
+            layer.strokes.forEach { stroke ->
+                val pointsJson = JSONArray()
+                stroke.points.forEach {
+                    pointsJson.put(it.x.toDouble())
+                    pointsJson.put(it.y.toDouble())
+                }
+                strokesJson.put(
+                    JSONObject()
+                        .put("id", stroke.id)
+                        .put("nib", stroke.nib.name)
+                        .put("colour", stroke.colour)
+                        .put("width", stroke.width.toDouble())
+                        .put("highlighter", stroke.highlighter)
+                        .put("points", pointsJson),
+                )
+            }
+            out.put(
+                JSONObject()
+                    .put("id", layer.id)
+                    .put("name", layer.name)
+                    .put("visible", layer.visible)
+                    .put("strokes", strokesJson),
+            )
+        }
+        return out
+    }
+}
