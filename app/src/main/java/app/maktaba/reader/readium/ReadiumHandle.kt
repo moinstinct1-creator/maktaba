@@ -89,6 +89,12 @@ class ReadiumHandle {
         ready = false
     }
 
+    /**
+     * The way this book runs, decided once when it opens: right to left for Arabic, and the other
+     * way for a Latin book. The buttons, the touch zones and the swipe all read this one answer.
+     */
+    var rtl: Boolean = true
+
     fun next(animated: Boolean = true) { navigator?.goForward(animated) }
 
     fun prev(animated: Boolean = true) { navigator?.goBackward(animated) }

@@ -58,6 +58,47 @@ data class TouchZone(
  * so without that order a corner would never answer. A zone he set to «بلا وظيفة» still takes the
  * touch, which is what a zone with no function means.
  */
+/**
+ * The one place a turn is given its direction. A zone's action names the side the page turns
+ * toward: «تقلب لليمين» is a turn to the right, «تقلب لليسار» a turn to the left. In an Arabic book,
+ * which runs right to left, the page that follows lies on the left: so a rightward turn takes him
+ * back a page and a leftward turn takes him forward. The buttons, the zones and the swipe all ask
+ * this same question, so they cannot point different ways again.
+ */
+fun ZoneAction.towardPage(rtl: Boolean): ZoneAction = when {
+    this == ZoneAction.Next -> if (rtl) ZoneAction.Prev else ZoneAction.Next
+    this == ZoneAction.Prev -> if (rtl) ZoneAction.Next else ZoneAction.Prev
+    else -> this
+}
+
+/** True when the book runs right to left, which is the app's own default for Arabic. */
+fun isRightToLeft(direction: String): Boolean = direction != "ltr"
+
+/** The scripts a book is written in from right to left. */
+private val RIGHT_TO_LEFT_LANGUAGES = setOf(
+    "ar", "he", "fa", "ur", "ps", "sd", "ug", "yi", "dv", "ku", "ckb", "arc", "nqo",
+)
+
+/**
+ * The book's own direction, decided once and then obeyed by the buttons, the zones and the swipe.
+ * The file's declared reading progression comes first, then its language; when the book says
+ * nothing, or says several things at once, his own setting decides, and an Arabic app with no
+ * setting answers right to left. One answer per book, never per page.
+ */
+fun bookIsRightToLeft(
+    languages: List<String>,
+    progression: String?,
+    setting: String,
+): Boolean {
+    when (progression?.uppercase()) {
+        "RTL" -> return true
+        "LTR" -> return false
+    }
+    val first = languages.firstOrNull()?.substringBefore('-')?.substringBefore('_')?.lowercase()
+    if (first != null && first.isNotBlank()) return first in RIGHT_TO_LEFT_LANGUAGES
+    return isRightToLeft(setting)
+}
+
 fun zoneAt(zones: List<TouchZone>, x: Float, y: Float): TouchZone? {
     val order = listOf("topRight", "topLeft", "middle", "right", "left")
     return zones.sortedBy { zone ->

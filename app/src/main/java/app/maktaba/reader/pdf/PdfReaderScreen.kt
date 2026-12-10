@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -64,7 +65,7 @@ import java.io.File
  * It is drawn by Android's own PDF renderer, so the app grows by no library and by no native code.
  */
 @Composable
-fun PdfReaderScreen(bookId: String, library: Library, onClose: () -> Unit) {
+fun PdfReaderScreen(bookId: String, library: Library, rtl: Boolean, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var book by remember(bookId) { mutableStateOf<Book?>(null) }
     LaunchedEffect(bookId) {
@@ -234,22 +235,52 @@ fun PdfReaderScreen(bookId: String, library: Library, onClose: () -> Unit) {
                             }
                         }
                     }
-                    .pointerInput(zoom) {
+                    .pointerInput(zoom, rtl) {
                         detectTapGestures { offset ->
+                            // In an Arabic book the page that follows lies on the left, so the left
+                            // side goes forward and the right side goes back, exactly as the two
+                            // buttons under the page do.
+                            val leftZone = offset.x < size.width * 0.3f
+                            val rightZone = offset.x > size.width * 0.7f
+                            val forward = if (rtl) leftZone else rightZone
+                            val backward = if (rtl) rightZone else leftZone
                             when {
                                 zoom > 1f -> {
                                     zoom = 1f
                                     panX = 0f
                                     panY = 0f
                                 }
-                                offset.x < size.width * 0.3f -> {
-                                    if (page > 0) page-- else barsVisible = true
-                                }
-                                offset.x > size.width * 0.7f -> {
+                                forward -> {
                                     if (page < pages - 1) page++ else barsVisible = true
+                                }
+                                backward -> {
+                                    if (page > 0) page-- else barsVisible = true
                                 }
                                 else -> barsVisible = !barsVisible
                             }
+                        }
+                    }
+                    // A swipe turns the page too: the page is dragged the way it lies, so in an
+                    // Arabic book a drag to the right brings the page that follows.
+                    .pointerInput(zoom, rtl) {
+                        if (zoom > 1f) return@pointerInput
+                        var travelled = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { travelled = 0f },
+                            onDragEnd = {
+                                val threshold = 56.dp.toPx()
+                                if (kotlin.math.abs(travelled) > threshold) {
+                                    val forward = if (rtl) travelled > 0 else travelled < 0
+                                    if (forward) {
+                                        if (page < pages - 1) page++
+                                    } else {
+                                        if (page > 0) page--
+                                    }
+                                }
+                            },
+                        ) { change, dragAmount ->
+                            travelled += dragAmount
+                            change.consume()
                         }
                     }
                     .pointerInput(Unit) {
@@ -303,7 +334,15 @@ fun PdfReaderScreen(bookId: String, library: Library, onClose: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(onClick = { if (page > 0) page-- }) {
+                    IconButton(
+                        onClick = {
+                            if (rtl) {
+                                if (page > 0) page--
+                            } else {
+                                if (page < pages - 1) page++
+                            }
+                        },
+                    ) {
                         Icon(Icons.Filled.ChevronRight, contentDescription = "السابق", tint = Charcoal)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -324,7 +363,15 @@ fun PdfReaderScreen(bookId: String, library: Library, onClose: () -> Unit) {
                             color = Terracotta,
                         )
                     }
-                    IconButton(onClick = { if (page < pages - 1) page++ }) {
+                    IconButton(
+                        onClick = {
+                            if (rtl) {
+                                if (page < pages - 1) page++
+                            } else {
+                                if (page > 0) page--
+                            }
+                        },
+                    ) {
                         Icon(Icons.Filled.ChevronLeft, contentDescription = "التالي", tint = Charcoal)
                     }
                 }

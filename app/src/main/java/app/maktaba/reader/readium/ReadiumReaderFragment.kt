@@ -49,6 +49,12 @@ class ReadiumReaderFragment : Fragment() {
         val prefs = ReaderPrefs(requireContext())
 
         handle.toc = flatten(publication.tableOfContents)
+        // The book's own language and declared progression decide its direction, once.
+        handle.rtl = app.maktaba.reader.ui.bookIsRightToLeft(
+            languages = publication.metadata.languages,
+            progression = publication.metadata.readingProgression?.name,
+            setting = prefs.direction,
+        )
 
         val factory = EpubNavigatorFactory(publication = publication)
         childFragmentManager.fragmentFactory = factory.createFragmentFactory(

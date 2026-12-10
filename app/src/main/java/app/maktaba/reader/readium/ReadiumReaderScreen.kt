@@ -75,6 +75,8 @@ import app.maktaba.reader.epub.EpubSearch
 import app.maktaba.reader.ui.Cream
 import app.maktaba.reader.ui.DirectionControl
 import app.maktaba.reader.ui.FontFamilyControl
+import app.maktaba.reader.ui.isRightToLeft
+import app.maktaba.reader.ui.towardPage
 import app.maktaba.reader.ui.LayoutModeControl
 import app.maktaba.reader.ui.MarginsControl
 import app.maktaba.reader.ui.Soft
@@ -204,7 +206,8 @@ fun ReadiumReaderScreen(
     // does what he gave it. The page still gets every touch; this only reads where it landed.
     DisposableEffect(handle) {
         handle.onTapAt = { x, y ->
-            when (zoneAt(zones.zones, x, y)?.action) {
+            val rtl = handle.rtl
+            when (zoneAt(zones.zones, x, y)?.action?.towardPage(rtl)) {
                 ZoneAction.Next -> handle.next(prefs.animatedTurns)
                 ZoneAction.Prev -> handle.prev(prefs.animatedTurns)
                 ZoneAction.Options -> handle.toggleBars()
@@ -408,7 +411,13 @@ fun ReadiumReaderScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(onClick = { handle.prev(prefs.animatedTurns) }) {
+                    // The right side holds the page before this one in an Arabic book.
+                    IconButton(
+                        onClick = {
+                            if (handle.rtl) handle.prev(prefs.animatedTurns)
+                            else handle.next(prefs.animatedTurns)
+                        },
+                    ) {
                         Icon(Icons.Filled.ChevronRight, contentDescription = "السابق")
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -425,7 +434,12 @@ fun ReadiumReaderScreen(
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
-                    IconButton(onClick = { handle.next(prefs.animatedTurns) }) {
+                    IconButton(
+                        onClick = {
+                            if (handle.rtl) handle.next(prefs.animatedTurns)
+                            else handle.prev(prefs.animatedTurns)
+                        },
+                    ) {
                         Icon(Icons.Filled.ChevronLeft, contentDescription = "التالي")
                     }
                 }

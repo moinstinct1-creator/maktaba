@@ -311,7 +311,12 @@ private fun BookRoute(
     LaunchedEffect(bookId) { format = library.book(bookId)?.format }
     when (format) {
         null -> Box(Modifier.fillMaxSize())
-        "PDF" -> app.maktaba.reader.pdf.PdfReaderScreen(bookId, library, onClose)
+        "PDF" -> app.maktaba.reader.pdf.PdfReaderScreen(
+            bookId = bookId,
+            library = library,
+            rtl = app.maktaba.reader.ui.isRightToLeft(prefs.direction),
+            onClose = onClose,
+        )
         else -> ReadiumReaderScreen(bookId, library, prefs, zones, onClose)
     }
 }
