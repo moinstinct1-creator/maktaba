@@ -11,6 +11,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import app.maktaba.reader.ui.Destination
+import app.maktaba.reader.ui.EmptyDestinationScreen
+import app.maktaba.reader.ui.MaktabaDrawer
+import app.maktaba.reader.ui.Cream
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import app.maktaba.reader.data.Library
@@ -90,6 +103,9 @@ private fun App(
 ) {
     var openBook by remember { mutableStateOf<String?>(null) }
     var showPlugins by remember { mutableStateOf(false) }
+    var destination by remember { mutableStateOf<Destination?>(null) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(handedBook) {
         val handed = handedBook ?: return@LaunchedEffect
@@ -107,12 +123,39 @@ private fun App(
             BackHandler { showPlugins = false }
             PluginsScreen(library) { showPlugins = false }
         }
-        else -> LibraryScreen(
-            library = library,
-            onOpen = { openBook = it },
-            onPlugins = { showPlugins = true },
-            outsideFailure = handedFailure,
-            onDismissOutsideFailure = onHandedFailureDismissed,
-        )
+        else -> CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                drawerContent = {
+                    ModalDrawerSheet(
+                        drawerContainerColor = Cream,
+                        drawerShape = androidx.compose.foundation.shape.RoundedCornerShape(0.dp),
+                    ) {
+                        MaktabaDrawer(
+                            current = destination ?: Destination.Reading,
+                            onPick = { picked ->
+                                destination = picked
+                                scope.launch { drawerState.close() }
+                            },
+                        )
+                    }
+                },
+            ) {
+                val current = destination
+                if (current == null || current == Destination.Reading) {
+                    LibraryScreen(
+                        library = library,
+                        onOpen = { openBook = it },
+                        onPlugins = { showPlugins = true },
+                        onMenu = { scope.launch { drawerState.open() } },
+                        outsideFailure = handedFailure,
+                        onDismissOutsideFailure = onHandedFailureDismissed,
+                    )
+                } else {
+                    BackHandler { destination = null }
+                    EmptyDestinationScreen(current.label) { destination = null }
+                }
+            }
+        }
     }
 }

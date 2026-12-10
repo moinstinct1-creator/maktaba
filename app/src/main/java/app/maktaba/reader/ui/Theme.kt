@@ -27,3 +27,11 @@ fun MaktabaTheme(content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+// The library's own palette, from his designs. Kept separate from the reader's colours so the
+// reading screen does not change when the library is restyled.
+val Cream = Color(0xFFF8F2E4)
+val CreamDeep = Color(0xFFEFE3C8)
+val Terracotta = Color(0xFFC0633C)
+val Charcoal = Color(0xFF2C2620)
+val Soft = Color(0xFF8A8175)

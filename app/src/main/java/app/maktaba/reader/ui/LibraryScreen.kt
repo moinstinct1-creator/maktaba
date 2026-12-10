@@ -2,8 +2,10 @@ package app.maktaba.reader.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,19 +18,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,9 +44,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Library
 import kotlinx.coroutines.launch
@@ -57,6 +64,7 @@ fun LibraryScreen(
     library: Library,
     onOpen: (String) -> Unit,
     onPlugins: () -> Unit,
+    onMenu: () -> Unit,
     outsideFailure: String? = null,
     onDismissOutsideFailure: () -> Unit = {},
 ) {
@@ -95,42 +103,17 @@ fun LibraryScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Paper)
-            .systemBarsPadding()
+            .background(Cream)
+            .systemBarsPadding(),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "المكتبة",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = Ink,
-            )
-            Spacer(Modifier.width(8.dp))
-            // So he can tell at a glance that what he installed is a test build.
-            Text(
-                "تجريبي ${app.maktaba.reader.BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.labelSmall,
-                color = Leather,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onPlugins) { Text("الإضافات") }
-            IconButton(onClick = { picker.launch(arrayOf("*/*")) }) {
-                Icon(Icons.Filled.Add, contentDescription = "أضف كتابًا", tint = Leather)
-            }
-        }
+        TopBar(onMenu = onMenu, onPlugins = onPlugins, onAdd = { picker.launch(arrayOf("*/*")) })
 
         message?.let {
             Text(
                 it,
-                Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = Muted,
+                Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                color = Soft,
             )
         }
 
@@ -151,27 +134,27 @@ fun LibraryScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(horizontal = 32.dp),
                 ) {
-                    Text("لا كتب في المكتبة بعد", style = MaterialTheme.typography.titleMedium, color = Ink)
+                    Text("لا كتب في المكتبة بعد", fontSize = 17.sp, color = Charcoal)
                     Spacer(Modifier.height(8.dp))
-                    Text("اضغط + واختر ملف EPUB من هاتفك", color = Muted)
+                    Text("اضغط + واختر ملف EPUB من هاتفك", color = Soft)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "أو من مدير الملفات: اضغط الكتاب واختر «فتح باستخدام» ← المكتبة",
-                        color = Muted,
-                        style = MaterialTheme.typography.bodySmall,
+                        color = Soft,
+                        fontSize = 13.sp,
                     )
                 }
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(104.dp),
-                contentPadding = PaddingValues(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 if (continueReading != null) {
-                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
                         ContinueCard(continueReading!!, onOpen)
                     }
                 }
@@ -204,6 +187,56 @@ fun LibraryScreen(
     }
 }
 
+@Composable
+private fun TopBar(onMenu: () -> Unit, onPlugins: () -> Unit, onAdd: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Filled.Menu,
+            contentDescription = "القائمة",
+            tint = Charcoal,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onMenu)
+                .padding(8.dp)
+                .size(22.dp),
+        )
+        Spacer(Modifier.weight(1f))
+        Text("المكتبة", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Charcoal)
+        Spacer(Modifier.width(10.dp))
+        Text("يُقرأ", fontSize = 15.sp, color = Terracotta)
+        Spacer(Modifier.weight(1f))
+        Text(
+            "الإضافات",
+            fontSize = 14.sp,
+            color = Charcoal,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onPlugins)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Box(
+            Modifier
+                .size(38.dp)
+                .background(CreamDeep, CircleShape)
+                .clickable(onClick = onAdd),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = "أضف كتابًا",
+                tint = Charcoal,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
 /**
  * What did not come in, file by file, in Arabic, and it stays until he closes it.
  * A bare count tells him nothing about which file or why.
@@ -214,41 +247,31 @@ private fun ImportProblems(
     outside: String?,
     onDismiss: () -> Unit,
 ) {
-    Surface(
-        color = PaperDeep,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
+    Column(
+        Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .background(CreamDeep, RoundedCornerShape(14.dp))
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp),
     ) {
-        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {
-            if (outside != null) {
-                Text(
-                    outside,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Ink,
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-            for (item in rejected) {
-                Text(
-                    "«${item.name}»",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = Ink,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    item.reason,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Muted,
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("حسنًا") }
-            }
+        if (outside != null) {
+            Text(outside, fontSize = 13.sp, color = Charcoal)
+            Spacer(Modifier.height(8.dp))
+        }
+        for (item in rejected) {
+            Text(
+                "«${item.name}»",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = Charcoal,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(item.reason, fontSize = 12.sp, color = Soft)
+            Spacer(Modifier.height(8.dp))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("حسنًا", color = Terracotta) }
         }
     }
 }
@@ -259,34 +282,42 @@ private fun ContinueCard(book: Book, onOpen: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(PaperDeep)
+            .background(CreamDeep, RoundedCornerShape(18.dp))
             .combinedClickable(onClick = { onOpen(book.id) }, onLongClick = {})
-            .padding(12.dp),
+            .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(
-            book.coverFile,
-            Modifier
-                .width(56.dp)
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(6.dp)),
-        )
-        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text("متابعة القراءة", style = MaterialTheme.typography.labelSmall, color = Muted)
+            Text("متابعة القراءة", fontSize = 13.sp, color = Soft)
+            Spacer(Modifier.height(2.dp))
             Text(
                 book.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = Ink,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = Charcoal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(6.dp))
-            ProgressBar(book.fraction, Modifier.fillMaxWidth())
-            Spacer(Modifier.height(4.dp))
-            Text("${(book.fraction * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = Muted)
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${(book.fraction * 100).roundToInt()}%",
+                    fontSize = 15.sp,
+                    color = Charcoal,
+                )
+                Spacer(Modifier.width(10.dp))
+                ProgressLine(book.fraction, Modifier.weight(1f))
+            }
         }
+        Spacer(Modifier.width(14.dp))
+        Cover(
+            book.coverFile,
+            Modifier
+                .width(66.dp)
+                .aspectRatio(2f / 3f)
+                .shadow(6.dp, RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(8.dp)),
+        )
     }
 }
 
@@ -299,30 +330,102 @@ private fun BookCell(book: Book, onOpen: () -> Unit, onLongPress: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(8.dp))
+                .shadow(7.dp, RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .combinedClickable(onClick = onOpen, onLongClick = onLongPress),
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Text(
             book.title,
-            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
-            color = Ink,
+            color = Charcoal,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         if (book.author.isNotEmpty()) {
             Text(
                 book.author,
-                style = MaterialTheme.typography.labelSmall,
-                color = Muted,
+                fontSize = 12.sp,
+                color = Soft,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (book.fraction > 0f) {
-            Spacer(Modifier.height(6.dp))
-            ProgressBar(book.fraction, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        ProgressLine(book.fraction, Modifier.fillMaxWidth())
+    }
+}
+
+/** A thin line with a bead at the reading position, as on his design. */
+@Composable
+private fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
+    val safe = fraction.coerceIn(0f, 1f)
+    Canvas(modifier.height(10.dp)) {
+        val y = size.height / 2f
+        val stroke = 2.dp.toPx()
+        drawLine(
+            color = CreamDeep,
+            start = Offset(0f, y),
+            end = Offset(size.width, y),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        if (safe > 0f) {
+            val x = size.width * safe
+            drawLine(
+                color = Charcoal,
+                start = Offset(0f, y),
+                end = Offset(x, y),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = Charcoal,
+                radius = 3.5.dp.toPx(),
+                center = Offset(x.coerceIn(3.5.dp.toPx(), size.width - 3.5.dp.toPx()), y),
+            )
+        }
+    }
+}
+
+/**
+ * A destination he has named but not yet described. It says its own name and nothing else,
+ * so nothing is invented on his behalf.
+ */
+@Composable
+fun EmptyDestinationScreen(label: String, onBack: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Cream)
+            .systemBarsPadding(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = Charcoal,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "رجوع",
+                fontSize = 15.sp,
+                color = Terracotta,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("لا شيء هنا بعد", fontSize = 15.sp, color = Soft)
         }
     }
 }
