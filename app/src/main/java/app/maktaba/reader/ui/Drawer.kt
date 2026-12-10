@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Layers
@@ -44,19 +45,27 @@ import androidx.compose.ui.unit.sp
 enum class Destination(val label: String, val icon: ImageVector) {
     Reading("يُقرأ", Icons.Outlined.MenuBook),
     Favorites("المفضلة", Icons.Outlined.StarBorder),
-    ReadLater("القراءة لاحقًا", Icons.Outlined.Schedule),
+    ReadLater("لاحقًا", Icons.Outlined.Schedule),
     Finished("المقروء", Icons.Outlined.DoneAll),
     Authors("المؤلفون", Icons.Outlined.PersonOutline),
     Collections("المجموعات", Icons.Outlined.LibraryBooks),
     Formats("الصيغ", Icons.Outlined.Layers),
     Folders("المجلدات", Icons.Outlined.FolderOpen),
-    Trash("سلة المهملات", Icons.Outlined.DeleteOutline),
-    Settings("الإعدادات", Icons.Outlined.Settings),
+    Trash("المحذوفات", Icons.Outlined.DeleteOutline),
+    Plugins("الإضافات", Icons.Outlined.Extension),
+    Settings("الإعدادات", Icons.Outlined.Settings);
+
+    /** Windows he can add to or remove from the drawer from settings. */
+    val isWindow: Boolean get() = this != Plugins && this != Settings
+
+    /** The window the app opens on; it is always in the drawer. */
+    val isHome: Boolean get() = this == Reading
 }
 
 @Composable
 fun MaktabaDrawer(
     current: Destination,
+    shown: List<Destination>,
     onPick: (Destination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -98,12 +107,15 @@ fun MaktabaDrawer(
             }
         }
 
-        Destination.entries.filter { it != Destination.Settings }.forEach { destination ->
+        shown.filter { it.isWindow }.forEach { destination ->
             DrawerRow(destination, destination == current) { onPick(destination) }
         }
 
         Spacer(Modifier.weight(1f))
         HorizontalDivider(color = CreamDeep, thickness = 1.dp)
+        DrawerRow(Destination.Plugins, current == Destination.Plugins) {
+            onPick(Destination.Plugins)
+        }
         DrawerRow(Destination.Settings, current == Destination.Settings) {
             onPick(Destination.Settings)
         }

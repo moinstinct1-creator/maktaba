@@ -23,6 +23,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import app.maktaba.reader.ui.Destination
 import app.maktaba.reader.ui.EmptyDestinationScreen
 import app.maktaba.reader.ui.MaktabaDrawer
+import app.maktaba.reader.ui.SettingsScreen
+import app.maktaba.reader.ui.WindowPrefs
 import app.maktaba.reader.ui.Cream
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
@@ -52,11 +54,13 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         library = Library(applicationContext)
         val prefs = ReaderPrefs(applicationContext)
+        val windows = WindowPrefs(applicationContext)
         setContent {
             MaktabaTheme {
                 App(
                     library = library,
                     prefs = prefs,
+                    windows = windows,
                     handedBook = handedBook,
                     handedFailure = handedFailure,
                     onHandedBookTaken = { handedBook = null },
@@ -96,6 +100,7 @@ class MainActivity : FragmentActivity() {
 private fun App(
     library: Library,
     prefs: ReaderPrefs,
+    windows: WindowPrefs,
     handedBook: String?,
     handedFailure: String?,
     onHandedBookTaken: () -> Unit,
@@ -133,8 +138,14 @@ private fun App(
                     ) {
                         MaktabaDrawer(
                             current = destination ?: Destination.Reading,
+                            shown = windows.shown,
                             onPick = { picked ->
-                                destination = picked
+                                if (picked == Destination.Plugins) {
+                                    destination = null
+                                    showPlugins = true
+                                } else {
+                                    destination = picked
+                                }
                                 scope.launch { drawerState.close() }
                             },
                         )
@@ -142,18 +153,29 @@ private fun App(
                 },
             ) {
                 val current = destination
-                if (current == null || current == Destination.Reading) {
-                    LibraryScreen(
+                val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
+                val openPlugins: () -> Unit = { showPlugins = true }
+                when {
+                    current == null || current == Destination.Reading -> LibraryScreen(
                         library = library,
                         onOpen = { openBook = it },
-                        onPlugins = { showPlugins = true },
-                        onMenu = { scope.launch { drawerState.open() } },
+                        onPlugins = openPlugins,
+                        onMenu = openDrawer,
                         outsideFailure = handedFailure,
                         onDismissOutsideFailure = onHandedFailureDismissed,
                     )
-                } else {
-                    BackHandler { destination = null }
-                    EmptyDestinationScreen(current.label) { destination = null }
+                    current == Destination.Settings -> {
+                        BackHandler { destination = null }
+                        SettingsScreen(windows, onMenu = openDrawer, onPlugins = openPlugins)
+                    }
+                    else -> {
+                        BackHandler { destination = null }
+                        EmptyDestinationScreen(
+                            label = current.label,
+                            onMenu = openDrawer,
+                            onPlugins = openPlugins,
+                        )
+                    }
                 }
             }
         }

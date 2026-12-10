@@ -106,7 +106,12 @@ fun LibraryScreen(
             .background(Cream)
             .systemBarsPadding(),
     ) {
-        TopBar(onMenu = onMenu, onPlugins = onPlugins, onAdd = { picker.launch(arrayOf("*/*")) })
+        TopBar(
+            onMenu = onMenu,
+            onPlugins = onPlugins,
+            title = "يُقرأ",
+            onAdd = { picker.launch(arrayOf("*/*")) },
+        )
 
         message?.let {
             Text(
@@ -188,7 +193,12 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun TopBar(onMenu: () -> Unit, onPlugins: () -> Unit, onAdd: () -> Unit) {
+internal fun TopBar(
+    onMenu: () -> Unit,
+    onPlugins: () -> Unit,
+    title: String,
+    onAdd: (() -> Unit)? = null,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -208,7 +218,7 @@ private fun TopBar(onMenu: () -> Unit, onPlugins: () -> Unit, onAdd: () -> Unit)
         Spacer(Modifier.weight(1f))
         Text("المكتبة", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Charcoal)
         Spacer(Modifier.width(10.dp))
-        Text("يُقرأ", fontSize = 15.sp, color = Terracotta)
+        Text(title, fontSize = 15.sp, color = Terracotta)
         Spacer(Modifier.weight(1f))
         Text(
             "الإضافات",
@@ -219,20 +229,22 @@ private fun TopBar(onMenu: () -> Unit, onPlugins: () -> Unit, onAdd: () -> Unit)
                 .clickable(onClick = onPlugins)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
         )
-        Spacer(Modifier.width(6.dp))
-        Box(
-            Modifier
-                .size(38.dp)
-                .background(CreamDeep, CircleShape)
-                .clickable(onClick = onAdd),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Filled.Add,
-                contentDescription = "أضف كتابًا",
-                tint = Charcoal,
-                modifier = Modifier.size(20.dp),
-            )
+        if (onAdd != null) {
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .background(CreamDeep, CircleShape)
+                    .clickable(onClick = onAdd),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = "أضف كتابًا",
+                    tint = Charcoal,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -394,36 +406,18 @@ private fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
  * so nothing is invented on his behalf.
  */
 @Composable
-fun EmptyDestinationScreen(label: String, onBack: () -> Unit) {
+fun EmptyDestinationScreen(
+    label: String,
+    onMenu: () -> Unit,
+    onPlugins: () -> Unit,
+) {
     Column(
         Modifier
             .fillMaxSize()
             .background(Cream)
             .systemBarsPadding(),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                label,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = Charcoal,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "رجوع",
-                fontSize = 15.sp,
-                color = Terracotta,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onBack)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-        }
+        TopBar(onMenu = onMenu, onPlugins = onPlugins, title = label)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("لا شيء هنا بعد", fontSize = 15.sp, color = Soft)
         }
