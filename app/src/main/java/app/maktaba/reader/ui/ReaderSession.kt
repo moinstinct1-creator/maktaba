@@ -41,6 +41,8 @@ class ReaderSession(
     var rtl by mutableStateOf(true)
     var failure by mutableStateOf<String?>(null)
     var status by mutableStateOf("بنفتح الصفحة")
+    var framePath by mutableStateOf("-")
+    var pageProbe by mutableStateOf("-")
     var panel by mutableStateOf<PluginPanel?>(null)
     var webView by mutableStateOf<ReaderWebView?>(null)
 
@@ -309,6 +311,15 @@ class ReaderSession(
             mark("js: $message")
             library.note("js: $message")
             // What he sees while it loads, in plain words, without pressing anything.
+            if (message.startsWith("frame: ")) {
+                framePath = when {
+                    message.contains("src") -> "عادي"
+                    message.contains("srcdoc") -> "بديل srcdoc"
+                    message.contains("write") -> "كتابة مباشرة"
+                    else -> message
+                }
+            }
+            if (message.startsWith("page: ")) pageProbe = message.removePrefix("page: ")
             status = when {
                 message.startsWith("frame: src") -> "الصفحة بتفتح - المسار العادي"
                 message.startsWith("frame: srcdoc") -> "الصفحة بتفتح - مسار بديل"

@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -332,6 +333,8 @@ private fun BottomBar(session: ReaderSession, onSettings: () -> Unit) {
                 if (session.total > 0) "${session.page} / ${session.total}" else "",
                 style = MaterialTheme.typography.labelMedium,
                 color = Muted,
+                // Latin order: an RTL paragraph would render this as "249 / 1".
+                textDirection = TextDirection.Ltr,
             )
             Spacer(Modifier.width(12.dp))
             Box(Modifier.weight(1f)) {
@@ -419,6 +422,14 @@ private fun SettingsSheet(session: ReaderSession, prefs: ReaderPrefs, onClose: (
                 TextButton(onClick = onClose) { Text("تم") }
             }
 
+            // Always readable, even when the page itself is not: which way the book
+            // document got into the frame, and what is on the current page.
+            Text(
+                "مسار الصفحة: ${session.framePath} · ${session.pageProbe}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Muted,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
             ChoiceRow(
                 label = "الوضع",
                 options = listOf("day" to "نهاري", "sepia" to "سيبيا", "night" to "ليلي"),

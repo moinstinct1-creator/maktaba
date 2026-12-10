@@ -153,6 +153,18 @@ const onRelocate = e => {
         Number(location.total || 0),
         state.rtl ? 1 : 0,
     )
+    // What is actually on the page: if the text is there but the picture is not,
+    // that is a different fault from an empty page, and this says which.
+    try {
+        const contents = contentsOf()
+        const doc = contents[0] && contents[0].doc
+        if (doc) {
+            const images = Array.from(doc.images || [])
+            const shown = images.filter(img => img.complete && img.naturalWidth > 0).length
+            const text = (doc.body && doc.body.innerText ? doc.body.innerText : '').length
+            post('log', `page: text=${text} images=${shown}/${images.length}`)
+        }
+    } catch (err) { /* the page moved on; nothing to measure */ }
 }
 
 
