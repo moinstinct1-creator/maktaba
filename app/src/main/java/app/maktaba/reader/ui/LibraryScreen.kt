@@ -77,7 +77,9 @@ fun LibraryScreen(
     onDismissOutsideFailure: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
-    val books by library.books.collectAsState(initial = emptyList())
+    // «يُقرأ» lists what he opened, not what he imported: importing is not reading.
+    val books by library.started.collectAsState(initial = emptyList())
+    val everything by library.books.collectAsState(initial = emptyList())
     val continueReading by library.continueReading.collectAsState(initial = null)
     var message by remember { mutableStateOf<String?>(null) }
     var rejected by remember { mutableStateOf<List<Rejected>>(emptyList()) }
@@ -152,7 +154,11 @@ fun LibraryScreen(
                         modifier = Modifier.width(150.dp),
                     )
                     Spacer(Modifier.height(20.dp))
-                    Text("لا كتب في المكتبة بعد", fontSize = 17.sp, color = Charcoal)
+                    Text(
+                        if (everything.isEmpty()) "لا كتب في المكتبة بعد" else "لا كتب في «يُقرأ» بعد",
+                        fontSize = 17.sp,
+                        color = Charcoal,
+                    )
                     Spacer(Modifier.height(8.dp))
                     Text("اضغط + واختر ملف EPUB من هاتفك", color = Soft)
                     Spacer(Modifier.height(6.dp))

@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Book::class, Plugin::class, Folder::class, Collection::class, CollectionBook::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class MaktabaDatabase : RoomDatabase() {
@@ -72,12 +72,23 @@ abstract class MaktabaDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * «يُقرأ» became a list he keeps: a book enters it when he opens it, and «إزالة من القائمة»
+         * takes it out without deleting anything. Every book he already has starts in it, which is
+         * where it was before.
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN inReading INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun get(context: Context): MaktabaDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 MaktabaDatabase::class.java,
                 "maktaba.db",
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
         }
     }
 }

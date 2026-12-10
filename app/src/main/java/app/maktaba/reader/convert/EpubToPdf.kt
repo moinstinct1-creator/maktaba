@@ -44,9 +44,9 @@ data class PdfLook(
  */
 object EpubToPdf {
 
-    private sealed interface Block
-    private class Para(val text: String, val heading: Int) : Block
-    private class Pic(val bitmap: Bitmap) : Block
+    internal sealed interface Block
+    internal class Para(val text: String, val heading: Int) : Block
+    internal class Pic(val bitmap: Bitmap) : Block
 
     fun convert(
         context: Context,
@@ -238,7 +238,7 @@ object EpubToPdf {
 
     // ---- reading the book ----
 
-    private fun spine(file: File): List<java.util.zip.ZipEntry> = ZipFile(file).use { zip ->
+    internal fun spine(file: File): List<java.util.zip.ZipEntry> = ZipFile(file).use { zip ->
         val container = zip.entryText("META-INF/container.xml") ?: ""
         val opfPath = Regex("<rootfile[^>]*full-path\\s*=\\s*\"([^\"]+)\"")
             .find(container)?.groupValues?.get(1)
@@ -270,11 +270,11 @@ object EpubToPdf {
         ordered
     }
 
-    private fun attr(tag: String, name: String): String? =
+    internal fun attr(tag: String, name: String): String? =
         Regex("\\b" + name + "\\s*=\\s*\"([^\"]*)\"").find(tag)?.groupValues?.get(1)
             ?: Regex("\\b" + name + "\\s*=\\s*'([^']*)'").find(tag)?.groupValues?.get(1)
 
-    private fun resolve(base: String, href: String): String {
+    internal fun resolve(base: String, href: String): String {
         val clean = href.substringBefore('#')
         val decoded = runCatching { java.net.URLDecoder.decode(clean, "UTF-8") }.getOrDefault(clean)
         if (decoded.startsWith("/")) return decoded.removePrefix("/")
@@ -290,13 +290,13 @@ object EpubToPdf {
         return parts.joinToString("/")
     }
 
-    private fun ZipFile.entryText(name: String): String? = runCatching {
+    internal fun ZipFile.entryText(name: String): String? = runCatching {
         getEntry(name)?.let { entry -> getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) } }
     }.getOrNull()
 
     // ---- reading one part of the book ----
 
-    private fun blocks(html: String, base: String, zip: ZipFile): List<Block> {
+    internal fun blocks(html: String, base: String, zip: ZipFile): List<Block> {
         val out = ArrayList<Block>()
         val body = html
             .replace(Regex("(?is)<head.*?</head>"), " ")

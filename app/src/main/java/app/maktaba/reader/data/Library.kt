@@ -44,6 +44,8 @@ class Library(private val context: Context) {
 
     val books: Flow<List<Book>> = db.books().observeAll()
     val continueReading: Flow<Book?> = db.books().observeContinue()
+    /** What «يُقرأ» lists: the books he actually opened. */
+    val started: Flow<List<Book>> = db.books().observeStarted()
     val plugins: Flow<List<Plugin>> = db.plugins().observeAll()
     val folders: Flow<List<Folder>> = db.folders().observeAll()
     val favorites: Flow<List<Book>> = db.books().observeFavorites()
@@ -222,6 +224,20 @@ class Library(private val context: Context) {
                 file.writeBytes(converted)
             }
 
+            // A DOCX is turned into an EPUB that keeps its shape: its chapters, its paragraphs and
+            // its pictures. Its look is not carried, because an EPUB lets the reader choose the
+            // face and the size; the screen says so when it is added.
+            if (ext == "docx") {
+                val source = file.readBytes()
+                val converted = app.maktaba.reader.convert.DocxToEpub
+                    .toEpubBytes(source, displayName(uri))
+                if (converted == null) {
+                    file.delete()
+                    return@withContext Result.failure(ImportError("ملف DOCX لا يحوي نصًّا، فلم يُضَف."))
+                }
+                file.writeBytes(converted)
+            }
+
             // A PDF is not turned into anything: it is kept as it is and read page by page.
             if (ext == "pdf") {
                 val pdfFile = File(booksDir, "$id.pdf")
@@ -318,6 +334,11 @@ class Library(private val context: Context) {
         withContext(Dispatchers.IO) {
             db.books().saveProgress(id, cfi, fraction, page, total, System.currentTimeMillis())
         }
+
+    /** Takes a book out of «يُقرأ» and nothing else: the file and the position stay as they are. */
+    suspend fun leaveReadingList(id: String) = withContext(Dispatchers.IO) {
+        db.books().leaveReadingList(id)
+    }
 
     suspend fun touch(id: String) = withContext(Dispatchers.IO) {
         db.books().touch(id, System.currentTimeMillis())

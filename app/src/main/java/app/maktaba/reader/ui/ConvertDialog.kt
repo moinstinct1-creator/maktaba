@@ -29,6 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import app.maktaba.reader.convert.DocxToEpub
+import app.maktaba.reader.convert.EpubToDocx
 import app.maktaba.reader.convert.EpubToPdf
 import app.maktaba.reader.convert.PdfLook
 import app.maktaba.reader.data.Book
@@ -57,6 +59,15 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
         value = runCatching { fonts.systemFamilies() }.getOrDefault(emptyList())
     }
 
+    // Only the directions this file can take. Nothing is shown greyed out: what does not apply to
+    // this file is simply not there.
+    val directions = when (book.format.uppercase()) {
+        "PDF" -> emptyList()
+        "DOCX" -> listOf("epub" to "إلى EPUB")
+        else -> listOf("pdf" to "إلى PDF", "docx" to "إلى DOCX")
+    }
+    var direction by remember(book.id) { mutableStateOf(directions.firstOrNull()?.first ?: "pdf") }
+
     var look by remember { mutableStateOf(PdfLook()) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
@@ -77,19 +88,29 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
                 Text(
-                    "تحويل إلى PDF",
+                    "تحويل الكتاب",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = Charcoal,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "يُحفظ الملف في التنزيلات. اختر الشكل قبل التحويل، فملف PDF لا يُعدَّل بعده.",
+                    if (direction == "epub") {
+                        "يُبنى الملف على شكل الكتاب، والخط والحجم يختارهما القارئ."
+                    } else {
+                        "يُحفظ الملف في التنزيلات. اختر الشكل قبل التحويل، فملف PDF لا يُعدَّل بعده."
+                    },
                     fontSize = 12.sp,
                     color = Soft,
                 )
                 Spacer(Modifier.height(10.dp))
+                if (directions.size > 1) {
+                    ChoiceField("الصيغة الناتجة", directions, direction, columns = 2) {
+                        direction = it
+                    }
+                }
 
+                if (direction != "epub") {
                 ChoiceField("الخط", faces, look.font, columns = 2) { look = look.copy(font = it) }
 
                 Text("حجم الخط", style = MaterialTheme.typography.bodyMedium)
@@ -149,6 +170,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                     look.page,
                     columns = 2,
                 ) { look = look.copy(page = it) }
+                }
 
                 Spacer(Modifier.height(12.dp))
                 note?.let {
@@ -176,8 +198,16 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                 scope.launch {
                                     val file = library.bookFile(book)
                                     val result = withContext(Dispatchers.IO) {
-                                        EpubToPdf.convert(context, file, book.title, look) {
-                                            progress = it
+                                        when (direction) {
+                                            "docx" -> EpubToDocx.convert(context, file, book.title, look) {
+                                                progress = it
+                                            }
+                                            "epub" -> DocxToEpub.convert(context, file, book.title) {
+                                                progress = it
+                                            }
+                                            else -> EpubToPdf.convert(context, file, book.title, look) {
+                                                progress = it
+                                            }
                                         }
                                     }
                                     busy = false

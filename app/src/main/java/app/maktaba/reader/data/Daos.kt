@@ -17,6 +17,11 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE lastOpenedAt > 0 ORDER BY lastOpenedAt DESC LIMIT 1")
     fun observeContinue(): Flow<Book?>
 
+    /** The books he has opened, the last one first. An imported book is not one of them until he
+     *  opens it: importing is not reading. */
+    @Query("SELECT * FROM books WHERE lastOpenedAt > 0 AND inReading = 1 ORDER BY lastOpenedAt DESC")
+    fun observeStarted(): Flow<List<Book>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(book: Book)
 
@@ -29,8 +34,13 @@ interface BookDao {
     )
     suspend fun saveProgress(id: String, cfi: String?, fraction: Float, page: Int, total: Int, at: Long)
 
-    @Query("UPDATE books SET lastOpenedAt = :at WHERE id = :id")
+    /** Opening a book puts it back in «يُقرأ», even if he had removed it from the list before. */
+    @Query("UPDATE books SET lastOpenedAt = :at, inReading = 1 WHERE id = :id")
     suspend fun touch(id: String, at: Long)
+
+    /** Out of «يُقرأ» only: the file, the marks and the reading position all stay as they are. */
+    @Query("UPDATE books SET inReading = 0 WHERE id = :id")
+    suspend fun leaveReadingList(id: String)
 
     @Query("SELECT * FROM books WHERE folderId = :folderId AND relativePath = :path LIMIT 1")
     suspend fun byPath(folderId: String, path: String): Book?

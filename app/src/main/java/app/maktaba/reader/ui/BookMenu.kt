@@ -20,6 +20,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.StarBorder
@@ -119,7 +121,28 @@ fun BookMenuHost(library: Library, book: Book?, onDismiss: () -> Unit) {
                             }
                         }
                         MenuRow("إضافة إلى مجموعة", Icons.Outlined.LibraryBooks) { mode = COLLECTIONS }
-                        MenuRow("تحويل إلى PDF", Icons.Outlined.PictureAsPdf) { converting = true }
+                        // «إزالة من القائمة» takes the book out of «يُقرأ» and nothing else; opening
+                        // it again puts it back.
+                        if (current.lastOpenedAt > 0 && current.inReading) {
+                            MenuRow(
+                                label = "إزالة من القائمة",
+                                icon = Icons.Outlined.RemoveCircleOutline,
+                            ) {
+                                scope.launch { library.leaveReadingList(current.id) }
+                                onDismiss()
+                            }
+                        }
+                        // Only the directions this file can actually take are offered; a PDF has
+                        // none, so the row is not there at all.
+                        when (current.format.uppercase()) {
+                            "PDF" -> Unit
+                            "DOCX" -> MenuRow("تحويل إلى EPUB", Icons.Outlined.Description) {
+                                converting = true
+                            }
+                            else -> MenuRow("تحويل الكتاب", Icons.Outlined.PictureAsPdf) {
+                                converting = true
+                            }
+                        }
                         Spacer(Modifier.height(4.dp))
                         HorizontalDivider(color = CreamDeep)
                         Spacer(Modifier.height(4.dp))

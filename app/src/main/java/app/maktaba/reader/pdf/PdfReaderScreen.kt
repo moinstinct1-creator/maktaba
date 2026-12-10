@@ -67,7 +67,11 @@ import java.io.File
 fun PdfReaderScreen(bookId: String, library: Library, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var book by remember(bookId) { mutableStateOf<Book?>(null) }
-    LaunchedEffect(bookId) { book = library.book(bookId) }
+    LaunchedEffect(bookId) {
+        // Opening a PDF counts as opening the book: it enters «يُقرأ» like any other.
+        library.touch(bookId)
+        book = library.book(bookId)
+    }
     val loaded = book
     if (loaded == null) {
         // The book is read from the library first; until it arrives the screen says so instead of

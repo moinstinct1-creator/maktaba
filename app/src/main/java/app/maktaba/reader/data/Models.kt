@@ -29,6 +29,11 @@ data class Book(
     /** The name of the file he picked, before it was copied in. */
     @ColumnInfo(defaultValue = "''") val originalName: String = "",
     @ColumnInfo(defaultValue = "'EPUB'") val format: String = "EPUB",
+    /**
+     * Whether the book is in «يُقرأ». It enters when he opens it, and «إزالة من القائمة» takes it
+     * out without touching the file or the reading position; opening it again brings it back.
+     */
+    @ColumnInfo(defaultValue = "1") val inReading: Boolean = true,
 )
 
 /** A collection he made: a name and the books he put in it. */
