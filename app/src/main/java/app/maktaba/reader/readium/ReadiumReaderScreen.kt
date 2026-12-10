@@ -401,9 +401,10 @@ fun ReadiumReaderScreen(
                         Icon(Icons.Filled.ChevronRight, contentDescription = "السابق")
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (handle.pages > 0 && handle.position > 0) {
+                        val total = handle.pages
+                        if (total != null && total > 1 && handle.position > 0) {
                             Text(
-                                text = "الصفحة ${handle.position} من ${handle.pages}",
+                                text = "الصفحة ${handle.position} من $total",
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }

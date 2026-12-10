@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
@@ -63,6 +64,7 @@ fun BookMenuHost(library: Library, book: Book?, onDismiss: () -> Unit) {
     var current by remember(book.id) { mutableStateOf(book) }
     var detail by remember(book.id) { mutableStateOf(book) }
     var askingDelete by remember(book.id) { mutableStateOf(false) }
+    var converting by remember(book.id) { mutableStateOf(false) }
 
     LaunchedEffect(book.id, mode) {
         if (mode == DETAILS) detail = library.refreshDetails(book.id) ?: book
@@ -117,6 +119,7 @@ fun BookMenuHost(library: Library, book: Book?, onDismiss: () -> Unit) {
                             }
                         }
                         MenuRow("إضافة إلى مجموعة", Icons.Outlined.LibraryBooks) { mode = COLLECTIONS }
+                        MenuRow("تحويل إلى PDF", Icons.Outlined.PictureAsPdf) { converting = true }
                         Spacer(Modifier.height(4.dp))
                         HorizontalDivider(color = CreamDeep)
                         Spacer(Modifier.height(4.dp))
@@ -130,6 +133,10 @@ fun BookMenuHost(library: Library, book: Book?, onDismiss: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (converting) {
+        ConvertDialog(library = library, book = current, onDismiss = { converting = false })
     }
 
     if (askingDelete) {

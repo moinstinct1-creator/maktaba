@@ -1,0 +1,397 @@
+package app.maktaba.reader.convert
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import app.maktaba.reader.data.Fonts
+import java.io.File
+import java.util.zip.ZipFile
+
+/**
+ * The look he chooses before a book becomes a PDF. PDF cannot be edited afterwards, so every one
+ * of these is a real setting the writer honours page after page, not a decoration.
+ */
+data class PdfLook(
+    val font: String = "amiri",
+    val sizePt: Float = 14f,
+    val weight: Float = 1f,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val marginPt: Float = 48f,
+    val lineSpacing: Float = 1.6f,
+    val align: String = "justify",
+    val page: String = "a5",
+)
+
+/**
+ * EPUB to PDF with Android's own PDF writer: every line is laid out here, so the face, its size,
+ * its weight and style, the margins, the line spacing, the alignment and the page size are exactly
+ * what he chose, and the font rides in the file (the writer embeds the subset it draws with).
+ * Pictures inside the book are drawn in place.
+ */
+object EpubToPdf {
+
+    private sealed interface Block
+    private class Para(val text: String, val heading: Int) : Block
+    private class Pic(val bitmap: Bitmap) : Block
+
+    fun convert(
+        context: Context,
+        file: File,
+        title: String,
+        look: PdfLook,
+        onProgress: (Float) -> Unit = {},
+    ): Result<Uri> = runCatching {
+        val typeface = typeface(context, look)
+        val document = PdfDocument()
+        try {
+            val pages = spine(file)
+            val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.typeface = typeface
+                textSize = look.sizePt
+                color = Color.BLACK
+            }
+            val align = when (look.align) {
+                "center" -> Layout.Alignment.ALIGN_CENTER
+                "start" -> Layout.Alignment.ALIGN_NORMAL
+                else -> Layout.Alignment.ALIGN_NORMAL
+            }
+            val justify = look.align == "justify"
+            val (pageW, pageH) = when (look.page) {
+                "a4" -> 595 to 842
+                else -> 420 to 595
+            }
+            val contentW = (pageW - 2 * look.marginPt).coerceAtLeast(60f)
+            var number = 1
+            var page = document.startPage(info(pageW, pageH, number))
+            var canvas = page.canvas
+            var y = look.marginPt
+            var pagesWritten = 0
+
+            fun newPage() {
+                document.finishPage(page)
+                number++
+                pagesWritten++
+                page = document.startPage(info(pageW, pageH, number))
+                canvas = page.canvas
+                y = look.marginPt
+            }
+
+            ZipFile(file).use { zip ->
+                pages.forEachIndexed { index, entry ->
+                    val html = runCatching {
+                        zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
+                    }.getOrNull() ?: return@forEachIndexed
+                    val base = entry.name.substringBeforeLast('/', "")
+                    blocks(html, base, zip).forEach { block ->
+                        when (block) {
+                            is Para -> {
+                                val layout = layoutOf(block, paint, contentW, look, align, justify)
+                                var line = 0
+                                while (line < layout.lineCount) {
+                                    val room = pageH - look.marginPt - y
+                                    if (room <= look.sizePt && y > look.marginPt) {
+                                        newPage()
+                                        continue
+                                    }
+                                    var last = line
+                                    while (last < layout.lineCount &&
+                                        layout.getLineBottom(last) - layout.getLineTop(line) <= room
+                                    ) {
+                                        last++
+                                    }
+                                    if (last == line) last = line + 1
+                                    canvas.save()
+                                    canvas.translate(look.marginPt, y)
+                                    canvas.clipRect(0f, 0f, contentW, room)
+                                    canvas.translate(0f, -layout.getLineTop(line).toFloat())
+                                    layout.draw(canvas)
+                                    canvas.restore()
+                                    y += (layout.getLineBottom(last - 1) - layout.getLineTop(line)).toFloat()
+                                    line = last
+                                    if (line < layout.lineCount) newPage()
+                                }
+                                y += if (block.heading > 0) look.sizePt * 0.8f else look.sizePt * 0.35f
+                            }
+                            is Pic -> {
+                                val maxH = pageH - 2 * look.marginPt
+                                var w = contentW
+                                var h = w * block.bitmap.height / block.bitmap.width
+                                if (h > maxH) {
+                                    h = maxH
+                                    w = h * block.bitmap.width / block.bitmap.height
+                                }
+                                if (y + h > pageH - look.marginPt && y > look.marginPt) newPage()
+                                val left = look.marginPt + (contentW - w) / 2f
+                                canvas.drawBitmap(
+                                    block.bitmap,
+                                    null,
+                                    RectF(left, y, left + w, y + h),
+                                    Paint(Paint.FILTER_BITMAP_FLAG),
+                                )
+                                y += h + look.sizePt * 0.6f
+                            }
+                        }
+                    }
+                    onProgress((index + 1).toFloat() / pages.size)
+                }
+            }
+            document.finishPage(page)
+            pagesWritten++
+            save(context, document, name(title))
+        } finally {
+            document.close()
+        }
+    }
+
+    private fun info(width: Int, height: Int, number: Int): PdfDocument.PageInfo =
+        PdfDocument.PageInfo.Builder(width, height, number).create()
+
+    private fun layoutOf(
+        para: Para,
+        paint: TextPaint,
+        contentW: Float,
+        look: PdfLook,
+        align: Layout.Alignment,
+        justify: Boolean,
+    ): StaticLayout {
+        val face = TextPaint(paint)
+        face.textSize = when (para.heading) {
+            1 -> look.sizePt * 1.5f
+            2 -> look.sizePt * 1.3f
+            3 -> look.sizePt * 1.15f
+            else -> look.sizePt
+        }
+        val builder = StaticLayout.Builder
+            .obtain(para.text, 0, para.text.length, face, contentW.toInt())
+            .setAlignment(align)
+            .setLineSpacing(0f, look.lineSpacing)
+            .setIncludePad(false)
+        if (justify && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
+        }
+        return builder.build()
+    }
+
+    /**
+     * The face he picked: one of the four we ship, a font he brought in, or one the phone already
+     * has. The writer embeds whatever it draws with, so the file looks the same anywhere.
+     */
+    fun typeface(context: Context, look: PdfLook): Typeface {
+        val style = when {
+            look.bold && look.italic -> Typeface.BOLD_ITALIC
+            look.bold -> Typeface.BOLD
+            look.italic -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        }
+        val base: Typeface = when {
+            look.font.startsWith("own:") -> {
+                val name = look.font.removePrefix("own:")
+                val fonts = Fonts(context)
+                val font = fonts.list().firstOrNull { it.name == name }
+                val file = font?.let { fonts.file(it) }
+                if (file != null && file.exists()) {
+                    runCatching { Typeface.createFromFile(file) }.getOrDefault(Typeface.SERIF)
+                } else {
+                    Typeface.SERIF
+                }
+            }
+            look.font.startsWith("sys:") ->
+                runCatching { Typeface.create(look.font.removePrefix("sys:"), style) }
+                    .getOrDefault(Typeface.SERIF)
+            look.font == "garamond" -> face(context, "fonts/EBGaramond.ttf")
+            look.font == "inter" -> face(context, "fonts/Inter.ttf")
+            look.font == "serif" -> Typeface.SERIF
+            look.font == "sans" -> Typeface.SANS_SERIF
+            else -> face(context, "fonts/Amiri-Regular.ttf")
+        }
+        val styled = runCatching { Typeface.create(base, style) }.getOrDefault(base)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // The weight slider is a real weight where the platform can carry one.
+            runCatching {
+                Typeface.create(
+                    styled,
+                    (look.weight.coerceIn(0.6f, 2f) * 500).toInt(),
+                    look.italic,
+                )
+            }.getOrDefault(styled)
+        } else {
+            styled
+        }
+    }
+
+    private fun face(context: Context, asset: String): Typeface =
+        runCatching { Typeface.createFromAsset(context.assets, asset) }.getOrDefault(Typeface.SERIF)
+
+    // ---- reading the book ----
+
+    private fun spine(file: File): List<java.util.zip.ZipEntry> = ZipFile(file).use { zip ->
+        val container = zip.entryText("META-INF/container.xml") ?: ""
+        val opfPath = Regex("<rootfile[^>]*full-path\\s*=\\s*\"([^\"]+)\"")
+            .find(container)?.groupValues?.get(1)
+        val opfEntry = when {
+            opfPath != null && zip.getEntry(opfPath) != null -> zip.getEntry(opfPath)
+            else -> zip.entries().asSequence().firstOrNull { it.name.endsWith(".opf", true) }
+        } ?: return emptyList()
+        val opf = zip.entryText(opfEntry.name) ?: return emptyList()
+        val base = opfEntry.name.substringBeforeLast('/', "")
+        val manifest = HashMap<String, String>()
+        Regex("<item\\b[^>]*>").findAll(opf).forEach { match ->
+            val tag = match.value
+            val id = attr(tag, "id") ?: return@forEach
+            val href = attr(tag, "href") ?: return@forEach
+            manifest[id] = resolve(base, href)
+        }
+        val ordered = ArrayList<java.util.zip.ZipEntry>()
+        Regex("<itemref\\b[^>]*>").findAll(opf).forEach { match ->
+            val idref = attr(match.value, "idref") ?: return@forEach
+            val path = manifest[idref] ?: return@forEach
+            zip.getEntry(path)?.let { ordered += it }
+        }
+        if (ordered.isEmpty()) {
+            zip.entries().asSequence()
+                .filter { it.name.endsWith(".xhtml", true) || it.name.endsWith(".html", true) }
+                .sortedBy { it.name }
+                .forEach { ordered += it }
+        }
+        ordered
+    }
+
+    private fun attr(tag: String, name: String): String? =
+        Regex("\\b" + name + "\\s*=\\s*\"([^\"]*)\"").find(tag)?.groupValues?.get(1)
+            ?: Regex("\\b" + name + "\\s*=\\s*'([^']*)'").find(tag)?.groupValues?.get(1)
+
+    private fun resolve(base: String, href: String): String {
+        val clean = href.substringBefore('#')
+        val decoded = runCatching { java.net.URLDecoder.decode(clean, "UTF-8") }.getOrDefault(clean)
+        if (decoded.startsWith("/")) return decoded.removePrefix("/")
+        val parts = ArrayList<String>()
+        if (base.isNotEmpty()) parts += base.split('/')
+        decoded.split('/').forEach { piece ->
+            when (piece) {
+                "", "." -> Unit
+                ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.size - 1)
+                else -> parts += piece
+            }
+        }
+        return parts.joinToString("/")
+    }
+
+    private fun ZipFile.entryText(name: String): String? = runCatching {
+        getEntry(name)?.let { entry -> getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) } }
+    }.getOrNull()
+
+    // ---- reading one part of the book ----
+
+    private fun blocks(html: String, base: String, zip: ZipFile): List<Block> {
+        val out = ArrayList<Block>()
+        val body = html
+            .replace(Regex("(?is)<head.*?</head>"), " ")
+            .replace(Regex("(?is)<script.*?</script>"), " ")
+            .replace(Regex("(?is)<style.*?</style>"), " ")
+            .replace(Regex("(?is)<!--.*?-->"), " ")
+        val buffer = StringBuilder()
+        var heading = 0
+
+        fun flush() {
+            val text = clean(buffer.toString())
+            buffer.setLength(0)
+            if (text.isNotEmpty()) out += Para(text, heading)
+        }
+
+        val tagPattern = Regex("(?s)<[^>]*>")
+        var cursor = 0
+        tagPattern.findAll(body).forEach { match ->
+            buffer.append(body.substring(cursor, match.range.first))
+            cursor = match.range.last + 1
+            val tag = match.value
+            val name = Regex("<\\s*/?\\s*([a-zA-Z0-9]+)").find(tag)?.groupValues?.get(1)?.lowercase()
+                ?: return@forEach
+            val closing = tag.startsWith("</")
+            when (name) {
+                "img" -> {
+                    flush()
+                    val src = attr(tag, "src") ?: return@forEach
+                    val path = resolve(base, src)
+                    val bytes = runCatching {
+                        zip.getEntry(path)?.let { e -> zip.getInputStream(e).use { it.readBytes() } }
+                    }.getOrNull()
+                    val bitmap = bytes?.let {
+                        runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull()
+                    }
+                    if (bitmap != null) out += Pic(bitmap)
+                }
+                "br", "p", "div", "li", "tr", "blockquote", "section", "article" -> flush()
+                "h1", "h2", "h3", "h4", "h5", "h6" -> {
+                    flush()
+                    heading = if (closing) 0 else (name.substring(1).toIntOrNull() ?: 1).coerceAtMost(3)
+                }
+                else -> Unit
+            }
+        }
+        buffer.append(body.substring(cursor))
+        flush()
+        return out
+    }
+
+    private fun clean(raw: String): String = raw
+        .replace(Regex("(?s)<[^>]*>"), " ")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace(Regex("[ \\t\\u00A0]+"), " ")
+        .replace(Regex(" *\\n *"), " ")
+        .trim()
+
+    // ---- where it lands ----
+
+    private fun name(title: String): String {
+        val clean = title.trim().ifEmpty { "كتاب" }.replace(Regex("[/\\\\:*?\"<>|]"), " ")
+        return clean.take(60) + ".pdf"
+    }
+
+    /**
+     * Straight into التنزيلات, where he can find it. Android 10 and later go through MediaStore,
+     * which needs no permission; older phones write to the app's own downloads folder.
+     */
+    private fun save(context: Context, document: PdfDocument, name: String): Uri {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("تعذّر إنشاء الملف في التنزيلات")
+            resolver.openOutputStream(uri)?.use { document.writeTo(it) }
+                ?: error("تعذّر الكتابة في التنزيلات")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return uri
+        }
+        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "")
+        dir.mkdirs()
+        val out = File(dir, name)
+        out.outputStream().use { document.writeTo(it) }
+        return Uri.fromFile(out)
+    }
+}

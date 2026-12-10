@@ -123,7 +123,7 @@ class ReadiumReaderFragment : Fragment() {
         // The engine's own page list, for the page count on the bottom bar and for the ruler.
         viewLifecycleOwner.lifecycleScope.launch {
             val counted = runCatching { publication.positions() }.getOrNull()
-            if (!counted.isNullOrEmpty()) handle.setPositions(counted)
+            if (!counted.isNullOrEmpty()) handle.setPositions(counted) else handle.markPagesUnavailable()
         }
 
         viewLifecycleOwner.lifecycleScope.launch {

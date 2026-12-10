@@ -1,0 +1,205 @@
+package app.maktaba.reader.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import app.maktaba.reader.convert.EpubToPdf
+import app.maktaba.reader.convert.PdfLook
+import app.maktaba.reader.data.Book
+import app.maktaba.reader.data.Fonts
+import app.maktaba.reader.data.Library
+import app.maktaba.reader.data.isArabicScript
+import app.maktaba.reader.readium.GARAMOND
+import app.maktaba.reader.readium.INTER_LATIN
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * «تحويل إلى PDF»: he chooses the look first, because a PDF cannot be edited afterwards. Every
+ * control here is one the writer honours; nothing is shown that does nothing.
+ */
+@Composable
+fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val fonts = remember { Fonts(context) }
+    val imported by produceState(emptyList<String>()) {
+        value = runCatching { fonts.list().map { it.name } }.getOrDefault(emptyList())
+    }
+    val system by produceState(emptyList<String>()) {
+        value = runCatching { fonts.systemFamilies() }.getOrDefault(emptyList())
+    }
+
+    var look by remember { mutableStateOf(PdfLook()) }
+    var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    var note by remember { mutableStateOf<String?>(null) }
+
+    val faces = listOf("amiri" to "أميري", "serif" to "نسخي", "sans" to "بلا زخرفة") +
+        listOf("garamond" to GARAMOND, "inter" to INTER_LATIN) +
+        imported.map { "own:$it" to it } +
+        system.map { "sys:$it" to it }
+
+    Dialog(onDismissRequest = { if (!busy) onDismiss() }) {
+        androidx.compose.material3.Surface(shape = MaterialTheme.shapes.large) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Text(
+                    "تحويل إلى PDF",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Charcoal,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "يُحفظ الملف في التنزيلات. اختر الشكل قبل التحويل، فملف PDF لا يُعدَّل بعده.",
+                    fontSize = 12.sp,
+                    color = Soft,
+                )
+                Spacer(Modifier.height(10.dp))
+
+                ChoiceField("الخط", faces, look.font, columns = 2) { look = look.copy(font = it) }
+
+                Text("حجم الخط", style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    value = look.sizePt,
+                    onValueChange = { look = look.copy(sizePt = it) },
+                    valueRange = 10f..24f,
+                )
+
+                Text("سمك الخط", style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    value = look.weight,
+                    onValueChange = { look = look.copy(weight = it) },
+                    valueRange = 0.6f..2f,
+                )
+
+                ChoiceField(
+                    "نمط الخط",
+                    listOf("regular" to "عادي", "bold" to "عريض", "italic" to "مائل", "both" to "عريض مائل"),
+                    when {
+                        look.bold && look.italic -> "both"
+                        look.bold -> "bold"
+                        look.italic -> "italic"
+                        else -> "regular"
+                    },
+                    columns = 2,
+                ) { value ->
+                    look = look.copy(
+                        bold = value == "bold" || value == "both",
+                        italic = value == "italic" || value == "both",
+                    )
+                }
+
+                Text("الهوامش", style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    value = look.marginPt,
+                    onValueChange = { look = look.copy(marginPt = it) },
+                    valueRange = 24f..96f,
+                )
+
+                Text("تباعد الأسطر", style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    value = look.lineSpacing,
+                    onValueChange = { look = look.copy(lineSpacing = it) },
+                    valueRange = 1.2f..2.4f,
+                )
+
+                ChoiceField(
+                    "المحاذاة",
+                    listOf("justify" to "ضبط", "start" to "بداية", "center" to "وسط"),
+                    look.align,
+                ) { look = look.copy(align = it) }
+
+                ChoiceField(
+                    "حجم الصفحة",
+                    listOf("a5" to "A5", "a4" to "A4"),
+                    look.page,
+                    columns = 2,
+                ) { look = look.copy(page = it) }
+
+                Spacer(Modifier.height(12.dp))
+                note?.let {
+                    Text(it, fontSize = 12.sp, color = if (it.startsWith("تعذّر")) Terracotta else Charcoal)
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (busy) "جارٍ التحويل… ${(progress * 100).toInt()}٪" else "تحويل",
+                        fontSize = 14.sp,
+                        color = Cream,
+                        modifier = Modifier
+                            .background(
+                                if (busy) Soft else Terracotta,
+                                RoundedCornerShape(12.dp),
+                            )
+                            .clickable(enabled = !busy) {
+                                busy = true
+                                progress = 0f
+                                note = null
+                                scope.launch {
+                                    val file = library.bookFile(book)
+                                    val result = withContext(Dispatchers.IO) {
+                                        EpubToPdf.convert(context, file, book.title, look) {
+                                            progress = it
+                                        }
+                                    }
+                                    busy = false
+                                    note = result.fold(
+                                        onSuccess = { "تم التحويل، والملف في التنزيلات." },
+                                        onFailure = { "تعذّر التحويل: ${it.message ?: "سبب غير معروف"}" },
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "إغلاق",
+                        fontSize = 14.sp,
+                        color = Terracotta,
+                        modifier = Modifier
+                            .clickable(enabled = !busy) { onDismiss() }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+    }
+}

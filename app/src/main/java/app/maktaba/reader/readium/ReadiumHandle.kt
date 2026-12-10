@@ -23,15 +23,27 @@ class ReadiumHandle {
     var href by mutableStateOf<String?>(null)
     var progression by mutableStateOf(0.0)
 
-    /** Which page of the file he is on, and how many pages the file holds. 0 means not counted yet. */
+    /**
+     * Which page of the file he is on, and how many pages the file holds. The count is three
+     * states, not one: unknown while the engine is counting, a number when it lands, and
+     * unavailable when the count finishes with nothing. A book the engine cannot count shows the
+     * percentage alone instead of a bar that looks broken.
+     */
     var position by mutableStateOf(0)
-    var pages by mutableStateOf(0)
+    var pages by mutableStateOf<Int?>(null)
+    var pagesUnavailable by mutableStateOf(false)
     private var positions: List<org.readium.r2.shared.publication.Locator> = emptyList()
 
     /** The engine's own page list, kept so a drag on the ruler can land on a page and not between. */
     fun setPositions(list: List<org.readium.r2.shared.publication.Locator>) {
         positions = list
-        pages = list.size
+        pages = list.size.takeIf { it > 1 }
+        pagesUnavailable = pages == null
+    }
+
+    fun markPagesUnavailable() {
+        pages = null
+        pagesUnavailable = true
     }
 
     /** A drag on the ruler: go to that page of the file. */
