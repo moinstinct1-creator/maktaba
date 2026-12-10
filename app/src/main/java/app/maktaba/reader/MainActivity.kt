@@ -19,6 +19,7 @@ import app.maktaba.reader.ui.MaktabaTheme
 import app.maktaba.reader.ui.PluginsScreen
 import app.maktaba.reader.ui.ReaderPrefs
 import app.maktaba.reader.readium.ReadiumReaderScreen
+import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
@@ -28,6 +29,13 @@ class MainActivity : FragmentActivity() {
     private var handedFailure by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Readium restores its navigator Fragment from the saved state before this method runs.
+        // If the process was killed while reading, there is no publication to rebuild it from, so
+        // give the fragment manager Readium's dummy factory; the reader is reopened from the
+        // library instead of crashing on a restored fragment.
+        if (savedInstanceState != null) {
+            supportFragmentManager.fragmentFactory = EpubNavigatorFragment.createDummyFactory()
+        }
         super.onCreate(savedInstanceState)
         library = Library(applicationContext)
         val prefs = ReaderPrefs(applicationContext)
