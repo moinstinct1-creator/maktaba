@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 
 val Ink = Color(0xFF2A2118)
 val Paper = Color(0xFFFBF7EE)
@@ -101,11 +102,58 @@ private object Night {
     val mark = Color(0xFFE7D8B9)
 }
 
+/** The day ladder: the cream he drew, kept as the values every role falls back to. */
+private object Day {
+    val ground = Color(0xFFF8F2E4)
+    val raised = Color(0xFFEFE3C8)
+    val border = Color(0xFFEFE3C8)
+    val row = Color(0xFFEFE3C8)
+    val ink = Color(0xFF2C2620)
+    val soft = Color(0xFF8A8175)
+    val accent = Color(0xFFC0633C)
+    val mark = Color(0xFF301D16)
+}
+
+/**
+ * One role, in whichever palette the app is wearing, as he set it or as it shipped. Every colour
+ * below comes through here, so one change in the editor reaches every screen that uses it.
+ */
+private fun role(name: String, night: Int, day: Int): Color {
+    val on = MaktabaPalette.night
+    return Color(InterfaceColours.value(name, on, if (on) night else day))
+}
+
+/**
+ * What a role is when he has not changed it: the ladder this app shipped with, in the mode asked
+ * for. The editor shows these, and «استعادة الألوان الأصلية» puts them back.
+ */
+internal fun defaultColour(role: String, night: Boolean): Int = (
+    if (night) when (role) {
+        "ground" -> Night.ground
+        "raised" -> Night.raised
+        "border" -> Night.border
+        "row" -> Night.row
+        "ink" -> Night.ink
+        "soft" -> Night.soft
+        "accent" -> Night.accent
+        else -> Night.mark
+    } else when (role) {
+        "ground" -> Day.ground
+        "raised" -> Day.raised
+        "border" -> Day.border
+        "row" -> Day.row
+        "ink" -> Day.ink
+        "soft" -> Day.soft
+        "accent" -> Day.accent
+        else -> Day.mark
+    }
+).toArgb()
+
 /** The ground: the page behind everything. */
-val Cream: Color get() = if (MaktabaPalette.night) Night.ground else Color(0xFFF8F2E4)
+val Cream: Color get() = role("ground", Night.ground.toArgb(), Day.ground.toArgb())
 
 /** The panel: a card, a bar, a raised block on the ground. */
-val CreamDeep: Color get() = if (MaktabaPalette.night) Night.raised else Color(0xFFEFE3C8)
+val CreamDeep: Color get() = role("raised", Night.raised.toArgb(), Day.raised.toArgb())
 
 /**
  * A block that sits on the ground: a settings group, a card, a sheet. Solid at night, because a
@@ -113,26 +161,26 @@ val CreamDeep: Color get() = if (MaktabaPalette.night) Night.raised else Color(0
  * panel; by day it keeps the same quiet wash it had.
  */
 val Panel: Color
-    get() = if (MaktabaPalette.night) Night.raised else Color(0xFFEFE3C8).copy(alpha = 0.45f)
+    get() = if (MaktabaPalette.night) CreamDeep else CreamDeep.copy(alpha = 0.45f)
 
 /**
  * The hairline between things. By day it is the same quiet tone the screens already used, so the
  * day is untouched; by night it is its own step, because a line drawn in the surface's own colour
  * is a line he cannot see.
  */
-val Border: Color get() = if (MaktabaPalette.night) Night.border else Color(0xFFEFE3C8)
+val Border: Color get() = role("border", Night.border.toArgb(), Day.border.toArgb())
 
 /**
  * The row he is standing on. A clear step above the panel rather than a shade of it, so which row
  * he is on reads at a glance in both palettes.
  */
-val RowActive: Color get() = if (MaktabaPalette.night) Night.row else Color(0xFFEFE3C8)
+val RowActive: Color get() = role("row", Night.row.toArgb(), Day.row.toArgb())
 
 /** His terracotta, kept for fills: a button, a bar, a mark. */
 val Terracotta = Color(0xFFC0633C)
 
 /** The same terracotta for letters and small icons on the ground, lifted at night to stay readable. */
-val Accent: Color get() = if (MaktabaPalette.night) Night.accent else Color(0xFFC0633C)
+val Accent: Color get() = role("accent", Night.accent.toArgb(), Day.accent.toArgb())
 
 /**
  * A quiet terracotta wash: the tint behind a chosen row, a selected chip, a zone he is editing. The
@@ -144,17 +192,17 @@ fun terracottaWash(alpha: Float): Color =
     else Color(0xFFC0633C).copy(alpha = alpha)
 
 /** The ink: his charcoal by day, his cream by night. */
-val Charcoal: Color get() = if (MaktabaPalette.night) Night.ink else Color(0xFF2C2620)
+val Charcoal: Color get() = role("ink", Night.ink.toArgb(), Day.ink.toArgb())
 
 /** The quieter ink: a second line, a hint, a count. */
-val Soft: Color get() = if (MaktabaPalette.night) Night.soft else Color(0xFF8A8175)
+val Soft: Color get() = role("soft", Night.soft.toArgb(), Day.soft.toArgb())
 
 /**
  * The colour his mark, his wordmark and the line under it are drawn in. The artwork is his own
  * brown, which on the night ground is 1.07:1 — a tone sitting on its own tone, which is what he
  * saw. At night the same shapes are drawn in beige, at 12:1; by day the artwork is untouched.
  */
-val MarkInk: Color get() = if (MaktabaPalette.night) Night.mark else Color(0xFF301D16)
+val MarkInk: Color get() = role("mark", Night.mark.toArgb(), Day.mark.toArgb())
 
 /** A warning, kept legible on either ground: the only colour that is not his. */
 val Warn: Color get() = if (MaktabaPalette.night) Color(0xFFF0A8A0) else Color(0xFF9B2C1E)

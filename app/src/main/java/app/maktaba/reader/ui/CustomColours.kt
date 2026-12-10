@@ -112,7 +112,7 @@ private fun PagePreview(prefs: ReaderPrefs) {
 }
 
 @Composable
-private fun ColourRow(label: String, argb: Int, onOpen: () -> Unit) {
+internal fun ColourRow(label: String, argb: Int, onOpen: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -222,7 +222,7 @@ private fun ContrastLine(prefs: ReaderPrefs) {
  * colour is handed back on every move, so the preview on the page behind changes as he drags.
  */
 @Composable
-private fun ColourPickerDialog(
+internal fun ColourPickerDialog(
     title: String,
     initial: Int,
     onPick: (Int) -> Unit,

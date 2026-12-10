@@ -66,9 +66,15 @@ fun SettingsScreen(
     var zonesOpen by remember { mutableStateOf(false) }
     var fontsOpen by remember { mutableStateOf(false) }
     var coloursOpen by remember { mutableStateOf(false) }
+    var uiColoursOpen by remember { mutableStateOf(false) }
 
     if (coloursOpen) {
         CustomColoursScreen(prefs = prefs, onBack = { coloursOpen = false })
+        return
+    }
+
+    if (uiColoursOpen) {
+        InterfaceColoursScreen(onBack = { uiColoursOpen = false })
         return
     }
 
@@ -173,6 +179,18 @@ fun SettingsScreen(
             )
             Spacer(Modifier.height(6.dp))
             AppearanceRow(prefs.appNight) { prefs.chooseAppNight(it) }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Panel, RoundedCornerShape(14.dp))
+                    .clickable { uiColoursOpen = true }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("ألوان الواجهة", fontSize = 17.sp, color = Charcoal, modifier = Modifier.weight(1f))
+                Text("‹", fontSize = 20.sp, color = Soft)
+            }
             Spacer(Modifier.height(18.dp))
             Text(
                 "القراءة",

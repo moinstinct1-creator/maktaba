@@ -75,6 +75,9 @@ class MainActivity : FragmentActivity() {
         library = Library(applicationContext)
         prefs = ReaderPrefs(applicationContext)
         zones = ZonePrefs(applicationContext)
+        // The interface's colours are his, stored apart from the reading page's; the theme reads
+        // them from here on, so a colour he changes reaches every screen.
+        app.maktaba.reader.ui.InterfaceColours.attach(applicationContext)
         val windows = WindowPrefs(applicationContext)
         setContent {
             // One place decides which palette the app wears: his own switch if he set one, otherwise
