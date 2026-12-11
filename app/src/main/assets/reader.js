@@ -481,9 +481,9 @@ const showDiagnostics = text => {
         const style = document.createElement('style')
         style.textContent = `
             #mk-diag {
-                position: fixed; top: 0; inset-inline: 0; margin: auto; width: fit-content;
-                padding: 2px 10px; z-index: 2147483001; pointer-events: none;
-                font: 500 11px/1.4 sans-serif; border-radius: 0 0 8px 8px; opacity: .85;
+                position: fixed; bottom: 96px; inset-inline: 0; margin: auto; width: fit-content;
+                padding: 3px 12px; z-index: 2147483001; pointer-events: none;
+                font: 600 12px/1.4 sans-serif; border-radius: 10px; opacity: .92;
             }
         `
         document.head.append(style)
@@ -715,6 +715,10 @@ window.Reader = {
 }
 
 window.ReaderReady = true
+// Drawn the moment the page is up, before any selection exists: this is the line that says
+// whether this script is the one running at all.
+showDiagnostics('')
+post('log', 'mk-diag: loaded ' + BUILD)
 post('pageLoaded')
 // An open request that arrived before this module finished loading waits here.
 if (window.__mkBoot) window.Reader.open(...window.__mkBoot)
