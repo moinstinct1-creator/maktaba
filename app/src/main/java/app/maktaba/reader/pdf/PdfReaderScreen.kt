@@ -745,9 +745,22 @@ fun PdfReaderScreen(
                                 val delta = change.positionChange()
                                 travelled += delta
                                 if (PdfPlacement.holds(zoom)) {
-                                    drag(delta.x, delta.y)
-                                    change.consume()
-                                    taken = true
+                                    // Which way the finger is going decides who follows it. In
+                                    // «تمرير» the column keeps its own up and down, so a finger
+                                    // going that way is left to it; only the sideways way is the
+                                    // page's. Taking both, as this did, froze the column the moment
+                                    // the page was brought closer, which is the lock he felt
+                                    // engaging by itself.
+                                    val way = PdfPlacement.direction(
+                                        travelled.x,
+                                        travelled.y,
+                                        viewConfiguration.touchSlop,
+                                    )
+                                    if (PdfPlacement.movesPage(scrolling, way)) {
+                                        drag(delta.x, if (scrolling) 0f else delta.y)
+                                        change.consume()
+                                        taken = true
+                                    }
                                 }
                             }
                         }
