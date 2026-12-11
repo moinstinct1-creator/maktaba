@@ -85,6 +85,13 @@ data class PageSurfaceState(
     val openText: Long?,
     /** The hairline round the sheet, so a page on its own has an edge and is not the ground itself. */
     val edge: Color = Color.Transparent,
+    /**
+     * The part of the page drawn sharp for the zoom he is at: a picture of that slice, and the slice
+     * itself as fractions of the page. Drawn over the whole sheet, so the rest of the page stays
+     * visible while he moves about it.
+     */
+    val closeUp: Bitmap? = null,
+    val closeUpCrop: FloatArray? = null,
 )
 
 /**
@@ -127,6 +134,27 @@ fun PageSurface(
             colorFilter = state.filter,
             modifier = Modifier.fillMaxSize(),
         )
+        // Brought close, the slice he is looking at is drawn again at the pixels the screen shows,
+        // laid exactly over the place it belongs, so the words stay sharp and the rest of the sheet
+        // is still there to move to.
+        val closeUp = state.closeUp
+        val crop = state.closeUpCrop
+        if (closeUp != null && crop != null && crop.size == 4) {
+            val sharp = remember(closeUp) { closeUp.asImageBitmap() }
+            val left = with(density) { (crop[0] * state.fittedX).toDp() }
+            val top = with(density) { (crop[1] * state.fittedY).toDp() }
+            val wide = with(density) { ((crop[2] - crop[0]) * state.fittedX).toDp() }
+            val high = with(density) { ((crop[3] - crop[1]) * state.fittedY).toDp() }
+            Image(
+                bitmap = sharp,
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                colorFilter = state.filter,
+                modifier = Modifier
+                    .offset(x = left, y = top)
+                    .size(width = wide, height = high),
+            )
+        }
         Canvas(Modifier.fillMaxSize()) {
             state.layers.forEach { layer ->
                 if (layer.visible) {

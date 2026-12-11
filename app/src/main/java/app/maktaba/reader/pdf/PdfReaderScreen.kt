@@ -123,6 +123,15 @@ private const val MAX_PAGE_PIXELS = 8_000_000
 /** A page in the column is one of several on the screen at once, so each one gets a smaller share. */
 private const val COLUMN_PAGE_PIXELS = 3_000_000
 
+/** What the sharp slice under his eye may cost: it is a screenful, not a sheet, so it can be rich. */
+private const val CLOSE_UP_PIXELS = 6_000_000
+
+/**
+ * A picture of part of a page: the bitmap, and the slice of the page it stands for as fractions
+ * (left, top, right, bottom). A whole sheet is 0, 0, 1, 1.
+ */
+private class PagePicture(val bitmap: Bitmap, val crop: FloatArray)
+
 /**
  * Reading a PDF. A page of a document is a fixed picture, so nothing here reflows it: the page is
  * drawn as it is, it can be brought closer and moved about inside its own edges, and the bars carry
@@ -251,6 +260,14 @@ fun PdfReaderScreen(
         delay(150)
         renderZoom = zoom
     }
+    // The same for the place he has moved to: the sharp slice is drawn again once his finger
+    // settles, not on every frame of the move.
+    var renderPan by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(pan) {
+        if (pan == renderPan) return@LaunchedEffect
+        delay(120)
+        renderPan = pan
+    }
     // Where the bars are on the screen. A touch that starts on one of them belongs to it: the
     // gesture layer below was taking that touch too — it asks for the first finger without
     // requiring it to be unconsumed — so a sideways pull on the strip became a drag of the page,
@@ -272,22 +289,27 @@ fun PdfReaderScreen(
         width: Int,
         sharp: Float = 1f,
         cap: Int = MAX_PAGE_PIXELS,
-    ): Bitmap? = renderLock.withLock {
+        crop: FloatArray? = null,
+    ): PagePicture? = renderLock.withLock {
         val engine = renderer ?: return@withLock null
         withContext(Dispatchers.IO) {
             runCatching {
                 engine.openPage(index).use { pdfPage ->
                     val resting = (width.toFloat() / pdfPage.width).coerceIn(0.1f, 4f)
-                    var scale = (resting * sharp.coerceAtLeast(1f)).coerceIn(0.1f, 4f)
-                    val area = pdfPage.width.toDouble() * pdfPage.height.toDouble()
+                    val whole = crop == null || crop.size != 4
+                    // The pixels the slice actually needs: the sheet is no longer drawn at the
+                    // size of the zoom, only the part of it that fills the screen is.
+                    val spanX = if (whole) 1f else (crop!![2] - crop[0]).coerceAtLeast(0.01f)
+                    val spanY = if (whole) 1f else (crop!![3] - crop[1]).coerceAtLeast(0.01f)
+                    val area = pdfPage.width.toDouble() * spanX * pdfPage.height * spanY
+                    var scale = (resting * sharp.coerceAtLeast(1f)).coerceIn(0.1f, 6f)
                     if (area > 0.0) {
                         val most = kotlin.math.sqrt(cap / area).toFloat()
                         if (scale > most) scale = most
                     }
-                    // Never coarser than the page at rest, whatever the budget says.
                     if (scale < resting) scale = resting
-                    val w = (pdfPage.width * scale).toInt().coerceAtLeast(1)
-                    val h = (pdfPage.height * scale).toInt().coerceAtLeast(1)
+                    val w = (pdfPage.width * spanX * scale).toInt().coerceAtLeast(1)
+                    val h = (pdfPage.height * spanY * scale).toInt().coerceAtLeast(1)
                     val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     Canvas(image).drawColor(android.graphics.Color.WHITE)
                     // Close up, the page is drawn for paper rather than for a screen: that is the
@@ -298,8 +320,21 @@ fun PdfReaderScreen(
                     } else {
                         PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
                     }
-                    pdfPage.render(image, null, null, mode)
-                    image
+                    if (whole) {
+                        pdfPage.render(image, null, null, mode)
+                        PagePicture(image, floatArrayOf(0f, 0f, 1f, 1f))
+                    } else {
+                        // Only the slice: the page is asked for that rectangle of itself, at the
+                        // size it fills the screen.
+                        val matrix = android.graphics.Matrix()
+                        matrix.setScale(scale, scale)
+                        matrix.postTranslate(
+                            -crop!![0] * pdfPage.width * scale,
+                            -crop[1] * pdfPage.height * scale,
+                        )
+                        pdfPage.render(image, null, matrix, mode)
+                        PagePicture(image, crop)
+                    }
                 }
             }.getOrNull()
         }
@@ -452,13 +487,36 @@ fun PdfReaderScreen(
     val lightPaper = android.graphics.Color.luminance(paperPage) > 0.5f
     val sheetEdge = if (lightPaper) Color(0x33000000) else Color(0x40FFFFFF)
 
-    val shown = if (!scrolling) bitmapFor(page, viewWidth, pages, ::draw, renderZoom) else null
-    val fitted = remember(shown, viewWidth, viewHeight) {
-        if (shown == null || shown.width == 0 || viewWidth == 0) Offset.Zero
-        else {
-            val s = min(viewWidth.toFloat() / shown.width, viewHeight.toFloat() / shown.height)
-            Offset(shown.width * s, shown.height * s)
+    // The sheet as a whole, at the size it rests at: it keeps the page complete while the sharp
+    // slice over it is being drawn again, so moving about never shows a blank edge.
+    val sheet = if (!scrolling) {
+        pictureFor(listOf(page, viewWidth)) { draw(page, viewWidth, 1f, MAX_PAGE_PIXELS, null) }
+    } else {
+        null
+    }
+    var pageAspect by remember(loaded.id) { mutableStateOf(0f) }
+    LaunchedEffect(sheet) {
+        val bitmap = sheet?.bitmap ?: return@LaunchedEffect
+        if (bitmap.height > 0) pageAspect = bitmap.width.toFloat() / bitmap.height
+    }
+    val fitted = remember(pageAspect, viewWidth, viewHeight) {
+        if (pageAspect <= 0f || viewWidth == 0 || viewHeight == 0) {
+            Offset.Zero
+        } else {
+            val wide = min(viewWidth.toFloat(), viewHeight * pageAspect)
+            Offset(wide, wide / pageAspect)
         }
+    }
+    // The slice of the page he is looking at, at the zoom he came to rest at.
+    val renderCrop = remember(renderZoom, renderPan, fitted, viewWidth, viewHeight) {
+        visibleCrop(renderZoom, renderPan.x, renderPan.y, fitted, viewWidth, viewHeight)
+    }
+    val closeUp = if (!scrolling && renderCrop != null) {
+        pictureFor(listOf(page, viewWidth, renderZoom, renderCrop.toList())) {
+            draw(page, viewWidth, renderZoom, CLOSE_UP_PIXELS, renderCrop)
+        }
+    } else {
+        null
     }
 
     /** The state of the page before a change, so «تراجع» can put it back. */
@@ -682,7 +740,7 @@ fun PdfReaderScreen(
         val spot = onPage(at) ?: return
         val width = maxOf(viewWidth, 720)
         scope.launch {
-            val image = draw(page, width) ?: return@launch
+            val image = draw(page, width, 1f, MAX_PAGE_PIXELS, null)?.bitmap ?: return@launch
             val x = pixelFor(spot.x, image.width)
             val y = pixelFor(spot.y, image.height)
             val picked = colourAt(image, x, y)
@@ -1090,20 +1148,24 @@ fun PdfReaderScreen(
                             marks = Marks(layersOf(index)),
                             edge = sheetEdge,
                             sharp = renderZoom,
-                            draw = { draw(index, viewWidth, renderZoom, COLUMN_PAGE_PIXELS) },
+                            draw = {
+                                draw(index, viewWidth, renderZoom, COLUMN_PAGE_PIXELS, null)?.bitmap
+                            },
                         )
                     }
                 }
             }
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (shown != null && fitted.x > 0f) {
+                if (sheet != null && fitted.x > 0f) {
                     // The page is handed everything it draws from as one value, so a change of pen
                     // or of tool leaves it untouched instead of rebuilding it and redrawing every
                     // stroke he has made.
                     PageSurface(
                         state = PageSurfaceState(
-                            bitmap = shown,
+                            bitmap = sheet.bitmap,
+                            closeUp = closeUp?.bitmap,
+                            closeUpCrop = closeUp?.crop,
                             filter = filter,
                             zoom = zoom,
                             panX = pan.x,
@@ -1364,7 +1426,7 @@ fun PdfReaderScreen(
                         ) {
                             {
                                 SelectionMagnifier(
-                                    bitmap = shown,
+                                    bitmap = sheet?.bitmap,
                                     filter = filter,
                                     layers = layersOf(page),
                                     fittedX = fitted.x,
@@ -1657,22 +1719,49 @@ private fun ScrolledPage(
 }
 
 /**
- * The page as it stands for «صفحات»: drawn at the width of the screen and remembered, so turning
- * back to it is instant and a turn never waits on the renderer twice.
+ * A picture that is made when the things it depends on change, and kept until they change again.
+ * [key] says what it depends on: the page, the width, the zoom and the slice.
  */
 @Composable
-private fun bitmapFor(
-    index: Int,
-    width: Int,
-    pages: Int,
-    draw: suspend (Int, Int, Float) -> Bitmap?,
-    sharp: Float,
-): Bitmap? {
-    var image by remember(index, width, sharp) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(index, width, sharp) {
-        if (width > 0 && index in 0 until pages) image = draw(index, width, sharp)
+private fun pictureFor(key: Any?, produce: suspend () -> PagePicture?): PagePicture? {
+    var picture by remember(key) { mutableStateOf<PagePicture?>(null) }
+    LaunchedEffect(key) { picture = produce() }
+    return picture
+}
+
+/**
+ * The part of the page that is on the screen, as fractions of it, for the zoom and the place he has
+ * come to rest at. Null when the whole sheet already fits, which is the ordinary case. A margin is
+ * left round the slice so that a small move does not show a blank edge before the next one lands.
+ */
+private fun visibleCrop(
+    zoom: Float,
+    panX: Float,
+    panY: Float,
+    fitted: Offset,
+    viewWidth: Int,
+    viewHeight: Int,
+): FloatArray? {
+    if (zoom <= 1.02f || fitted.x <= 0f || fitted.y <= 0f || viewWidth == 0 || viewHeight == 0) {
+        return null
     }
-    return image
+    val wide = fitted.x * zoom
+    val high = fitted.y * zoom
+    val left = viewWidth / 2f - wide / 2f + panX
+    val top = viewHeight / 2f - high / 2f + panY
+    val x0 = ((0f - left) / wide).coerceIn(0f, 1f)
+    val x1 = ((viewWidth - left) / wide).coerceIn(0f, 1f)
+    val y0 = ((0f - top) / high).coerceIn(0f, 1f)
+    val y1 = ((viewHeight - top) / high).coerceIn(0f, 1f)
+    if (x1 - x0 <= 0.02f || y1 - y0 <= 0.02f) return null
+    val marginX = (x1 - x0) * 0.25f
+    val marginY = (y1 - y0) * 0.25f
+    return floatArrayOf(
+        (x0 - marginX).coerceAtLeast(0f),
+        (y0 - marginY).coerceAtLeast(0f),
+        (x1 + marginX).coerceAtMost(1f),
+        (y1 + marginY).coerceAtMost(1f),
+    )
 }
 
 @Composable
