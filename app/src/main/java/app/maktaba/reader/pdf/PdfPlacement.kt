@@ -47,4 +47,29 @@ object PdfPlacement {
 
     /** Whether the page is closer than its own size, which is when the lock is offered to him. */
     fun holds(zoom: Float): Boolean = zoom > OWN_SIZE
+
+    /** Not yet far enough to say which way the finger is going. */
+    const val NOT_YET = 0
+    /** Sideways: the way the lock holds, and the way a page turns. */
+    const val SIDEWAYS = 1
+    /** Up and down: the way a column of pages is read. */
+    const val UP_AND_DOWN = 2
+
+    /** Which way a finger is going, once it has gone far enough for the answer to be sure. */
+    fun direction(dx: Float, dy: Float, slop: Float): Int = when {
+        kotlin.math.abs(dx) < slop && kotlin.math.abs(dy) < slop -> NOT_YET
+        kotlin.math.abs(dx) > kotlin.math.abs(dy) -> SIDEWAYS
+        else -> UP_AND_DOWN
+    }
+
+    /**
+     * Whether a finger going this way is the page's to follow. Sideways always is. Up and down is
+     * the page's only where the page is its own thing; in «تمرير» the column scrolls itself, and
+     * taking that movement here would freeze the column the moment the page was brought closer.
+     */
+    fun movesPage(scrolling: Boolean, way: Int): Boolean = when (way) {
+        SIDEWAYS -> true
+        UP_AND_DOWN -> !scrolling
+        else -> false
+    }
 }
