@@ -6,6 +6,14 @@
          network stack can never refuse that navigation; nothing in the app calls out. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- «الاطلاع على ملفات الجهاز»: he asks for the scan, and Android 11 and later give it
+         through one grant he makes in the system settings. Nothing on the phone is read before
+         that, and nothing is read again unless he asks for the scan once more. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"

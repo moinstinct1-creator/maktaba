@@ -123,6 +123,9 @@ interface FolderDao {
     @Query("SELECT * FROM folders WHERE id = :id")
     suspend fun byId(id: String): Folder?
 
+    @Query("SELECT * FROM folders WHERE uri = :uri")
+    suspend fun byUri(uri: String): Folder?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(folder: Folder)
 

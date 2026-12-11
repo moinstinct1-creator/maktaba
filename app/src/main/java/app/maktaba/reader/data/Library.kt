@@ -31,6 +31,10 @@ class ImportError(message: String) : Exception(message)
 class Library(private val context: Context) {
 
     private companion object {
+        /** The folder the device scan fills, told apart from a folder he picked by its own uri. */
+        const val DEVICE_FOLDER_URI = "device:"
+        const val DEVICE_FOLDER_NAME = "ملفات الجهاز"
+
         /** A folder of books is not a disk image: these stop a runaway tree without hurting him. */
         /** Formats the library knows of and cannot open yet: listed, marked, and said plainly. */
         val UNREADABLE = setOf("djvu", "lit")
@@ -246,6 +250,57 @@ class Library(private val context: Context) {
     data class FolderScan(val folder: Folder, val added: Int, val skipped: Int, val failed: Int)
 
     /**
+     * «الاطلاع على ملفات الجهاز»: walks the phone's own files and brings in what the library can
+     * read, one after another, in the order the walk met them. A book that is already known is
+     * passed over, so running it twice adds nothing twice.
+     *
+     * The order is his own word «أول بأول»: the first file found sits at the top of the list, and
+     * each one after it below, so what he sees is the order the app found them in.
+     */
+    suspend fun scanDevice(): Result<FolderScan> = withContext(Dispatchers.IO) {
+        runCatching {
+            val folder = deviceFolder()
+            val found = DeviceScan.walk(DeviceScan.root())
+            val rootPath = DeviceScan.root().absolutePath
+            var added = 0
+            var skipped = 0
+            var failed = 0
+            var stamp = System.currentTimeMillis() + found.files.size
+            for (file in found.files) {
+                val path = file.absolutePath.removePrefix(rootPath).trimStart('/')
+                if (db.books().byPath(folder.id, path) != null) {
+                    skipped++
+                    continue
+                }
+                val uri = Uri.fromFile(file)
+                val ext = path.substringAfterLast('.', "").lowercase()
+                val outcome = when {
+                    ext == "epub" || ext == "pdf" -> recordInPlace(uri, folder.id, path, stamp)
+                    ext in CONVERTED -> recordConverted(uri, folder.id, path, stamp)
+                    else -> importFile(uri, folder.id, path)
+                }
+                outcome.fold(onSuccess = { added++ }, onFailure = { failed++ })
+                stamp--
+            }
+            FolderScan(folder, added, skipped, failed)
+        }
+    }
+
+    /** The folder the scan fills, made the first time he asks for the scan. */
+    private suspend fun deviceFolder(): Folder {
+        val existing = db.folders().byUri(DEVICE_FOLDER_URI)
+        if (existing != null) return existing
+        val folder = Folder(
+            id = UUID.randomUUID().toString(),
+            uri = DEVICE_FOLDER_URI,
+            name = DEVICE_FOLDER_NAME,
+            addedAt = System.currentTimeMillis(),
+        )
+        db.folders().put(folder)
+        return folder
+    }
+
+    /**
      * He picks a folder once; the app reads everything readable inside it, folders inside folders
      * included, and keeps the grant so the same folder can be read again later when he adds books
      * to it. Each book remembers where it sat, which is what the tree in «المجلدات» is built from.
@@ -310,7 +365,12 @@ class Library(private val context: Context) {
      * lives, and nothing else. No copy, no cover drawn yet — the cover is the book's own first page
      * or its drawn cover, and both come the first time he opens it.
      */
-    private suspend fun recordInPlace(uri: Uri, folderId: String, path: String): Result<Book> =
+    private suspend fun recordInPlace(
+        uri: Uri,
+        folderId: String,
+        path: String,
+        addedAt: Long = System.currentTimeMillis(),
+    ): Result<Book> =
         withContext(Dispatchers.IO) {
             val name = path.substringAfterLast('/')
             val ext = name.substringAfterLast('.', "").lowercase()
@@ -320,7 +380,7 @@ class Library(private val context: Context) {
                 author = "",
                 fileName = "",
                 coverFile = null,
-                addedAt = System.currentTimeMillis(),
+                addedAt = addedAt,
                 lastOpenedAt = 0L,
                 cfi = null,
                 fraction = 0f,
@@ -346,7 +406,12 @@ class Library(private val context: Context) {
      * built yet: the copy is made the moment he opens the book and dropped the moment he leaves, so
      * a folder of Word documents costs him nothing until he actually reads one of them.
      */
-    private suspend fun recordConverted(uri: Uri, folderId: String, path: String): Result<Book> =
+    private suspend fun recordConverted(
+        uri: Uri,
+        folderId: String,
+        path: String,
+        addedAt: Long = System.currentTimeMillis(),
+    ): Result<Book> =
         withContext(Dispatchers.IO) {
             val name = path.substringAfterLast('/')
             val ext = name.substringAfterLast('.', "").lowercase()
@@ -357,7 +422,7 @@ class Library(private val context: Context) {
                 author = "",
                 fileName = "$id.epub",
                 coverFile = null,
-                addedAt = System.currentTimeMillis(),
+                addedAt = addedAt,
                 lastOpenedAt = 0L,
                 cfi = null,
                 fraction = 0f,
