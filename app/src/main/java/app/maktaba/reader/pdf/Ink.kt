@@ -125,7 +125,9 @@ data class InkText(
     val text: String,
     val size: Float,
     val colour: Int,
-    val bold: Boolean = false,
+    /** The thickness of the letters: 0 light, 1 as the face has them, 2 bold. «عريض» and «سماكة»
+     *  are the same thing seen from two places, so they set the one value. */
+    val weight: Int = 1,
     val italic: Boolean = false,
     val underline: Boolean = false,
     /** 0 at the start of the line, 1 in the middle, 2 at its end. */
@@ -138,6 +140,10 @@ data class InkText(
     val list: Int = 0,
     /** 0 follows the writing on the page, 1 is written left to right. */
     val direction: Int = 0,
+    /** How far apart the lines sit, 1 being the face's own leading. */
+    val spacing: Float = 1f,
+    /** 0 no frame, 1 a line round the words, 2 a wash behind them. */
+    val boxStyle: Int = 0,
 )
 
 data class InkLayer(
@@ -340,7 +346,8 @@ class InkStore(context: Context) {
                         text = text.optString("text"),
                         size = text.optDouble("size", 0.03).toFloat(),
                         colour = text.optInt("colour"),
-                        bold = text.optBoolean("bold"),
+                        // Files written before the thickness had three steps stored a plain flag.
+                        weight = text.optInt("weight", if (text.optBoolean("bold")) 2 else 1),
                         italic = text.optBoolean("italic"),
                         underline = text.optBoolean("underline"),
                         align = text.optInt("align"),
@@ -348,6 +355,8 @@ class InkStore(context: Context) {
                         indent = text.optInt("indent"),
                         list = text.optInt("list"),
                         direction = text.optInt("direction"),
+                        spacing = text.optDouble("spacing", 1.0).toFloat(),
+                        boxStyle = text.optInt("boxStyle"),
                     ),
                 )
             }
@@ -395,14 +404,16 @@ class InkStore(context: Context) {
                         .put("text", text.text)
                         .put("size", text.size.toDouble())
                         .put("colour", text.colour)
-                        .put("bold", text.bold)
+                        .put("weight", text.weight)
                         .put("italic", text.italic)
                         .put("underline", text.underline)
                         .put("align", text.align)
                         .put("face", text.face)
                         .put("indent", text.indent)
                         .put("list", text.list)
-                        .put("direction", text.direction),
+                        .put("direction", text.direction)
+                        .put("spacing", text.spacing.toDouble())
+                        .put("boxStyle", text.boxStyle),
                 )
             }
             out.put(

@@ -120,7 +120,8 @@ enum class EditTool(val label: String) {
 
 /** How the words in a box are set: their weight, their slant, their rule and where they sit. */
 data class TextSet(
-    val bold: Boolean = false,
+    /** The thickness of the letters: 0 light, 1 as the face has them, 2 bold. */
+    val weight: Int = 1,
     val italic: Boolean = false,
     val underline: Boolean = false,
     val align: Int = 0,
@@ -132,13 +133,17 @@ data class TextSet(
     val direction: Int = 0,
     /** The face, the app's own Amiri first. */
     val face: Int = 0,
+    /** How far apart the lines sit, 1 being the face's own leading. */
+    val spacing: Float = 1f,
+    /** 0 no frame, 1 a line round the words, 2 a wash behind them. */
+    val boxStyle: Int = 0,
 )
 
 /** The panel card, as his pictures have it: a dark card over the page, with light writing on it. */
-private val EditCard = Color(0xFF2A2A2D)
-private val CardInk = Color(0xFFEDE9E2)
-private val CardSoft = Color(0xFF9A968E)
-private val CardChip = Color(0xFF3A3A3E)
+internal val EditCard = Color(0xFF2A2A2D)
+internal val CardInk = Color(0xFFEDE9E2)
+internal val CardSoft = Color(0xFF9A968E)
+internal val CardChip = Color(0xFF3A3A3E)
 
 /** The name at the head of each card, as his pictures name them. */
 private fun cardTitle(tool: EditTool): String = when (tool) {
@@ -179,7 +184,6 @@ private class BarCalls(
     val onSize: (Float) -> Unit,
     val onStraighten: (Boolean) -> Unit,
     val onStrokeEraser: (Boolean) -> Unit,
-    val onTextSet: (TextSet) -> Unit,
     val onUndo: () -> Unit,
     val onRedo: () -> Unit,
     val onLayers: () -> Unit,
@@ -225,8 +229,6 @@ fun PdfEditBar(
     onRedo: () -> Unit,
     onLayers: () -> Unit,
     onDone: () -> Unit,
-    textSet: TextSet = TextSet(),
-    onTextSet: (TextSet) -> Unit = {},
     hasSelection: Boolean = false,
     onDeleteSelection: () -> Unit = {},
     onCopySelection: () -> Unit = {},
@@ -267,6 +269,8 @@ fun PdfEditBar(
     onSelectPartial: (Boolean) -> Unit = {},
     /** «مسح كل الكتابة بخط اليد»: every mark on this page goes, in one step to undo. */
     onEraseAll: () -> Unit = {},
+    /** The magnifier of his picture, shown in place of the panel while he is selecting. */
+    magnifier: (@Composable () -> Unit)? = null,
 ) {
     var pickingColour by remember { mutableStateOf(false) }
     var pickingSets by remember { mutableStateOf(false) }
@@ -285,7 +289,7 @@ fun PdfEditBar(
         BarCalls(
             tool = tool, panelOpen = panelOpen,
             onTool = onTool, onPanel = onPanel, onNib = onNib, onColour = onColour, onSize = onSize,
-            onStraighten = onStraighten, onStrokeEraser = onStrokeEraser, onTextSet = onTextSet,
+            onStraighten = onStraighten, onStrokeEraser = onStrokeEraser,
             onUndo = onUndo, onRedo = onRedo, onLayers = onLayers, onDone = onDone,
             onEyedropper = onEyedropper, onDeleteSelection = onDeleteSelection,
             onOpacity = onOpacity, onTextWeight = onTextWeight, onTextWeightOn = onTextWeightOn,
@@ -309,7 +313,6 @@ fun PdfEditBar(
     val pickNib: (Nib) -> Unit = remember { { value -> current.onNib(value) } }
     val pickColour: (Int) -> Unit = remember { { value -> current.onColour(value) } }
     val pickSize: (Float) -> Unit = remember { { value -> current.onSize(value) } }
-    val pickTextSet: (TextSet) -> Unit = remember { { value -> current.onTextSet(value) } }
     val pickStraighten: (Boolean) -> Unit = remember { { value -> current.onStraighten(value) } }
     val pickStrokeEraser: (Boolean) -> Unit = remember { { value -> current.onStrokeEraser(value) } }
     val askEyedropper: () -> Unit = remember { { current.onEyedropper() } }
@@ -373,7 +376,11 @@ fun PdfEditBar(
             MarkButton(Icons.Filled.Check, "تمّ", true, showHint, onClick = doneNow)
         }
 
-        if (panelOpen) {
+        if (magnifier != null) {
+            // While he is drawing a selection the magnifier takes the panel's place: what is under
+            // his finger, enlarged, where his eyes are already looking.
+            magnifier()
+        } else if (panelOpen) {
             // The panel is a card floating over the page, as it is in his pictures: its own corner
             // to close it, and the tool's own name at its head.
             Surface(
@@ -418,7 +425,6 @@ fun PdfEditBar(
                 size = size,
                 straighten = straighten,
                 strokeEraser = strokeEraser,
-                textSet = textSet,
                 hasSelection = hasSelection,
                 palette = palette,
                 kept = kept,
@@ -427,7 +433,6 @@ fun PdfEditBar(
                 onNib = pickNib,
                 onColour = pickColour,
                 onSize = pickSize,
-                onTextSet = pickTextSet,
                 onStraighten = pickStraighten,
                 onStrokeEraser = pickStrokeEraser,
                 onEyedropper = askEyedropper,
@@ -480,104 +485,9 @@ fun PdfEditBar(
     }
 }
 
-/** One letter that says what it does: غ for bold, م for italic, ت for underlined. */
-@Composable
-private fun SetButton(
-    label: String,
-    active: Boolean,
-    bold: Boolean = false,
-    italic: Boolean = false,
-    underline: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val style = androidx.compose.ui.text.TextStyle(
-        fontWeight = if (bold) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
-        fontStyle = if (italic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
-        textDecoration = if (underline) androidx.compose.ui.text.style.TextDecoration.Underline else null,
-        fontSize = 15.sp,
-    )
-    Text(
-        label,
-        style = style,
-        color = if (active) Cream else Charcoal,
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .background(if (active) Accent else Cream, RoundedCornerShape(9.dp))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    )
-}
-
-/**
- * The shape of the writing: weight, slant, rule, where the line sits, how far it is pushed in, a
- * mark or a number before each line, which way it runs, and the face. One mark each, and the name
- * comes up when he holds it.
- */
-@Composable
-private fun TextShapes(
-    set: TextSet,
-    onChange: (TextSet) -> Unit,
-    onFace: () -> Unit,
-    onHint: (String) -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        ShapeButton(Icons.Filled.FormatBold, "عريض", set.bold, onHint) {
-            onChange(set.copy(bold = !set.bold))
-        }
-        ShapeButton(Icons.Filled.FormatItalic, "مائل", set.italic, onHint) {
-            onChange(set.copy(italic = !set.italic))
-        }
-        ShapeButton(Icons.Filled.FormatUnderlined, "مسطَّر", set.underline, onHint) {
-            onChange(set.copy(underline = !set.underline))
-        }
-        Spacer(Modifier.width(4.dp))
-        ShapeButton(Icons.Filled.FormatAlignRight, "إلى البداية", set.align == 0, onHint) {
-            onChange(set.copy(align = 0))
-        }
-        ShapeButton(Icons.Filled.FormatAlignCenter, "في الوسط", set.align == 1, onHint) {
-            onChange(set.copy(align = 1))
-        }
-        ShapeButton(Icons.Filled.FormatAlignLeft, "إلى النهاية", set.align == 2, onHint) {
-            onChange(set.copy(align = 2))
-        }
-        Spacer(Modifier.width(4.dp))
-        ShapeButton(
-            Icons.Filled.FormatIndentIncrease,
-            "إزاحة الأسطر",
-            set.indent > 0,
-            onHint,
-        ) {
-            onChange(set.copy(indent = if (set.indent >= 3) 0 else set.indent + 1))
-        }
-        ShapeButton(Icons.Filled.FormatListBulleted, "نقاط", set.list == 1, onHint) {
-            onChange(set.copy(list = if (set.list == 1) 0 else 1))
-        }
-        ShapeButton(Icons.Filled.FormatListNumbered, "أرقام", set.list == 2, onHint) {
-            onChange(set.copy(list = if (set.list == 2) 0 else 2))
-        }
-        Spacer(Modifier.width(4.dp))
-        // The way the writing runs: an arrow pointing the way the words go.
-        ShapeGlyph(
-            if (set.direction == 1) "→" else "←",
-            if (set.direction == 1) "من اليسار" else "من اليمين",
-            set.direction == 1,
-            onHint,
-        ) {
-            onChange(set.copy(direction = if (set.direction == 1) 0 else 1))
-        }
-        ShapeButton(Icons.Filled.TextFields, "شكل الخط", true, onHint) { onFace() }
-    }
-}
-
 /** The faces he may write in, the app's own first so a box keeps the face it was written in. */
 @Composable
-private fun FaceRow(selected: Int, onPick: (Int) -> Unit) {
+internal fun FaceRow(selected: Int, onPick: (Int) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -657,6 +567,8 @@ private fun MarkButton(
     onHint: (String) -> Unit,
     /** Lit while it is waiting for something from him, as the eyedropper waits for a touch. */
     lit: Boolean = false,
+    /** Drawn on the dark card rather than on the cream bar, so it takes the card's own inks. */
+    onCard: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
@@ -673,9 +585,9 @@ private fun MarkButton(
             icon,
             contentDescription = name,
             tint = when {
-                !enabled -> Soft
+                !enabled -> if (onCard) CardSoft.copy(alpha = 0.5f) else Soft
                 lit -> Accent
-                else -> Charcoal
+                else -> if (onCard) CardInk else Charcoal
             },
             modifier = Modifier.size(21.dp),
         )
@@ -717,29 +629,164 @@ private fun ToolButton(
     }
 }
 
+/**
+ * His picture's five pens, drawn as the objects they are: a fountain pen, a ballpoint, a pencil, a
+ * brush and a chisel. The one in his hand is ringed in its own colour, and each shows the stroke it
+ * lays down, so what separates them is seen before a line is drawn rather than read in a word.
+ */
 @Composable
-private fun NibRow(nib: Nib, onNib: (Nib) -> Unit) {
+private fun PenNibs(nib: Nib, tint: Color, onNib: (Nib) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Nib.entries.forEach { item ->
-            val active = item == nib
-            Text(
-                item.label,
-                fontSize = 12.sp,
-                color = if (active) Cream else Charcoal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { onNib(item) }
-                    .background(if (active) Accent else Cream, RoundedCornerShape(9.dp))
-                    .padding(vertical = 7.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            NibCard(item, item == nib, tint, Modifier.weight(1f)) { onNib(item) }
+        }
+    }
+}
+
+/** One pen, drawn: the same barrel for all five, and a tip that says which pen it is. */
+@Composable
+private fun NibCard(
+    nib: Nib,
+    selected: Boolean,
+    tint: Color,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .height(96.dp)
+            .background(if (selected) CardChip else Color.Transparent, RoundedCornerShape(14.dp))
+            .border(1.5.dp, if (selected) tint else Color.Transparent, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+            val bodyW = w * 0.24f
+            val shoulder = h * 0.52f
+            val foot = h * 0.94f
+            // The stroke this pen lays down, above its tip, as thick as the nib writes.
+            drawLine(
+                tint,
+                Offset(cx - w * 0.24f, h * 0.15f),
+                Offset(cx + w * 0.22f, h * 0.15f),
+                strokeWidth = (h * 0.05f * nib.weight).coerceAtLeast(1.4f),
+                cap = StrokeCap.Round,
             )
+            drawRoundRect(
+                Color(0xFF4A4A4E),
+                topLeft = Offset(cx - bodyW / 2f, shoulder),
+                size = androidx.compose.ui.geometry.Size(bodyW, foot - shoulder),
+                cornerRadius = CornerRadius(bodyW * 0.3f),
+            )
+            drawRect(
+                tint.copy(alpha = 0.85f),
+                topLeft = Offset(cx - bodyW / 2f, shoulder + (foot - shoulder) * 0.2f),
+                size = androidx.compose.ui.geometry.Size(bodyW, (foot - shoulder) * 0.18f),
+            )
+            when (nib) {
+                Nib.Fountain -> {
+                    drawPath(
+                        Path().apply {
+                            moveTo(cx - bodyW * 0.42f, shoulder)
+                            lineTo(cx - bodyW * 0.10f, h * 0.26f)
+                            lineTo(cx + bodyW * 0.10f, h * 0.26f)
+                            lineTo(cx + bodyW * 0.42f, shoulder)
+                            close()
+                        },
+                        Color(0xFFB9B9BE),
+                    )
+                    drawLine(
+                        Color(0xFF2A2A2D),
+                        Offset(cx, h * 0.28f),
+                        Offset(cx, shoulder * 0.94f),
+                        strokeWidth = 1.2f,
+                    )
+                }
+                Nib.Ballpoint -> {
+                    drawPath(
+                        Path().apply {
+                            moveTo(cx - bodyW * 0.34f, shoulder)
+                            lineTo(cx, h * 0.27f)
+                            lineTo(cx + bodyW * 0.34f, shoulder)
+                            close()
+                        },
+                        Color(0xFF8E8E93),
+                    )
+                    drawCircle(tint, w * 0.05f, Offset(cx, h * 0.255f))
+                }
+                Nib.Pencil -> {
+                    drawPath(
+                        Path().apply {
+                            moveTo(cx - bodyW * 0.40f, shoulder)
+                            lineTo(cx, h * 0.23f)
+                            lineTo(cx + bodyW * 0.40f, shoulder)
+                            close()
+                        },
+                        Color(0xFFD9B98A),
+                    )
+                    drawPath(
+                        Path().apply {
+                            moveTo(cx - bodyW * 0.15f, h * 0.31f)
+                            lineTo(cx, h * 0.23f)
+                            lineTo(cx + bodyW * 0.15f, h * 0.31f)
+                            close()
+                        },
+                        Color(0xFF3A3A3E),
+                    )
+                }
+                Nib.Brush -> {
+                    drawPath(
+                        Path().apply {
+                            moveTo(cx - bodyW * 0.30f, shoulder)
+                            lineTo(cx - bodyW * 0.36f, h * 0.34f)
+                            lineTo(cx, h * 0.21f)
+                            lineTo(cx + bodyW * 0.36f, h * 0.34f)
+                            lineTo(cx + bodyW * 0.30f, shoulder)
+                            close()
+                        },
+                        tint,
+                    )
+                }
+                Nib.Calligraphy -> {
+                    drawPath(
+                        Path().apply {
+                            moveTo(cx - bodyW * 0.55f, shoulder)
+                            lineTo(cx + bodyW * 0.12f, h * 0.25f)
+                            lineTo(cx + bodyW * 0.55f, h * 0.35f)
+                            lineTo(cx - bodyW * 0.12f, shoulder)
+                            close()
+                        },
+                        Color(0xFF8E8E93),
+                    )
+                    drawLine(
+                        tint,
+                        Offset(cx - bodyW * 0.55f, shoulder),
+                        Offset(cx + bodyW * 0.12f, h * 0.25f),
+                        strokeWidth = 2f,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The dotted line his picture puts between the switches and the button that clears the page. */
+@Composable
+private fun DottedRule() {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        repeat(26) {
+            Box(Modifier.weight(1f).height(1.5.dp).background(CardSoft.copy(alpha = 0.5f)))
         }
     }
 }
@@ -750,14 +797,14 @@ private fun SizeRow(size: Float, onSize: (Float) -> Unit) {
         Modifier.fillMaxWidth().padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("−", fontSize = 18.sp, color = Soft)
+        Text("−", fontSize = 18.sp, color = CardSoft)
         Slider(
             value = size,
             onValueChange = onSize,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
             colors = maktabaSliderColors(),
         )
-        Text("+", fontSize = 18.sp, color = Soft)
+        Text("+", fontSize = 18.sp, color = CardSoft)
     }
 }
 
@@ -774,7 +821,6 @@ private fun EditPanel(
     size: Float,
     straighten: Boolean,
     strokeEraser: Boolean,
-    textSet: TextSet,
     hasSelection: Boolean,
     palette: List<Int>,
     kept: List<Int>,
@@ -783,7 +829,6 @@ private fun EditPanel(
     onNib: (Nib) -> Unit,
     onColour: (Int) -> Unit,
     onSize: (Float) -> Unit,
-    onTextSet: (TextSet) -> Unit,
     onStraighten: (Boolean) -> Unit,
     onStrokeEraser: (Boolean) -> Unit,
     onEyedropper: () -> Unit,
@@ -809,30 +854,10 @@ private fun EditPanel(
     onCopySelection: () -> Unit,
     onEraseAll: () -> Unit,
 ) {
-    var pickingFace by remember { mutableStateOf(false) }
-when (tool) {
-        EditTool.Text -> {
-            // Every control is one mark, and its name comes up only when he holds it.
-            TextShapes(textSet, onTextSet, { pickingFace = true }, onHint)
-            if (pickingFace) {
-                FaceRow(textSet.face) { chosen ->
-                    pickingFace = false
-                    onTextSet(textSet.copy(face = chosen))
-                }
-            }
-            SizeRow(size, onSize)
-            ColourRow(
-                    colour = colour,
-                    palette = palette,
-                    kept = kept,
-                    dropping = dropping,
-                    onColour = onColour,
-                    onEyedropper = onEyedropper,
-                    onNew = onNewColour,
-                    onSets = onSets,
-                    onHint = onHint,
-                )
-        }
+    when (tool) {
+        // Writing is not drawn here: it has its own strip, the one in his picture, with the
+        // keyboard under it. This card belongs to the tools that leave a mark.
+        EditTool.Text -> Unit
         EditTool.Laser -> {
             // His picture: the three shapes the pointer can take, then one colour or the rainbow.
             LaserShapes(laserShape, onLaserShape, Color(colour))
@@ -904,8 +929,11 @@ when (tool) {
             }
         }
         EditTool.Pen -> {
-            NibRow(nib, onNib)
+            // His picture, top to bottom: the five pens drawn as the objects they are with the one
+            // in his hand ringed, then its size, then the hand that straightens, then the colours.
+            PenNibs(nib, Color(colour), onNib)
             SizeRow(size, onSize)
+            SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
             ColourRow(
                     colour = colour,
                     palette = palette,
@@ -917,7 +945,6 @@ when (tool) {
                     onSets = onSets,
                     onHint = onHint,
                 )
-            SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
         }
         EditTool.Highlighter -> {
             // His picture: the two tips, the thickness, how much shows through, the straightening
@@ -939,7 +966,6 @@ when (tool) {
                     onSets = onSets,
                     onHint = onHint,
                 )
-            SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
         }
         EditTool.Eraser -> {
             // His picture: the two kinds of eraser one above the other, each with its circle.
@@ -948,7 +974,8 @@ when (tool) {
             Spacer(Modifier.height(4.dp))
             ValueSlider(size, onSize, tint = Color(0xFF9A968E))
             SwitchRow("مسح قلم التحديد فقط", "ترفع الممحاة التظليل وتترك الحبر تحته", eraseHighlightOnly, onEraseHighlightOnly)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
+            DottedRule()
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -975,7 +1002,7 @@ when (tool) {
 
 /** One line of a choice, with the circle his pictures put at its end. */
 @Composable
-private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1037,7 +1064,7 @@ internal fun isLightInk(argb: Int): Boolean {
  * The line drags, so a long set never pushes the bar wider than the page.
  */
 @Composable
-private fun ColourRow(
+internal fun ColourRow(
     colour: Int,
     palette: List<Int>,
     kept: List<Int>,
@@ -1057,10 +1084,10 @@ private fun ColourRow(
         horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MarkButton(Icons.Filled.Colorize, "قطارة", true, onHint, lit = dropping) { onEyedropper() }
-        MarkButton(Icons.Filled.Palette, "لون جديد", true, onHint) { onNew() }
-        MarkButton(Icons.Filled.GridView, "مجموعات الألوان", true, onHint) { onSets() }
-        Box(Modifier.width(1.dp).height(22.dp).background(Soft.copy(alpha = 0.35f)))
+        MarkButton(Icons.Filled.Colorize, "قطارة", true, onHint, lit = dropping, onCard = true) { onEyedropper() }
+        MarkButton(Icons.Filled.Palette, "لون جديد", true, onHint, onCard = true) { onNew() }
+        MarkButton(Icons.Filled.GridView, "مجموعات الألوان", true, onHint, onCard = true) { onSets() }
+        Box(Modifier.width(1.dp).height(22.dp).background(CardSoft.copy(alpha = 0.35f)))
         offered.forEach { value ->
             Swatch(value, value == colour, 23.dp) { onColour(value) }
         }
@@ -1074,8 +1101,8 @@ private fun SwitchRow(title: String, note: String, checked: Boolean, onChange: (
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 13.sp, color = Charcoal)
-            Text(note, fontSize = 10.sp, color = Soft)
+            Text(title, fontSize = 13.sp, color = CardInk)
+            Text(note, fontSize = 10.sp, color = CardSoft)
         }
         Switch(
             checked = checked,
@@ -1511,7 +1538,7 @@ private fun sliderShare(px: Float, width: Float, pad: Float, rtl: Boolean): Floa
  * much of the page under a highlight stays visible.
  */
 @Composable
-private fun ValueSlider(
+internal fun ValueSlider(
     value: Float,
     onChange: (Float) -> Unit,
     chequer: Boolean = false,

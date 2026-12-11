@@ -216,7 +216,13 @@ internal fun TextOnPage(
         color = Color(box.colour),
         fontSize = with(density) { sizePx.toSp() },
         fontFamily = face,
-        fontWeight = if (box.bold) FontWeight.Bold else FontWeight.Normal,
+        fontWeight = when (box.weight) {
+            0 -> FontWeight.Light
+            2 -> FontWeight.Bold
+            else -> FontWeight.Normal
+        },
+        // The line height is the face's own leading, opened or closed by the bar's «تباعد الأسطر».
+        lineHeight = with(density) { (sizePx * 1.35f * box.spacing.coerceIn(0.7f, 2.4f)).toSp() },
         fontStyle = if (box.italic) FontStyle.Italic else FontStyle.Normal,
         textDecoration = if (box.underline) TextDecoration.Underline else null,
         textAlign = when (box.align) {
@@ -270,6 +276,19 @@ internal fun TextOnPage(
             )
         }
     } else if (box.text.isNotEmpty()) {
-        Text(shown, style = style, modifier = Modifier.offset(x = x, y = y).width(wide))
+        // «نمط الصندوق»: the words can stand alone, sit inside a line, or lie on a wash. Nothing is
+        // drawn round them while he is writing in them: the writing frame already says where they are.
+        val frame = Modifier
+            .offset(x = x, y = y)
+            .width(wide)
+            .let { base ->
+                when (box.boxStyle) {
+                    1 -> base.border(1.dp, Color(box.colour).copy(alpha = 0.7f), RoundedCornerShape(3.dp))
+                    2 -> base.background(Color(box.colour).copy(alpha = 0.10f), RoundedCornerShape(3.dp))
+                    else -> base
+                }
+            }
+            .padding(horizontal = 3.dp, vertical = 2.dp)
+        Text(shown, style = style, modifier = frame)
     }
 }

@@ -161,17 +161,18 @@ object PdfExport {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.color = box.colour
         paint.textSize = box.size * pageHeight
+        val bold = box.weight == 2
         paint.typeface = Typeface.create(
             Typeface.SERIF,
             when {
-                box.bold && box.italic -> Typeface.BOLD_ITALIC
-                box.bold -> Typeface.BOLD
+                bold && box.italic -> Typeface.BOLD_ITALIC
+                bold -> Typeface.BOLD
                 box.italic -> Typeface.ITALIC
                 else -> Typeface.NORMAL
             },
         )
         val lines = box.text.split('\n')
-        val step = paint.textSize * 1.35f
+        val step = paint.textSize * 1.35f * box.spacing.coerceIn(0.7f, 2.4f)
         val x = box.x * pageWidth
         lines.forEachIndexed { row, line ->
             val baseline = box.y * pageHeight + paint.textSize + row * step
@@ -179,6 +180,22 @@ object PdfExport {
                 1 -> x - paint.measureText(line) / 2f
                 2 -> x - paint.measureText(line)
                 else -> x
+            }
+            if (box.boxStyle != 0) {
+                // «نمط الصندوق»: a line round the words or a wash behind them, written into the file
+                // as well, so the page keeps what he saw on the screen.
+                val wide = paint.measureText(line)
+                val box_ = Paint(paint)
+                box_.style = if (box.boxStyle == 1) Paint.Style.STROKE else Paint.Style.FILL
+                box_.strokeWidth = (paint.textSize * 0.06f).coerceAtLeast(0.6f)
+                box_.alpha = if (box.boxStyle == 1) 180 else 26
+                canvas.drawRect(
+                    start - paint.textSize * 0.12f,
+                    baseline - paint.textSize * 0.92f,
+                    start + wide + paint.textSize * 0.12f,
+                    baseline + paint.textSize * 0.22f,
+                    box_,
+                )
             }
             canvas.drawText(line, start, baseline, paint)
             if (box.underline) {

@@ -201,6 +201,8 @@ fun PdfReaderScreen(
     var laserNow by remember { mutableStateOf(0L) }
     var marquee by remember { mutableStateOf<FloatArray?>(null) }
     var marqueeStart by remember { mutableStateOf<InkPoint?>(null) }
+    /** The last place his finger was while he drew a selection, which the magnifier enlarges. */
+    var selectAt by remember { mutableStateOf<InkPoint?>(null) }
     /** The loop his finger draws in «تحديد حر». */
     var loop by remember { mutableStateOf<List<InkPoint>>(emptyList()) }
     var grabbingStroke by remember { mutableStateOf<Pair<Offset, InkPoint>?>(null) }
@@ -456,7 +458,7 @@ fun PdfReaderScreen(
         }
         if (existing != null) {
             textSet = TextSet(
-                bold = existing.bold,
+                weight = existing.weight,
                 italic = existing.italic,
                 underline = existing.underline,
                 align = existing.align,
@@ -464,6 +466,8 @@ fun PdfReaderScreen(
                 list = existing.list,
                 direction = existing.direction,
                 face = existing.face,
+                spacing = existing.spacing,
+                boxStyle = existing.boxStyle,
             )
             openText = existing.id
             return
@@ -477,7 +481,7 @@ fun PdfReaderScreen(
             text = "",
             size = textHeight(),
             colour = inkColour,
-            bold = textSet.bold,
+            weight = textSet.weight,
             italic = textSet.italic,
             underline = textSet.underline,
             align = textSet.align,
@@ -485,6 +489,8 @@ fun PdfReaderScreen(
             list = textSet.list,
             direction = textSet.direction,
             face = textSet.face,
+            spacing = textSet.spacing,
+            boxStyle = textSet.boxStyle,
         )
         val target = layersOf(page).firstOrNull { it.id == layerId }?.id
             ?: layersOf(page).firstOrNull()?.id
@@ -510,6 +516,27 @@ fun PdfReaderScreen(
                 }
             },
         )
+    }
+
+    /** What the writing strip changes, put on the box he is in and kept for the next box. */
+    fun applyTextSet(updated: TextSet) {
+        textSet = updated
+        openText?.let { id ->
+            changeText(id) {
+                it.copy(
+                    weight = updated.weight,
+                    italic = updated.italic,
+                    underline = updated.underline,
+                    align = updated.align,
+                    indent = updated.indent,
+                    list = updated.list,
+                    direction = updated.direction,
+                    face = updated.face,
+                    spacing = updated.spacing,
+                    boxStyle = updated.boxStyle,
+                )
+            }
+        }
     }
 
     /** Every stroke he has selected, wherever it sits on the page. */
@@ -807,6 +834,7 @@ fun PdfReaderScreen(
                                         grabbingStroke = change.position to spot
                                     } else {
                                         val start = marqueeStart
+                                        selectAt = spot
                                         if (start != null) {
                                             marquee = floatArrayOf(
                                                 minOf(start.x, spot.x), minOf(start.y, spot.y),
@@ -1104,6 +1132,54 @@ fun PdfReaderScreen(
                         .align(Alignment.BottomCenter)
                         .onGloballyPositioned { barTop = it.positionInParent().y },
                 ) {
+                    if (tool == EditTool.Text) {
+                        // His writing strip, with the keyboard under it: the tools of a box of words
+                        // and nothing of the pen.
+                        WritingBar(
+                            set = textSet,
+                            onSet = { applyTextSet(it) },
+                            size = inkSize,
+                            onSize = { value ->
+                                inkSize = value
+                                openText?.let { id -> changeText(id) { it.copy(size = textHeight()) } }
+                            },
+                            colour = inkColour,
+                            palette = offeredColours,
+                            kept = prefs.inkCustom,
+                            onKeep = { prefs.keepInkColour(it) },
+                            setsMask = prefs.inkSets,
+                            onSets = { prefs.chooseInkSets(it) },
+                            dropping = dropping,
+                            onColour = { picked ->
+                                dropping = false
+                                useColour(picked)
+                            },
+                            onEyedropper = { dropping = !dropping },
+                            canUndo = undoStack.isNotEmpty(),
+                            onUndo = {
+                                if (undoStack.isNotEmpty()) {
+                                    val previous = undoStack.removeAt(undoStack.lastIndex)
+                                    redoStack.add(pagesInk)
+                                    pagesInk = previous
+                                }
+                            },
+                            canRedo = redoStack.isNotEmpty(),
+                            onRedo = {
+                                if (redoStack.isNotEmpty()) {
+                                    val next = redoStack.removeAt(redoStack.lastIndex)
+                                    undoStack.add(pagesInk)
+                                    pagesInk = next
+                                }
+                            },
+                            onToPen = {
+                                // The pen in the circle at the end of the strip: the same page, and
+                                // the hand draws on it instead of writing.
+                                openText = null
+                                panelOpen = true
+                                tool = EditTool.Pen
+                            },
+                        )
+                    } else {
                     PdfEditBar(
                         tool = tool,
                         onTool = { tool = it },
@@ -1183,25 +1259,28 @@ fun PdfReaderScreen(
                         },
                         panelOpen = panelOpen,
                         onPanel = { panelOpen = it },
-                        textSet = textSet,
-                        onTextSet = { updated ->
-                            textSet = updated
-                            openText?.let { id ->
-                                changeText(id) {
-                                    it.copy(
-                                        bold = updated.bold,
-                                        italic = updated.italic,
-                                        underline = updated.underline,
-                                        align = updated.align,
-                                        indent = updated.indent,
-                                        list = updated.list,
-                                        direction = updated.direction,
-                                        face = updated.face,
-                                    )
-                                }
+                        // His magnifier, in place of the panel, while a selection is being drawn.
+                        magnifier = if (tool == EditTool.Select &&
+                            (marquee != null || selectionBox != null)
+                        ) {
+                            {
+                                SelectionMagnifier(
+                                    bitmap = shown,
+                                    filter = filter,
+                                    layers = layersOf(page),
+                                    fittedX = fitted.x,
+                                    fittedY = fitted.y,
+                                    at = selectAt,
+                                    onBack = { moveSelection(-0.008f, 0f) },
+                                    onForward = { moveSelection(0.008f, 0f) },
+                                    onReturn = { clearSelection() },
+                                )
                             }
+                        } else {
+                            null
                         },
                     )
+                    }
                 }
             } else {
                 // The bar with the page and the way to another. The line he drags is not here: he
