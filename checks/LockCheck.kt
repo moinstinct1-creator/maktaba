@@ -27,10 +27,12 @@ class Surface(
     fun roomY(at: Float) = PdfPlacement.roomY(scrolling, at, ph, vh)
 
     fun bring(factor: Float) {
-        val target = PdfPlacement.zoomedTo(zoom, factor)
-        if (target <= PdfPlacement.OWN_SIZE) {
+        val floor = if (scrolling) PdfPlacement.MIN_COLUMN else 1f
+        val target = PdfPlacement.zoomedTo(zoom, factor, floor)
+        if (!scrolling && target <= PdfPlacement.OWN_SIZE) {
             zoom = 1f; lock = false; held = 0f; panX = 0f; panY = 0f; return
         }
+        if (scrolling && target <= PdfPlacement.OWN_SIZE && lock) { lock = false; held = 0f }
         zoom = target
         val room = roomX(target)
         if (lock) held = held.coerceIn(-room, room)
@@ -128,6 +130,22 @@ fun main() {
         bring(2.5f); newGesture()
         repeat(6) { finger(40f, 10f) }
         case("diagonal sideways finger moves sideways, not down", abs(panX) > 1f && columnScrolled == 0f, "panX=$panX scrolled=$columnScrolled")
+    }
+    // 10. The column may be brought below the page's own width, and stops at the floor.
+    Surface(scrolling = true).apply {
+        repeat(12) { bring(0.8f) }
+        case("column stops at its floor", abs(zoom - PdfPlacement.MIN_COLUMN) < 0.001f, "zoom=$zoom")
+    }
+    // 11. A page on its own never shrinks past its own size.
+    Surface(scrolling = false).apply {
+        repeat(12) { bring(0.8f) }
+        case("a page on its own stays at its own size", zoom == 1f, "zoom=$zoom")
+    }
+    // 12. Narrower than the screen the lock lets go, since there is nothing to hold.
+    Surface(scrolling = true).apply {
+        bring(2f); toggleLock()
+        repeat(12) { bring(0.8f) }
+        case("lock lets go when the column is narrower than the screen", !lock, "lock=$lock zoom=$zoom")
     }
     println("\n$run cases, $failed failed")
     if (failed > 0) kotlin.system.exitProcess(1)

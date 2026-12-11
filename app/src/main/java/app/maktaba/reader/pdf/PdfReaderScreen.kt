@@ -614,14 +614,22 @@ fun PdfReaderScreen(
 
     /** Bringing the page closer, and moving it, are one act: both happen inside his own edges. */
     fun bring(factor: Float, by: Offset) {
-        val target = PdfPlacement.zoomedTo(zoom, factor)
-        if (target <= PdfPlacement.OWN_SIZE) {
+        // The column may be brought below the page's own width, so as many pages as fit stand on
+        // the screen at once; a page on its own never shrinks past its own size.
+        val floor = if (scrolling) PdfPlacement.MIN_COLUMN else 1f
+        val target = PdfPlacement.zoomedTo(zoom, factor, floor)
+        if (!scrolling && target <= PdfPlacement.OWN_SIZE) {
             // Back at its own size there is nothing to hold, so the lock lets go by itself.
             zoom = 1f
             lockX = false
             heldX = 0f
             pan = Offset.Zero
             return
+        }
+        // A column narrower than the screen has nothing to move sideways, so the lock lets go.
+        if (scrolling && target <= PdfPlacement.OWN_SIZE && lockX) {
+            lockX = false
+            heldX = 0f
         }
         zoom = target
         val room = roomX(target)
@@ -843,6 +851,7 @@ fun PdfReaderScreen(
                             width = viewWidth,
                             paper = ground,
                             filter = filter,
+                            layers = layersOf(index),
                             draw = { draw(index, viewWidth) },
                         )
                     }
@@ -954,7 +963,26 @@ fun PdfReaderScreen(
                         ),
                     ),
                 actions = {
-                    if (lockX || PdfPlacement.holds(zoom)) {
+                    if (scrolling && zoom < 1f) {
+                        // Narrower than the screen there is nothing to move sideways: the control is
+                        // there, quiet, rather than pretending to hold something.
+                        Row(
+                            Modifier
+                                .background(CreamDeep, RoundedCornerShape(20.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.LockOpen,
+                                contentDescription = "الموضع غير مثبَّت",
+                                tint = Soft,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text("تثبيت", fontSize = 12.sp, color = Soft)
+                        }
+                        Spacer(Modifier.size(4.dp))
+                    } else if (lockX || PdfPlacement.holds(zoom)) {
                         Row(
                             Modifier
                                 .background(
@@ -1321,6 +1349,7 @@ private fun ScrolledPage(
     width: Int,
     paper: Color,
     filter: androidx.compose.ui.graphics.ColorFilter?,
+    layers: List<InkLayer>,
     draw: suspend () -> Bitmap?,
 ) {
     var image by remember(index, width) { mutableStateOf<Bitmap?>(null) }
@@ -1329,15 +1358,37 @@ private fun ScrolledPage(
     }
     val shown = image
     if (shown != null && shown.width > 0) {
-        Image(
-            bitmap = shown.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.FillWidth,
-            colorFilter = filter,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 3.dp),
-        )
+        // The page and his marks are one surface here too, so a marked page reads marked in the
+        // column, at whatever size the column stands.
+        Box(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+            Image(
+                bitmap = shown.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.FillWidth,
+                colorFilter = filter,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Canvas(Modifier.fillMaxSize()) {
+                layers.forEach { layer ->
+                    if (layer.visible) {
+                        layer.strokes.forEach { drawInkStroke(it, size.width, size.height) }
+                    }
+                }
+            }
+            layers.forEach { layer ->
+                if (layer.visible) {
+                    layer.texts.forEach { box ->
+                        TextOnPage(
+                            box = box,
+                            pageWidth = shown.width.toFloat(),
+                            pageHeight = shown.height.toFloat(),
+                            open = false,
+                            onText = {},
+                        )
+                    }
+                }
+            }
+        }
     } else {
         Box(
             Modifier

@@ -18,6 +18,14 @@ object PdfPlacement {
     const val OWN_SIZE = 1.01f
 
     /**
+     * The smallest the column may be brought: about a third of the page's own width. There the
+     * shape of the text and the page breaks are still clear and the words are not, which is what a
+     * column of many pages is for. Below it the pages are slivers and the scroll is long for
+     * nothing, so it stops here rather than running down to nothing.
+     */
+    const val MIN_COLUMN = 0.35f
+
+    /**
      * How far the page may be moved sideways before its own edge would leave the screen. In
      * «تمرير» the column is the thing that is wider, so its width is what counts.
      */
@@ -30,10 +38,13 @@ object PdfPlacement {
     fun roomY(scrolling: Boolean, zoom: Float, pageHeight: Float, viewHeight: Float): Float =
         if (scrolling) 0f else ((pageHeight * zoom - viewHeight) / 2f).coerceAtLeast(0f)
 
-    /** Bringing the page closer or further, kept between its own size and the furthest he may go. */
-    fun zoomedTo(current: Float, factor: Float): Float {
+    /**
+     * Bringing the page closer or further, kept between [floor] and the furthest he may go. A page
+     * on its own never goes below its own size; the column may, down to [MIN_COLUMN].
+     */
+    fun zoomedTo(current: Float, factor: Float, floor: Float = 1f): Float {
         val next = current * factor
-        return if (next <= OWN_SIZE) 1f else next.coerceAtMost(MAX_ZOOM)
+        return if (next <= floor) floor else next.coerceAtMost(MAX_ZOOM)
     }
 
     /**
