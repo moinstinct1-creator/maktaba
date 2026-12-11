@@ -11,18 +11,25 @@ import org.readium.r2.navigator.preferences.Theme
  * file is changed, and the two colours come from the engine's own values, so a book and a document
  * can never disagree about what «ورقي» means.
  */
-fun ReaderPrefs.paperPage(): Int = when (readerTheme()) {
-    "night" -> Theme.DARK.backgroundColor
-    "sepia" -> Theme.SEPIA.backgroundColor
-    "custom" -> customPageColour()
-    else -> Theme.LIGHT.backgroundColor
+fun ReaderPrefs.paperPage(): Int = when {
+    // The switch is off: the page keeps its own paper, and its edge stands against the screen.
+    !paperFollowsScreen -> Theme.LIGHT.backgroundColor
+    else -> when (readerTheme()) {
+        "night" -> Theme.DARK.backgroundColor
+        "sepia" -> Theme.SEPIA.backgroundColor
+        "custom" -> customPageColour()
+        else -> Theme.LIGHT.backgroundColor
+    }
 }
 
-fun ReaderPrefs.paperInk(): Int = when (readerTheme()) {
-    "night" -> Theme.DARK.contentColor
-    "sepia" -> Theme.SEPIA.contentColor
-    "custom" -> customTextColour()
-    else -> Theme.LIGHT.contentColor
+fun ReaderPrefs.paperInk(): Int = when {
+    !paperFollowsScreen -> Theme.LIGHT.contentColor
+    else -> when (readerTheme()) {
+        "night" -> Theme.DARK.contentColor
+        "sepia" -> Theme.SEPIA.contentColor
+        "custom" -> customTextColour()
+        else -> Theme.LIGHT.contentColor
+    }
 }
 
 /**

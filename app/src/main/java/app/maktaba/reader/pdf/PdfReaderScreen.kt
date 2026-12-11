@@ -796,7 +796,7 @@ fun PdfReaderScreen(
                                 taken = true
                             } else if (editing && tool == EditTool.Text) {
                                 // A tap with the text tool opens a box; nothing is drawn.
-                            } else if (editing && !dropping) {
+                            } else if (editing && !dropping && tool != EditTool.Pan) {
                                 // A finger on the page writes; two fingers still bring it closer.
                                 when (tool) {
                                     EditTool.Eraser -> eraseAt(change.position)
@@ -859,7 +859,7 @@ fun PdfReaderScreen(
                         marqueeStart = null
                         grabbingStroke = null
                     }
-                    if (editing) {
+                    if (editing && tool != EditTool.Pan) {
                         if (dropping) {
                             if (!pinching && travelled.getDistance() < viewConfiguration.touchSlop) {
                                 takeColourFromPage(down.position)
@@ -1078,6 +1078,13 @@ fun PdfReaderScreen(
                         onSets = { prefs.chooseInkSets(it) },
                         dropping = dropping,
                         onEyedropper = { dropping = !dropping },
+                        onEraseAll = {
+                            // Every mark on this page, in one step that «تراجع» puts back.
+                            keepUndo()
+                            withLayers(page, layersOf(page).map { it.copy(strokes = emptyList()) })
+                            selection = emptySet()
+                            selectionBox = null
+                        },
                         size = inkSize,
                         onSize = { value ->
                             inkSize = value
@@ -1290,6 +1297,12 @@ fun PdfReaderScreen(
                     // The very control a book uses for its colours, with the same rows and the same
                     // names: one idea, one place to learn it. On a document the choice is laid over
                     // the page as a filter, so his file is never rewritten.
+                    PageSettingRow(
+                        title = "لون الورقة يتبع الشاشة",
+                        subtitle = "أطفئه لتبقى للصفحة حدودها",
+                        checked = prefs.paperFollowsScreen,
+                    ) { prefs.choosePaperFollowsScreen(it) }
+                    Spacer(Modifier.height(10.dp))
                     Text("المظهر", fontSize = 14.sp, color = Soft)
                     ThemeControl(prefs) { }
                     Row(

@@ -23,6 +23,8 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Palette
@@ -102,6 +104,8 @@ enum class EditTool(val label: String) {
     Eraser("ممحاة"),
     Laser("مؤشر"),
     Select("تحديد"),
+    /** Not a mark: with it in his hand one finger moves the page and no ink is laid. */
+    Pan("تحريك"),
 }
 
 /** How the words in a box are set: their weight, their slant, their rule and where they sit. */
@@ -119,6 +123,23 @@ data class TextSet(
     /** The face, the app's own Amiri first. */
     val face: Int = 0,
 )
+
+/** The panel card, as his pictures have it: a dark card over the page, with light writing on it. */
+private val EditCard = Color(0xFF2A2A2D)
+private val CardInk = Color(0xFFEDE9E2)
+private val CardSoft = Color(0xFF9A968E)
+private val CardChip = Color(0xFF3A3A3E)
+
+/** The name at the head of each card, as his pictures name them. */
+private fun cardTitle(tool: EditTool): String = when (tool) {
+    EditTool.Pen -> "قلم"
+    EditTool.Highlighter -> "قلم التمييز"
+    EditTool.Eraser -> "ممحاة الكتابة بخط اليد"
+    EditTool.Laser -> "مؤشر الليزر"
+    EditTool.Select -> "وضع التحديد"
+    EditTool.Text -> "نمط النص"
+    EditTool.Pan -> "تحريك الصفحة"
+}
 
 /** The colours he is offered first, his own among them. */
 val INK_COLOURS = listOf(
@@ -158,6 +179,7 @@ private class BarCalls(
     val onCopySelection: () -> Unit,
     val canUndo: Boolean,
     val canRedo: Boolean,
+    val onEraseAll: () -> Unit,
 )
 
 /**
@@ -204,6 +226,8 @@ fun PdfEditBar(
     /** The eyedropper is waiting for a touch on the page. */
     dropping: Boolean = false,
     onEyedropper: () -> Unit = {},
+    /** «مسح كل الكتابة بخط اليد»: every mark on this page goes, in one step to undo. */
+    onEraseAll: () -> Unit = {},
 ) {
     var pickingColour by remember { mutableStateOf(false) }
     var pickingSets by remember { mutableStateOf(false) }
@@ -226,6 +250,7 @@ fun PdfEditBar(
             onUndo = onUndo, onRedo = onRedo, onLayers = onLayers, onDone = onDone,
             onEyedropper = onEyedropper, onDeleteSelection = onDeleteSelection,
             onCopySelection = onCopySelection, canUndo = canUndo, canRedo = canRedo,
+            onEraseAll = onEraseAll,
         ),
     )
     val showHint: (String) -> Unit = remember { { name -> hint = name } }
@@ -253,6 +278,7 @@ fun PdfEditBar(
     val doneNow: () -> Unit = remember { { current.onDone() } }
     val deleteNow: () -> Unit = remember { { current.onDeleteSelection() } }
     val copyNow: () -> Unit = remember { { current.onCopySelection() } }
+    val eraseAllNow: () -> Unit = remember { { current.onEraseAll() } }
 
     Column(Modifier.fillMaxWidth().background(CreamDeep)) {
         hint?.let { name ->
@@ -278,18 +304,58 @@ fun PdfEditBar(
         ) {
             // Only the mark of the tool he has just chosen changes here, so only that one mark is
             // built again; the rest of the row is left as it is.
-            EditTool.entries.forEach { item ->
-                ToolButton(item, tool == item, showHint, pickTool)
-            }
+            // The order his picture has: the hand that moves the page, then the tools, then undo and
+            // redo, then selection and the laser, then the layers and the way out.
+            ToolButton(EditTool.Pan, tool == EditTool.Pan, showHint, pickTool)
+            ToolButton(EditTool.Text, tool == EditTool.Text, showHint, pickTool)
+            ToolButton(EditTool.Highlighter, tool == EditTool.Highlighter, showHint, pickTool)
+            ToolButton(EditTool.Pen, tool == EditTool.Pen, showHint, pickTool)
+            ToolButton(EditTool.Eraser, tool == EditTool.Eraser, showHint, pickTool)
             Spacer(Modifier.width(3.dp))
             MarkButton(Icons.AutoMirrored.Filled.Undo, "تراجع", canUndo, showHint, onClick = undoNow)
             MarkButton(Icons.AutoMirrored.Filled.Redo, "إعادة", canRedo, showHint, onClick = redoNow)
+            Spacer(Modifier.width(3.dp))
+            ToolButton(EditTool.Select, tool == EditTool.Select, showHint, pickTool)
+            ToolButton(EditTool.Laser, tool == EditTool.Laser, showHint, pickTool)
             MarkButton(Icons.Filled.Layers, "الطبقات", true, showHint, onClick = layersNow)
             MarkButton(Icons.Filled.Check, "تمّ", true, showHint, onClick = doneNow)
         }
 
         if (panelOpen) {
-            EditPanel(
+            // The panel is a card floating over the page, as it is in his pictures: its own corner
+            // to close it, and the tool's own name at its head.
+            Surface(
+                color = EditCard,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                Column(Modifier.padding(bottom = 6.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .combinedClickable(onClick = { current.onPanel(false) }, onLongClick = {})
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "إغلاق",
+                                tint = CardInk,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(cardTitle(tool), fontSize = 15.sp, color = CardInk)
+                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.size(34.dp))
+                    }
+                    EditPanel(
                 tool = tool,
                 nib = nib,
                 colour = colour,
@@ -311,9 +377,12 @@ fun PdfEditBar(
                 onEyedropper = askEyedropper,
                 onNewColour = openColourPicker,
                 onSets = openSets,
-                onDeleteSelection = deleteNow,
-                onCopySelection = copyNow,
-            )
+                        onDeleteSelection = deleteNow,
+                        onCopySelection = copyNow,
+                        onEraseAll = eraseAllNow,
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(4.dp))
     }
@@ -567,6 +636,7 @@ private fun ToolButton(
                 EditTool.Eraser -> Icons.Outlined.AutoFixNormal
                 EditTool.Laser -> Icons.Filled.PlayArrow
                 EditTool.Select -> Icons.Filled.CropFree
+                EditTool.Pan -> Icons.Filled.OpenWith
             },
             contentDescription = tool.label,
             tint = if (active) Cream else Charcoal,
@@ -649,6 +719,7 @@ private fun EditPanel(
     onSets: () -> Unit,
     onDeleteSelection: () -> Unit,
     onCopySelection: () -> Unit,
+    onEraseAll: () -> Unit,
 ) {
     var pickingFace by remember { mutableStateOf(false) }
 when (tool) {
@@ -707,13 +778,13 @@ when (tool) {
                     Text(
                         "نسخ",
                         fontSize = 13.sp,
-                        color = Charcoal,
+                        color = CardInk,
                         modifier = Modifier
                             .clickable(onClick = onCopySelection)
                             .background(Cream, RoundedCornerShape(9.dp))
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                     )
-                    Text("اسحب ما حدّدته لتحريكه", fontSize = 11.sp, color = Soft)
+                    Text("اسحب ما حدّدته لتحريكه", fontSize = 11.sp, color = CardSoft)
                 }
                 SizeRow(size, onSize)
                 ColourRow(
@@ -731,7 +802,7 @@ when (tool) {
                 Text(
                     "اسحب بإصبعك حول ما تريد تحديده من كتابتك",
                     fontSize = 12.sp,
-                    color = Soft,
+                    color = CardSoft,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
@@ -768,29 +839,56 @@ when (tool) {
             SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
         }
         EditTool.Eraser -> {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("ممحاة الخطوط", fontSize = 13.sp, color = Charcoal, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = !strokeEraser,
-                    onCheckedChange = { onStrokeEraser(!it) },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Cream,
-                        checkedTrackColor = Accent,
-                        uncheckedThumbColor = Cream,
-                        uncheckedTrackColor = Soft,
-                    ),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (strokeEraser) "بالخط" else "بالمنطقة",
-                    fontSize = 13.sp,
-                    color = Soft,
-                )
-            }
+            // His picture: the two kinds of eraser one above the other, each with its circle.
+            ChoiceRow("ممحاة الخطوط", selected = strokeEraser) { onStrokeEraser(true) }
+            ChoiceRow("ممحاة المنطقة", selected = !strokeEraser) { onStrokeEraser(false) }
+            Spacer(Modifier.height(4.dp))
             SizeRow(size, onSize)
+            Spacer(Modifier.height(6.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp)
+                    .background(CardChip, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onEraseAll)
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("مسح كل الكتابة بخط اليد", fontSize = 14.sp, color = CardInk)
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        EditTool.Pan -> {
+            Text(
+                "اسحب بإصبعك لتحريك الصفحة، ولا يُكتب شيء.",
+                fontSize = 12.sp,
+                color = CardSoft,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** One line of a choice, with the circle his pictures put at its end. */
+@Composable
+private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 14.sp, color = CardInk, modifier = Modifier.weight(1f))
+        Box(
+            Modifier
+                .size(22.dp)
+                .border(1.5.dp, if (selected) Color(0xFF4C8DFF) else CardSoft, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Box(Modifier.size(12.dp).background(Color(0xFF4C8DFF), CircleShape))
+            }
         }
     }
 }

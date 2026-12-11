@@ -118,6 +118,18 @@ class ReaderPrefs(context: Context) {
      */
     var inkSets by mutableStateOf(prefs.getInt("inkSets", app.maktaba.reader.pdf.INK_SETS_DEFAULT))
 
+    /**
+     * Whether a document's paper takes the screen's own colour. In the night theme it does, and then
+     * the page and the screen are one colour and the page's edge is lost; he asked for a switch, so
+     * that when he needs the edge he can have it back.
+     */
+    var paperFollowsScreen by mutableStateOf(prefs.getBoolean("paperFollowsScreen", true))
+
+    fun choosePaperFollowsScreen(value: Boolean) {
+        paperFollowsScreen = value
+        prefs.edit().putBoolean("paperFollowsScreen", value).apply()
+    }
+
     /** The colours he made himself, newest first, kept on the phone between one page and the next. */
     var inkCustom by mutableStateOf(storedInkCustom())
 
