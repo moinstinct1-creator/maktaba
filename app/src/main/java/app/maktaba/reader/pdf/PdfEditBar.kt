@@ -70,10 +70,12 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,6 +133,34 @@ val INK_COLOURS = listOf(
 )
 
 /**
+ * What a tap on the bar may change, gathered so the bar can read the current one without being
+ * rebuilt: the bar's rows take their callbacks from here, and the callbacks themselves never change
+ * identity.
+ */
+@Immutable
+private class BarCalls(
+    val tool: EditTool,
+    val panelOpen: Boolean,
+    val onTool: (EditTool) -> Unit,
+    val onPanel: (Boolean) -> Unit,
+    val onNib: (Nib) -> Unit,
+    val onColour: (Int) -> Unit,
+    val onSize: (Float) -> Unit,
+    val onStraighten: (Boolean) -> Unit,
+    val onStrokeEraser: (Boolean) -> Unit,
+    val onTextSet: (TextSet) -> Unit,
+    val onUndo: () -> Unit,
+    val onRedo: () -> Unit,
+    val onLayers: () -> Unit,
+    val onDone: () -> Unit,
+    val onEyedropper: () -> Unit,
+    val onDeleteSelection: () -> Unit,
+    val onCopySelection: () -> Unit,
+    val canUndo: Boolean,
+    val canRedo: Boolean,
+)
+
+/**
  * The bar under the page while he writes. The tool in his hand is the one lit; the row above it is
  * what that tool has to say — the nibs, the thickness, the colours, and the switch that straightens
  * a shaking hand.
@@ -177,7 +207,6 @@ fun PdfEditBar(
 ) {
     var pickingColour by remember { mutableStateOf(false) }
     var pickingSets by remember { mutableStateOf(false) }
-    var pickingFace by remember { mutableStateOf(false) }
     // The name of the control he is holding, for as long as he holds it.
     var hint by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(hint) {
@@ -186,6 +215,44 @@ fun PdfEditBar(
             hint = null
         }
     }
+    // Everything the bar hands down to its rows is made once and kept. A row is skipped when
+    // nothing it draws has changed, and a fresh lambda every tap would defeat that: the colour row
+    // would be built again — thirty swatches — even when the colour had not moved.
+    val current by rememberUpdatedState(
+        BarCalls(
+            tool = tool, panelOpen = panelOpen,
+            onTool = onTool, onPanel = onPanel, onNib = onNib, onColour = onColour, onSize = onSize,
+            onStraighten = onStraighten, onStrokeEraser = onStrokeEraser, onTextSet = onTextSet,
+            onUndo = onUndo, onRedo = onRedo, onLayers = onLayers, onDone = onDone,
+            onEyedropper = onEyedropper, onDeleteSelection = onDeleteSelection,
+            onCopySelection = onCopySelection, canUndo = canUndo, canRedo = canRedo,
+        ),
+    )
+    val showHint: (String) -> Unit = remember { { name -> hint = name } }
+    val pickTool: (EditTool) -> Unit = remember {
+        { next ->
+            if (next == current.tool) current.onPanel(!current.panelOpen)
+            else {
+                current.onTool(next)
+                current.onPanel(true)
+            }
+        }
+    }
+    val pickNib: (Nib) -> Unit = remember { { value -> current.onNib(value) } }
+    val pickColour: (Int) -> Unit = remember { { value -> current.onColour(value) } }
+    val pickSize: (Float) -> Unit = remember { { value -> current.onSize(value) } }
+    val pickTextSet: (TextSet) -> Unit = remember { { value -> current.onTextSet(value) } }
+    val pickStraighten: (Boolean) -> Unit = remember { { value -> current.onStraighten(value) } }
+    val pickStrokeEraser: (Boolean) -> Unit = remember { { value -> current.onStrokeEraser(value) } }
+    val askEyedropper: () -> Unit = remember { { current.onEyedropper() } }
+    val openColourPicker: () -> Unit = remember { { pickingColour = true } }
+    val openSets: () -> Unit = remember { { pickingSets = true } }
+    val undoNow: () -> Unit = remember { { if (current.canUndo) current.onUndo() } }
+    val redoNow: () -> Unit = remember { { if (current.canRedo) current.onRedo() } }
+    val layersNow: () -> Unit = remember { { current.onLayers() } }
+    val doneNow: () -> Unit = remember { { current.onDone() } }
+    val deleteNow: () -> Unit = remember { { current.onDeleteSelection() } }
+    val copyNow: () -> Unit = remember { { current.onCopySelection() } }
 
     Column(Modifier.fillMaxWidth().background(CreamDeep)) {
         hint?.let { name ->
@@ -209,175 +276,44 @@ fun PdfEditBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            fun pick(next: EditTool) {
-                // The tool he already has opens or closes its settings; a new tool opens them.
-                if (next == tool) {
-                    onPanel(!panelOpen)
-                } else {
-                    onTool(next)
-                    onPanel(true)
-                }
+            // Only the mark of the tool he has just chosen changes here, so only that one mark is
+            // built again; the rest of the row is left as it is.
+            EditTool.entries.forEach { item ->
+                ToolButton(item, tool == item, showHint, pickTool)
             }
-            ToolButton(EditTool.Text, tool == EditTool.Text, { hint = it }) { pick(EditTool.Text) }
-            ToolButton(EditTool.Pen, tool == EditTool.Pen, { hint = it }) { pick(EditTool.Pen) }
-            ToolButton(EditTool.Highlighter, tool == EditTool.Highlighter, { hint = it }) {
-                pick(EditTool.Highlighter)
-            }
-            ToolButton(EditTool.Eraser, tool == EditTool.Eraser, { hint = it }) { pick(EditTool.Eraser) }
-            ToolButton(EditTool.Laser, tool == EditTool.Laser, { hint = it }) { pick(EditTool.Laser) }
-            ToolButton(EditTool.Select, tool == EditTool.Select, { hint = it }) { pick(EditTool.Select) }
             Spacer(Modifier.width(3.dp))
-            MarkButton(Icons.AutoMirrored.Filled.Undo, "تراجع", canUndo, { hint = it }) {
-                if (canUndo) onUndo()
-            }
-            MarkButton(Icons.AutoMirrored.Filled.Redo, "إعادة", canRedo, { hint = it }) {
-                if (canRedo) onRedo()
-            }
-            MarkButton(Icons.Filled.Layers, "الطبقات", true, { hint = it }) { onLayers() }
-            MarkButton(Icons.Filled.Check, "تمّ", true, { hint = it }) { onDone() }
+            MarkButton(Icons.AutoMirrored.Filled.Undo, "تراجع", canUndo, showHint, onClick = undoNow)
+            MarkButton(Icons.AutoMirrored.Filled.Redo, "إعادة", canRedo, showHint, onClick = redoNow)
+            MarkButton(Icons.Filled.Layers, "الطبقات", true, showHint, onClick = layersNow)
+            MarkButton(Icons.Filled.Check, "تمّ", true, showHint, onClick = doneNow)
         }
 
-        if (panelOpen) when (tool) {
-            EditTool.Text -> {
-                // Every control is one mark, and its name comes up only when he holds it.
-                TextShapes(textSet, onTextSet, { pickingFace = true }) { hint = it }
-                if (pickingFace) {
-                    FaceRow(textSet.face) { chosen ->
-                        pickingFace = false
-                        onTextSet(textSet.copy(face = chosen))
-                    }
-                }
-                SizeRow(size, onSize)
-                ColourRow(
-                        colour = colour,
-                        palette = palette,
-                        kept = kept,
-                        dropping = dropping,
-                        onColour = onColour,
-                        onEyedropper = onEyedropper,
-                        onNew = { pickingColour = true },
-                        onSets = { pickingSets = true },
-                        onHint = { hint = it },
-                    )
-            }
-            EditTool.Laser -> {
-                SizeRow(size, onSize)
-                ColourRow(
-                        colour = colour,
-                        palette = palette,
-                        kept = kept,
-                        dropping = dropping,
-                        onColour = onColour,
-                        onEyedropper = onEyedropper,
-                        onNew = { pickingColour = true },
-                        onSets = { pickingSets = true },
-                        onHint = { hint = it },
-                    )
-            }
-            EditTool.Select -> {
-                if (hasSelection) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            "حذف",
-                            fontSize = 13.sp,
-                            color = Cream,
-                            modifier = Modifier
-                                .clickable(onClick = onDeleteSelection)
-                                .background(Terracotta, RoundedCornerShape(9.dp))
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                        )
-                        Text(
-                            "نسخ",
-                            fontSize = 13.sp,
-                            color = Charcoal,
-                            modifier = Modifier
-                                .clickable(onClick = onCopySelection)
-                                .background(Cream, RoundedCornerShape(9.dp))
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                        )
-                        Text("اسحب ما حدّدته لتحريكه", fontSize = 11.sp, color = Soft)
-                    }
-                    SizeRow(size, onSize)
-                    ColourRow(
-                        colour = colour,
-                        palette = palette,
-                        kept = kept,
-                        dropping = dropping,
-                        onColour = onColour,
-                        onEyedropper = onEyedropper,
-                        onNew = { pickingColour = true },
-                        onSets = { pickingSets = true },
-                        onHint = { hint = it },
-                    )
-                } else {
-                    Text(
-                        "اسحب بإصبعك حول ما تريد تحديده من كتابتك",
-                        fontSize = 12.sp,
-                        color = Soft,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
-                }
-            }
-            EditTool.Pen -> {
-                NibRow(nib, onNib)
-                SizeRow(size, onSize)
-                ColourRow(
-                        colour = colour,
-                        palette = palette,
-                        kept = kept,
-                        dropping = dropping,
-                        onColour = onColour,
-                        onEyedropper = onEyedropper,
-                        onNew = { pickingColour = true },
-                        onSets = { pickingSets = true },
-                        onHint = { hint = it },
-                    )
-                SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
-            }
-            EditTool.Highlighter -> {
-                SizeRow(size, onSize)
-                ColourRow(
-                        colour = colour,
-                        palette = palette,
-                        kept = kept,
-                        dropping = dropping,
-                        onColour = onColour,
-                        onEyedropper = onEyedropper,
-                        onNew = { pickingColour = true },
-                        onSets = { pickingSets = true },
-                        onHint = { hint = it },
-                    )
-                SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
-            }
-            EditTool.Eraser -> {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("ممحاة الخطوط", fontSize = 13.sp, color = Charcoal, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = !strokeEraser,
-                        onCheckedChange = { onStrokeEraser(!it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Cream,
-                            checkedTrackColor = Accent,
-                            uncheckedThumbColor = Cream,
-                            uncheckedTrackColor = Soft,
-                        ),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (strokeEraser) "بالخط" else "بالمنطقة",
-                        fontSize = 13.sp,
-                        color = Soft,
-                    )
-                }
-                SizeRow(size, onSize)
-            }
+        if (panelOpen) {
+            EditPanel(
+                tool = tool,
+                nib = nib,
+                colour = colour,
+                size = size,
+                straighten = straighten,
+                strokeEraser = strokeEraser,
+                textSet = textSet,
+                hasSelection = hasSelection,
+                palette = palette,
+                kept = kept,
+                dropping = dropping,
+                onHint = showHint,
+                onNib = pickNib,
+                onColour = pickColour,
+                onSize = pickSize,
+                onTextSet = pickTextSet,
+                onStraighten = pickStraighten,
+                onStrokeEraser = pickStrokeEraser,
+                onEyedropper = askEyedropper,
+                onNewColour = openColourPicker,
+                onSets = openSets,
+                onDeleteSelection = deleteNow,
+                onCopySelection = copyNow,
+            )
         }
         Spacer(Modifier.height(4.dp))
     }
@@ -606,13 +542,18 @@ private fun MarkButton(
 }
 
 @Composable
-private fun ToolButton(tool: EditTool, active: Boolean, onHint: (String) -> Unit, onClick: () -> Unit) {
+private fun ToolButton(
+    tool: EditTool,
+    active: Boolean,
+    onHint: (String) -> Unit,
+    onPick: (EditTool) -> Unit,
+) {
     // One mark, no words: the strip stays short, and the name comes up on a hold.
     Box(
         Modifier
             .background(if (active) Terracotta else Color.Transparent, RoundedCornerShape(12.dp))
             .combinedClickable(
-                onClick = onClick,
+                onClick = { onPick(tool) },
                 onLongClick = { onHint(tool.label) },
             )
             .padding(horizontal = 7.dp, vertical = 6.dp),
@@ -675,6 +616,182 @@ private fun SizeRow(size: Float, onSize: (Float) -> Unit) {
             colors = maktabaSliderColors(),
         )
         Text("+", fontSize = 18.sp, color = Soft)
+    }
+}
+
+
+/**
+ * The second layer of the bar: what the tool in his hand has to say. It is its own piece, so a
+ * change of tool composes this and nothing else — the row of marks above it is left where it is.
+ */
+@Composable
+private fun EditPanel(
+    tool: EditTool,
+    nib: Nib,
+    colour: Int,
+    size: Float,
+    straighten: Boolean,
+    strokeEraser: Boolean,
+    textSet: TextSet,
+    hasSelection: Boolean,
+    palette: List<Int>,
+    kept: List<Int>,
+    dropping: Boolean,
+    onHint: (String) -> Unit,
+    onNib: (Nib) -> Unit,
+    onColour: (Int) -> Unit,
+    onSize: (Float) -> Unit,
+    onTextSet: (TextSet) -> Unit,
+    onStraighten: (Boolean) -> Unit,
+    onStrokeEraser: (Boolean) -> Unit,
+    onEyedropper: () -> Unit,
+    onNewColour: () -> Unit,
+    onSets: () -> Unit,
+    onDeleteSelection: () -> Unit,
+    onCopySelection: () -> Unit,
+) {
+    var pickingFace by remember { mutableStateOf(false) }
+when (tool) {
+        EditTool.Text -> {
+            // Every control is one mark, and its name comes up only when he holds it.
+            TextShapes(textSet, onTextSet, { pickingFace = true }, onHint)
+            if (pickingFace) {
+                FaceRow(textSet.face) { chosen ->
+                    pickingFace = false
+                    onTextSet(textSet.copy(face = chosen))
+                }
+            }
+            SizeRow(size, onSize)
+            ColourRow(
+                    colour = colour,
+                    palette = palette,
+                    kept = kept,
+                    dropping = dropping,
+                    onColour = onColour,
+                    onEyedropper = onEyedropper,
+                    onNew = onNewColour,
+                    onSets = onSets,
+                    onHint = onHint,
+                )
+        }
+        EditTool.Laser -> {
+            SizeRow(size, onSize)
+            ColourRow(
+                    colour = colour,
+                    palette = palette,
+                    kept = kept,
+                    dropping = dropping,
+                    onColour = onColour,
+                    onEyedropper = onEyedropper,
+                    onNew = onNewColour,
+                    onSets = onSets,
+                    onHint = onHint,
+                )
+        }
+        EditTool.Select -> {
+            if (hasSelection) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "حذف",
+                        fontSize = 13.sp,
+                        color = Cream,
+                        modifier = Modifier
+                            .clickable(onClick = onDeleteSelection)
+                            .background(Terracotta, RoundedCornerShape(9.dp))
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    )
+                    Text(
+                        "نسخ",
+                        fontSize = 13.sp,
+                        color = Charcoal,
+                        modifier = Modifier
+                            .clickable(onClick = onCopySelection)
+                            .background(Cream, RoundedCornerShape(9.dp))
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    )
+                    Text("اسحب ما حدّدته لتحريكه", fontSize = 11.sp, color = Soft)
+                }
+                SizeRow(size, onSize)
+                ColourRow(
+                    colour = colour,
+                    palette = palette,
+                    kept = kept,
+                    dropping = dropping,
+                    onColour = onColour,
+                    onEyedropper = onEyedropper,
+                    onNew = onNewColour,
+                    onSets = onSets,
+                    onHint = onHint,
+                )
+            } else {
+                Text(
+                    "اسحب بإصبعك حول ما تريد تحديده من كتابتك",
+                    fontSize = 12.sp,
+                    color = Soft,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+        EditTool.Pen -> {
+            NibRow(nib, onNib)
+            SizeRow(size, onSize)
+            ColourRow(
+                    colour = colour,
+                    palette = palette,
+                    kept = kept,
+                    dropping = dropping,
+                    onColour = onColour,
+                    onEyedropper = onEyedropper,
+                    onNew = onNewColour,
+                    onSets = onSets,
+                    onHint = onHint,
+                )
+            SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
+        }
+        EditTool.Highlighter -> {
+            SizeRow(size, onSize)
+            ColourRow(
+                    colour = colour,
+                    palette = palette,
+                    kept = kept,
+                    dropping = dropping,
+                    onColour = onColour,
+                    onEyedropper = onEyedropper,
+                    onNew = onNewColour,
+                    onSets = onSets,
+                    onHint = onHint,
+                )
+            SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
+        }
+        EditTool.Eraser -> {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("ممحاة الخطوط", fontSize = 13.sp, color = Charcoal, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = !strokeEraser,
+                    onCheckedChange = { onStrokeEraser(!it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Cream,
+                        checkedTrackColor = Accent,
+                        uncheckedThumbColor = Cream,
+                        uncheckedTrackColor = Soft,
+                    ),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (strokeEraser) "بالخط" else "بالمنطقة",
+                    fontSize = 13.sp,
+                    color = Soft,
+                )
+            }
+            SizeRow(size, onSize)
+        }
     }
 }
 
