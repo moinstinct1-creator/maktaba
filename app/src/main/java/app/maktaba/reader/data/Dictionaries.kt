@@ -18,6 +18,7 @@ import java.util.zip.ZipFile
 object Dictionaries {
 
     const val GCIDE = "gcide"
+    const val LISAN = "lisan"
 
     /** A pack the app can offer: what it is, what it costs to fetch, and where it comes from. */
     data class Offer(
@@ -42,6 +43,15 @@ object Dictionaries {
      * address of the source it was built from.
      */
     val OFFERS = listOf(
+        Offer(
+            id = LISAN,
+            name = "لسان العرب",
+            language = "العربية",
+            bytes = 8_610_000L,
+            licence = "CC BY-NC-SA 4.0 · OpenITI",
+            // Not published anywhere: the pack comes to him as a file and installs from it.
+            url = "",
+        ),
         Offer(
             id = GCIDE,
             name = "قاموس وبستر (GCIDE)",
@@ -125,6 +135,36 @@ object Dictionaries {
         return null
     }
 
+    /**
+     * What he types into the dictionary's own field, looked up without a book in his hand. An exact
+     * head word first; when the word is a root that carries several entries, the ones that begin
+     * with what he typed.
+     */
+    fun search(context: Context, id: String, typed: String, limit: Int = 20): List<Meaning> {
+        val pack = load(context, id) ?: return emptyList()
+        val base = key(typed.trim())
+        if (base.isEmpty()) return emptyList()
+        val out = ArrayList<Meaning>()
+        for (candidate in candidates(typed)) {
+            val at = pack.keys.binarySearch(candidate)
+            if (at >= 0) {
+                val text = read(pack, at) ?: continue
+                out += Meaning(text.substringBefore('\n'), candidate, text, id)
+            }
+        }
+        if (out.isEmpty()) {
+            var at = pack.keys.binarySearch(base)
+            if (at < 0) at = -at - 1
+            var i = at
+            while (i < pack.keys.size && out.size < limit && pack.keys[i].startsWith(base)) {
+                val text = read(pack, i) ?: continue
+                out += Meaning(text.substringBefore('\n'), pack.keys[i], text, id)
+                i++
+            }
+        }
+        return out
+    }
+
     private fun read(pack: Loaded, at: Int): String? = runCatching {
         RandomAccessFile(pack.file, "r").use { file ->
             val bytes = ByteArray(pack.lengths[at])
@@ -134,14 +174,32 @@ object Dictionaries {
         }
     }.getOrNull()
 
-    /** The head word as it is written, and the word he selected, so a wrong match is visible. */
+    /**
+     * The head word as it is written, and the word he selected, so a wrong match is visible.
+     *
+     * Arabic is reduced the way a dictionary keeps it: the diacritics and the tatweel go, the alef
+     * and hamza forms become one alef, the alef maqsura becomes ya, the ta marbuta becomes ha, and
+     * a hamza on its own is dropped. A builder that wrote the pack and a reader that looks in it
+     * must agree on this, so the pack's own keys are made by the same rule.
+     */
     private fun key(word: String): String {
-        val lower = word.lowercase()
         val out = StringBuilder()
-        for (c in lower) {
+        for (raw in word.lowercase()) {
+            var c = raw
+            if (c == '\u0640') continue
+            if (c in '\u064B'..'\u0652' || c == '\u0670' || c in '\u06D6'..'\u06ED') continue
+            c = when (c) {
+                '\u0623', '\u0625', '\u0622', '\u0671' -> '\u0627'
+                '\u0649' -> '\u064A'
+                '\u0629' -> '\u0647'
+                '\u0624' -> '\u0648'
+                '\u0626' -> '\u064A'
+                '\u0621' -> continue
+                else -> c
+            }
             when {
                 c.isLetterOrDigit() -> out.append(c)
-                c == '\'' || c == '-' || c == ' ' -> out.append(c)
+                c == '\'' || c == '-' -> out.append(c)
                 else -> out.append(' ')
             }
         }
@@ -172,6 +230,24 @@ object Dictionaries {
             out += base.dropLast(3) + "e"
         }
         if (base.endsWith("ly") && base.length > 4) out += base.dropLast(2)
+
+        // Arabic: «وكتبها» has to reach «كتب». The article and the one-letter prefixes come off
+        // first, then the endings a word takes when it is written into a sentence.
+        val arabic = base.any { it in '\u0600'..'\u06FF' }
+        if (arabic) {
+            var stem = base
+            if (stem.startsWith("ال") && stem.length > 3) stem = stem.drop(2)
+            for (prefix in listOf("و", "ف", "ب", "ك", "ل")) {
+                if (stem.length > 3 && stem.startsWith(prefix)) out += stem.drop(1)
+            }
+            val trimmed = if (stem.startsWith("ال") && stem.length > 3) stem.drop(2) else stem
+            out += trimmed
+            for (suffix in listOf("ها", "هما", "هم", "هن", "كم", "كن", "نا", "ات", "ون", "ين", "ان", "ي", "ا", "ه")) {
+                if (trimmed.length > suffix.length + 1 && trimmed.endsWith(suffix)) {
+                    out += trimmed.dropLast(suffix.length)
+                }
+            }
+        }
         return out.toList()
     }
 

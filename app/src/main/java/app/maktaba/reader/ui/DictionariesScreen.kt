@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
@@ -17,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +56,11 @@ fun DictionariesScreen(
     var progress by remember { mutableStateOf(0f) }
     var message by remember { mutableStateOf<String?>(null) }
     var licence by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // The dictionary's own field: a word he types, with no book open at all.
+    var typed by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<Dictionaries.Meaning>>(emptyList()) }
+    var opened by remember { mutableStateOf<Dictionaries.Meaning?>(null) }
+    var searched by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -91,6 +98,66 @@ fun DictionariesScreen(
             )
             Spacer(Modifier.height(10.dp))
 
+            // The word on its own, without a book in his hand.
+            OutlinedTextField(
+                value = typed,
+                onValueChange = { value ->
+                    typed = value
+                    val word = value.trim()
+                    if (word.isEmpty()) {
+                        results = emptyList()
+                        searched = false
+                        return@OutlinedTextField
+                    }
+                    scope.launch {
+                        val packs = Dictionaries.OFFERS.map { it.id }
+                            .filter { Dictionaries.installed(context, it) }
+                        val found = withContext(Dispatchers.IO) {
+                            val out = ArrayList<Dictionaries.Meaning>()
+                            for (id in packs) {
+                                out += Dictionaries.search(context, id, word)
+                                if (out.size >= 20) break
+                            }
+                            out.take(20)
+                        }
+                        results = found
+                        searched = true
+                    }
+                },
+                label = { Text("ابحث في القواميس", fontSize = 13.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (searched && results.isEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text("لا مدخل بهذه الكلمة في القواميس المثبَّتة.", fontSize = 12.sp, color = Soft)
+            }
+            results.forEach { found ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { opened = found }
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(found.head, fontSize = 15.sp, color = Charcoal, modifier = Modifier.weight(1f))
+                    // With more than one dictionary installed, each result says which one it came
+                    // from, so he never has to guess.
+                    val installedPacks = remember(tick) {
+                        Dictionaries.OFFERS.filter { Dictionaries.installed(context, it.id) }
+                    }
+                    if (installedPacks.size > 1) {
+                        Text(
+                            installedPacks.firstOrNull { it.id == found.pack }?.name.orEmpty(),
+                            fontSize = 11.sp,
+                            color = Soft,
+                        )
+                    }
+                    Text("‹", fontSize = 18.sp, color = Soft)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
             Dictionaries.OFFERS.forEach { offer ->
                 val installed = remember(tick, offer.id) { Dictionaries.installed(context, offer.id) }
                 Column(
@@ -124,6 +191,12 @@ fun DictionariesScreen(
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
+                    } else if (offer.url.isBlank()) {
+                        Text(
+                            "يُثبَّت من ملف: ${size(offer.bytes)}",
+                            fontSize = 13.sp,
+                            color = Charcoal,
+                        )
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -191,6 +264,27 @@ fun DictionariesScreen(
             }
             Spacer(Modifier.height(28.dp))
         }
+    }
+
+    opened?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { opened = null },
+            containerColor = Cream,
+            title = { Text(entry.head, fontSize = 16.sp, color = Charcoal) },
+            text = {
+                Text(
+                    entry.text,
+                    fontSize = 13.sp,
+                    color = Charcoal,
+                    modifier = Modifier
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { opened = null }) { Text("رجوع", color = Charcoal) }
+            },
+        )
     }
 
     licence?.let { (title, text) ->
