@@ -302,7 +302,13 @@ fun PdfReaderScreen(
                     val spanX = if (whole) 1f else (crop!![2] - crop[0]).coerceAtLeast(0.01f)
                     val spanY = if (whole) 1f else (crop!![3] - crop[1]).coerceAtLeast(0.01f)
                     val area = pdfPage.width.toDouble() * spanX * pdfPage.height * spanY
-                    var scale = (resting * sharp.coerceAtLeast(1f)).coerceIn(0.1f, 6f)
+                    // How many pixels of the page each point of it becomes. This used to stop at
+                    // six, whatever the screen: a page 595 points wide on a 1080 pixel screen rests
+                    // at 1.8, so from a zoom of about three and a half upward the slice was asked
+                    // for fewer pixels than the display was showing and the words came out soft.
+                    // The ceiling is now far above any screen, and the pixel budget below is what
+                    // actually limits it.
+                    var scale = (resting * sharp.coerceAtLeast(1f)).coerceIn(0.1f, 24f)
                     if (area > 0.0) {
                         val most = kotlin.math.sqrt(cap / area).toFloat()
                         if (scale > most) scale = most
@@ -875,13 +881,20 @@ fun PdfReaderScreen(
 
     /** Bringing the page closer, and moving it, are one act: both happen inside his own edges. */
     fun bring(factor: Float, by: Offset) {
-        // Shrinking is his to do as far as he takes it, down to a floor far below the page's own
-        // size; the page stays whole and in the middle of the window because of how it is drawn,
-        // not because the gesture is stopped.
-        val floor = PdfPlacement.MIN_COLUMN
+        // The column may be brought below the page's own width, so as many pages as fit stand on
+        // the screen at once; a page on its own never shrinks past its own size.
+        val floor = if (scrolling) PdfPlacement.MIN_COLUMN else 1f
         val target = PdfPlacement.zoomedTo(zoom, factor, floor)
-        // At or below its own size there is nothing to hold, so the lock lets go by itself.
-        if (target <= PdfPlacement.OWN_SIZE && lockX) {
+        if (!scrolling && target <= PdfPlacement.OWN_SIZE) {
+            // Back at its own size there is nothing to hold, so the lock lets go by itself.
+            zoom = 1f
+            lockX = false
+            heldX = 0f
+            pan = Offset.Zero
+            return
+        }
+        // A column narrower than the screen has nothing to move sideways, so the lock lets go.
+        if (scrolling && target <= PdfPlacement.OWN_SIZE && lockX) {
             lockX = false
             heldX = 0f
         }
@@ -1126,20 +1139,13 @@ fun PdfReaderScreen(
                         scaleX = zoom,
                         scaleY = zoom,
                         translationX = pan.x,
-                        // Brought closer, it grows from the top so the line he was reading stays
-                        // where his eye left it; shrunk, it closes on the middle of the window and
-                        // leaves the same space above and below, instead of sliding up to the top
-                        // and leaving the rest of the screen empty under it.
-                        transformOrigin = TransformOrigin(0.5f, if (zoom < 1f) 0.5f else 0f),
+                        transformOrigin = TransformOrigin(0.5f, 0f),
                     ),
             ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
-                    // A document shorter than the screen sits in the middle of it, not against the
-                    // top with the rest of the window empty below; a longer one scrolls as before.
-                    verticalArrangement = Arrangement.Center,
                 ) {
                     items(count = pages) { index ->
                         ScrolledPage(
@@ -1662,9 +1668,15 @@ private fun ScrolledPage(
     sharp: Float,
     draw: suspend () -> Bitmap?,
 ) {
-    var image by remember(index, width, sharp) { mutableStateOf<Bitmap?>(null) }
+    // The picture of this page stays on the screen while the next one is drawn. It used to be
+    // remembered against the zoom as well, so every settled pinch began at nothing: the page went
+    // blank for as long as its new picture took, which is the blink he saw in «تمرير» too. It is
+    // remembered against the page alone, so a new page still starts clean and a new zoom does not.
+    var image by remember(index) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(index, width, sharp) {
-        if (width > 0) image = draw()
+        if (width <= 0) return@LaunchedEffect
+        val next = draw()
+        if (next != null) image = next
     }
     val shown = image
     // The sheet is lifted off the ground with an edge and a shadow, and the gap between two sheets
