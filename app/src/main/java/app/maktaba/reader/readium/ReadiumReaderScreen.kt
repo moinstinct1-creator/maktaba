@@ -74,6 +74,7 @@ import androidx.fragment.app.FragmentContainerView
 import androidx.fragment.app.commit
 import app.maktaba.reader.R
 import app.maktaba.reader.data.Bookmark
+import app.maktaba.reader.data.Dictionaries
 import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.data.Note
@@ -143,6 +144,9 @@ fun ReadiumReaderScreen(
     val activity = context as? FragmentActivity
     val handle = remember(bookId) { ReadiumSession.handle(bookId) }
     val scope = rememberCoroutineScope()
+    // What «معنى» found for the word he selected, or the sentence that says why there is nothing.
+    var meaning by remember { mutableStateOf<Dictionaries.Meaning?>(null) }
+    var meaningNote by remember { mutableStateOf<String?>(null) }
     // «وضع الشاشة الدائمة»: while the reader is open the screen stays awake, and it lets go the
     // moment he leaves or turns the setting off.
     DisposableEffect(prefs.keepAwake, activity) {
@@ -491,11 +495,96 @@ fun ReadiumReaderScreen(
                         notes.startNote(anchor, quote, handle.chapter)
                         handle.clearSelection()
                     },
+                    onMeaning = {
+                        val word = quote.trim()
+                        handle.clearSelection()
+                        scope.launch {
+                            val pack = Dictionaries.GCIDE
+                            val found = withContext(Dispatchers.IO) {
+                                if (Dictionaries.installed(context, pack)) {
+                                    Dictionaries.lookup(context, pack, word)
+                                } else {
+                                    null
+                                }
+                            }
+                            if (found != null) {
+                                meaning = found
+                                meaningNote = null
+                            } else {
+                                meaning = null
+                                meaningNote = if (Dictionaries.installed(context, pack)) {
+                                    "لم يُعثر على «$word» في القاموس."
+                                } else {
+                                    "لم يُنزَّل قاموس بعد. تجده في الإعدادات › القواميس، " +
+                                        "وحجمه يُعرض قبل التنزيل."
+                                }
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 96.dp)
                         .windowInsetsPadding(bottomGesture),
                 )
+            }
+        }
+
+        // «معنى»: the word he selected, read from the pack on the phone, in the same card a
+        // footnote opens in. Nothing is fetched here: a pack that is not on the phone says so.
+        if (meaning != null || meaningNote != null) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 24.dp)
+                    .windowInsetsPadding(bottomGesture),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 8.dp,
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "معنى",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    val found = meaning
+                    if (found != null) {
+                        Text(
+                            "بحث عن: ${found.looked}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            found.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier
+                                .heightIn(max = 300.dp)
+                                .verticalScroll(rememberScrollState()),
+                        )
+                    } else {
+                        Text(
+                            meaningNote.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            "رجوع",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable {
+                                    meaning = null
+                                    meaningNote = null
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
             }
         }
 

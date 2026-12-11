@@ -1,0 +1,266 @@
+package app.maktaba.reader.data
+
+import android.content.Context
+import android.net.Uri
+import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.zip.ZipFile
+
+/**
+ * «القواميس»: each dictionary is a pack of its own — a small file with the entries, an index by
+ * head word, the licence and where the text came from. It is downloaded on his tap or installed
+ * from a file he already has, and it lives in the app's own folder. Nothing is fetched in the
+ * background, and nothing leaves the phone: a lookup reads the pack where it lies.
+ */
+object Dictionaries {
+
+    const val GCIDE = "gcide"
+
+    /** A pack the app can offer: what it is, what it costs to fetch, and where it comes from. */
+    data class Offer(
+        val id: String,
+        val name: String,
+        val language: String,
+        val bytes: Long,
+        val licence: String,
+        val url: String,
+    )
+
+    /** One entry, as the card over the page shows it. */
+    data class Meaning(
+        val head: String,
+        val looked: String,
+        val text: String,
+        val pack: String,
+    )
+
+    /**
+     * The English one is GCIDE, the GNU dictionary: GPLv3, and the pack carries its licence and the
+     * address of the source it was built from.
+     */
+    val OFFERS = listOf(
+        Offer(
+            id = GCIDE,
+            name = "قاموس وبستر (GCIDE)",
+            language = "الإنجليزية",
+            bytes = 12_280_000L,
+            licence = "GPL-3.0-or-later",
+            url = "https://github.com/moinstinct1-creator/maktaba/releases/download/" +
+                "dict-gcide-0.53/gcide-0.53.mkt",
+        ),
+    )
+
+    fun root(context: Context): File = File(context.filesDir, "dicts").apply { mkdirs() }
+
+    fun folder(context: Context, id: String): File = File(root(context), id)
+
+    /** A pack is here when its index is: the entries are read through it, never without it. */
+    fun installed(context: Context, id: String): Boolean =
+        File(folder(context, id), "index.tsv").isFile
+
+    fun licenceText(context: Context, id: String): String? =
+        runCatching { File(folder(context, id), "LICENSE.txt").readText() }.getOrNull()
+
+    fun sourceText(context: Context, id: String): String? =
+        runCatching { File(folder(context, id), "SOURCE.txt").readText() }.getOrNull()
+
+    fun remove(context: Context, id: String): Boolean = folder(context, id).deleteRecursively()
+
+    // ---- reading a pack -------------------------------------------------------
+
+    private class Loaded(
+        val keys: Array<String>,
+        val offsets: IntArray,
+        val lengths: IntArray,
+        val file: File,
+    )
+
+    private val loaded = HashMap<String, Loaded>()
+
+    private fun load(context: Context, id: String): Loaded? {
+        loaded[id]?.let { return it }
+        val dir = folder(context, id)
+        val index = File(dir, "index.tsv")
+        val entries = File(dir, "entries.bin")
+        if (!index.isFile || !entries.isFile) return null
+        val keys = ArrayList<String>()
+        val offsets = ArrayList<Int>()
+        val lengths = ArrayList<Int>()
+        runCatching {
+            index.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { line ->
+                    val first = line.indexOf('\t')
+                    if (first <= 0) return@forEach
+                    val second = line.indexOf('\t', first + 1)
+                    if (second <= first) return@forEach
+                    val offset = line.substring(first + 1, second).toIntOrNull() ?: return@forEach
+                    val length = line.substring(second + 1).toIntOrNull() ?: return@forEach
+                    keys.add(line.substring(0, first))
+                    offsets.add(offset)
+                    lengths.add(length)
+                }
+            }
+        }.getOrNull() ?: return null
+        if (keys.isEmpty()) return null
+        val pack = Loaded(keys.toTypedArray(), offsets.toIntArray(), lengths.toIntArray(), entries)
+        loaded[id] = pack
+        return pack
+    }
+
+    /** What the card shows for a word he selected, or null when the pack has nothing for it. */
+    fun lookup(context: Context, id: String, selected: String): Meaning? {
+        val pack = load(context, id) ?: return null
+        val word = selected.trim().replace(Regex("\\s+"), " ")
+        if (word.isEmpty()) return null
+        for (candidate in candidates(word)) {
+            val at = pack.keys.binarySearch(candidate)
+            if (at >= 0) {
+                val text = read(pack, at) ?: continue
+                return Meaning(head = text.substringBefore('\n'), looked = candidate, text = text, pack = id)
+            }
+        }
+        return null
+    }
+
+    private fun read(pack: Loaded, at: Int): String? = runCatching {
+        RandomAccessFile(pack.file, "r").use { file ->
+            val bytes = ByteArray(pack.lengths[at])
+            file.seek(pack.offsets[at].toLong())
+            file.readFully(bytes)
+            String(bytes, Charsets.UTF_8)
+        }
+    }.getOrNull()
+
+    /** The head word as it is written, and the word he selected, so a wrong match is visible. */
+    private fun key(word: String): String {
+        val lower = word.lowercase()
+        val out = StringBuilder()
+        for (c in lower) {
+            when {
+                c.isLetterOrDigit() -> out.append(c)
+                c == '\'' || c == '-' || c == ' ' -> out.append(c)
+                else -> out.append(' ')
+            }
+        }
+        val trimmed = out.toString().replace(Regex("\\s+"), " ").trim()
+        return trimmed.trimStart { !it.isLetterOrDigit() }
+    }
+
+    /**
+     * The word as he selected it, then the forms a dictionary keeps it under: a plural, a verb's
+     * ending, a possessive. English first, because that is the pack this build carries.
+     */
+    private fun candidates(word: String): List<String> {
+        val base = key(word)
+        val out = LinkedHashSet<String>()
+        if (base.isEmpty()) return out.toList()
+        out += base
+        if (base.endsWith("'s")) out += base.dropLast(2)
+        if (base.endsWith("ies") && base.length > 4) out += base.dropLast(3) + "y"
+        if (base.endsWith("es") && base.length > 3) out += base.dropLast(2)
+        if (base.endsWith("s") && base.length > 3) out += base.dropLast(1)
+        if (base.endsWith("ied") && base.length > 4) out += base.dropLast(3) + "y"
+        if (base.endsWith("ed") && base.length > 3) {
+            out += base.dropLast(2)
+            out += base.dropLast(1)
+        }
+        if (base.endsWith("ing") && base.length > 4) {
+            out += base.dropLast(3)
+            out += base.dropLast(3) + "e"
+        }
+        if (base.endsWith("ly") && base.length > 4) out += base.dropLast(2)
+        return out.toList()
+    }
+
+    // ---- getting a pack onto the phone ---------------------------------------
+
+    /**
+     * From a file he already has: the same format the download produces, so a pack he was given
+     * elsewhere installs here without anything being fetched.
+     */
+    fun installFrom(context: Context, uri: Uri): Result<String> = runCatching {
+        val temp = File(context.cacheDir, "dict-pack.mkt")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            temp.outputStream().use { output -> input.copyTo(output) }
+        } ?: error("تعذّر فتح الملف.")
+        try {
+            unpack(context, temp)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    /** Only on his tap: the offer's own address, then the same unpacking as a file he picked. */
+    fun download(context: Context, offer: Offer, onProgress: (Float) -> Unit = {}): Result<String> =
+        runCatching {
+            val temp = File(context.cacheDir, "dict-${offer.id}.mkt")
+            val connection = (URL(offer.url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20_000
+                readTimeout = 60_000
+                instanceFollowRedirects = true
+            }
+            try {
+                connection.connect()
+                val code = connection.responseCode
+                if (code !in 200..299) error("تعذّر التنزيل (${code}).")
+                val total = connection.contentLengthLong
+                connection.inputStream.use { input ->
+                    temp.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var done = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            done += read
+                            if (total > 0) onProgress((done.toFloat() / total).coerceIn(0f, 1f))
+                        }
+                    }
+                }
+            } finally {
+                connection.disconnect()
+            }
+            try {
+                unpack(context, temp)
+            } finally {
+                temp.delete()
+            }
+        }
+
+    /** The pack is unpacked beside its final place and moved in only when it is whole. */
+    private fun unpack(context: Context, file: File): String {
+        return ZipFile(file).use { zip ->
+            val manifestEntry = zip.getEntry("manifest.json") ?: error("الملف ليس حزمة قاموس.")
+            val manifest = runCatching {
+                JSONObject(zip.getInputStream(manifestEntry).use { it.readBytes().toString(Charsets.UTF_8) })
+            }.getOrElse { error("الملف ليس حزمة قاموس.") }
+            val id = manifest.optString("id")
+            if (id.isBlank()) error("الملف ليس حزمة قاموس.")
+            if (zip.getEntry("index.tsv") == null || zip.getEntry("entries.bin") == null) {
+                error("الحزمة ناقصة.")
+            }
+            val root = root(context)
+            val staging = File(root, "$id.new")
+            staging.deleteRecursively()
+            staging.mkdirs()
+            try {
+                for (name in listOf("manifest.json", "LICENSE.txt", "SOURCE.txt", "index.tsv", "entries.bin")) {
+                    val entry = zip.getEntry(name) ?: continue
+                    zip.getInputStream(entry).use { input ->
+                        File(staging, name).outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+                val target = File(root, id)
+                target.deleteRecursively()
+                if (!staging.renameTo(target)) error("تعذّر تثبيت الحزمة.")
+            } finally {
+                staging.deleteRecursively()
+            }
+            loaded.remove(id)
+            id
+        }
+    }
+}

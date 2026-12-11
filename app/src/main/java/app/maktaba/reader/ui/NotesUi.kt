@@ -157,6 +157,7 @@ class NotesState(
 fun SelectionActions(
     onHighlight: () -> Unit,
     onNote: () -> Unit,
+    onMeaning: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -169,6 +170,9 @@ fun SelectionActions(
             Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            TextButton(onClick = onMeaning) {
+                Text("معنى", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
             TextButton(onClick = onHighlight) {
                 Text("تظليل", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }

@@ -72,6 +72,7 @@ fun SettingsScreen(
     var uiColoursOpen by remember { mutableStateOf(false) }
     var storageOpen by remember { mutableStateOf(false) }
     var scanOpen by remember { mutableStateOf(false) }
+    var dictOpen by remember { mutableStateOf(false) }
     // The total sits on the settings row itself; it is re-measured after anything is cleared.
     var storageTotal by remember { mutableStateOf<Long?>(null) }
     var storageVersion by remember { mutableStateOf(0) }
@@ -98,6 +99,11 @@ fun SettingsScreen(
 
     if (scanOpen) {
         ScanScreen(library = library, onMenu = onMenu, onBack = { scanOpen = false })
+        return
+    }
+
+    if (dictOpen) {
+        DictionariesScreen(onMenu = onMenu, onBack = { dictOpen = false })
         return
     }
 
@@ -252,6 +258,26 @@ fun SettingsScreen(
                     Text("البحث عن ملفات", fontSize = 17.sp, color = Charcoal)
                     Text(
                         "يقرأ مجلداتك وملفات الجهاز، ويضيف ما يجده من كتب.",
+                        fontSize = 12.sp,
+                        color = Soft,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text("‹", fontSize = 20.sp, color = Soft)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Panel, RoundedCornerShape(14.dp))
+                    .clickable { dictOpen = true }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("القواميس", fontSize = 17.sp, color = Charcoal)
+                    Text(
+                        "قاموس يُنزَّل مرة واحدة، ثم يُقرأ من الهاتف بلا شبكة.",
                         fontSize = 12.sp,
                         color = Soft,
                     )
