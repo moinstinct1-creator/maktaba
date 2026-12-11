@@ -66,6 +66,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.focusRequester
@@ -216,6 +218,12 @@ fun PdfReaderScreen(
 
     var viewWidth by remember { mutableStateOf(0) }
     var viewHeight by remember { mutableStateOf(0) }
+    // Where the bars are on the screen. A touch that starts on one of them belongs to it: the
+    // gesture layer below was taking that touch too — it asks for the first finger without
+    // requiring it to be unconsumed — so a sideways pull on the strip became a drag of the page,
+    // and in editing it became a stroke, while the strip itself stood still.
+    var barTop by remember { mutableStateOf(Float.MAX_VALUE) }
+    var topBarBottom by remember { mutableStateOf(0f) }
 
     val listState = rememberLazyListState()
     // One renderer, one page open at a time: PdfRenderer cannot be used from two places at once.
@@ -731,6 +739,11 @@ fun PdfReaderScreen(
             .pointerInput(pages, rtl, scrolling) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val slack = 2.dp.toPx()
+                    if (down.position.y >= barTop - slack || down.position.y <= topBarBottom + slack) {
+                        // On the bar, or on the title bar: it is theirs, and the page keeps out.
+                        return@awaitEachGesture
+                    }
                     marqueeStart = onPage(down.position)
                     grabbingStroke = null
                     var pinching = false
@@ -959,6 +972,9 @@ fun PdfReaderScreen(
                 // first among the options, so a narrow bar never drops it off the end.
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .onGloballyPositioned {
+                        topBarBottom = it.positionInParent().y + it.size.height
+                    }
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing.only(
                             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
@@ -1039,7 +1055,12 @@ fun PdfReaderScreen(
             )
 
             if (editing) {
-                Box(Modifier.fillMaxWidth().align(Alignment.BottomCenter)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .onGloballyPositioned { barTop = it.positionInParent().y },
+                ) {
                     PdfEditBar(
                         tool = tool,
                         onTool = { tool = it },
@@ -1326,8 +1347,11 @@ private fun ScrolledPage(
         // The page and his marks are one surface here too, so a marked page reads marked in the
         // column, at whatever size the column stands.
         Box(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+            // Kept for the same reason as on the page itself: a new wrapper means the whole picture
+            // goes to the screen again.
+            val picture = remember(shown) { shown.asImageBitmap() }
             Image(
-                bitmap = shown.asImageBitmap(),
+                bitmap = picture,
                 contentDescription = null,
                 contentScale = ContentScale.FillWidth,
                 colorFilter = filter,

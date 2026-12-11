@@ -98,8 +98,12 @@ fun PageSurface(state: PageSurfaceState, onText: (Long, String) -> Unit) {
                 transformOrigin = TransformOrigin(0.5f, 0.5f),
             ),
     ) {
+        // The wrapper around the page's picture is kept: made fresh at every rebuild, it looks like a
+        // different picture to the drawing layer, which then sends the whole page to the screen
+        // again. This is the weight he felt when he changed from one tool to another.
+        val picture = remember(state.bitmap) { state.bitmap?.asImageBitmap() }
         Image(
-            bitmap = shown.asImageBitmap(),
+            bitmap = picture!!,
             contentDescription = null,
             contentScale = ContentScale.FillBounds,
             colorFilter = state.filter,
