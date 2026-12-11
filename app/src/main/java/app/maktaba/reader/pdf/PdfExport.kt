@@ -1,0 +1,199 @@
+package app.maktaba.reader.pdf
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import java.io.File
+
+/**
+ * The marks, written into a real PDF that any other program opens.
+ *
+ * The highlighter is not painted as a solid bar that happens to look close to the page: the mark
+ * goes down with the same alpha he sees on screen, and it is multiplied into the page beneath it,
+ * so the words under it stay readable in another program exactly as they do here.
+ */
+object PdfExport {
+
+    /** One page of the written file, kept small enough to stay sharp on a phone at any zoom. */
+    private const val RENDER_SCALE = 2.0f
+    private const val MAX_PIXELS = 1400f
+
+    class Written(val file: File, val pages: Int)
+
+    /**
+     * Reads [source] page by page, lays his marks over each page as it is, and writes the result to
+     * [out]. Returns the file and how many pages it has, or null when the file could not be read.
+     */
+    fun write(source: File, pagesInk: Map<Int, List<InkLayer>>, out: File): Written? {
+        val descriptor = runCatching {
+            ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
+        }.getOrNull() ?: return null
+        val document = PdfDocument()
+        var written = 0
+        try {
+            val renderer = runCatching { PdfRenderer(descriptor) }.getOrNull() ?: return null
+            try {
+                for (index in 0 until renderer.pageCount) {
+                    val sheet = renderer.openPage(index)
+                    try {
+                        val info = PdfDocument.PageInfo.Builder(
+                            sheet.width,
+                            sheet.height,
+                            index + 1,
+                        ).create()
+                        val page = document.startPage(info)
+                        val canvas = page.canvas
+                        canvas.drawColor(Color.WHITE)
+                        val picture = render(sheet)
+                        if (picture != null) {
+                            canvas.drawBitmap(
+                                picture,
+                                Rect(0, 0, picture.width, picture.height),
+                                RectF(0f, 0f, sheet.width.toFloat(), sheet.height.toFloat()),
+                                Paint(Paint.FILTER_BITMAP_FLAG),
+                            )
+                            picture.recycle()
+                        }
+                        pagesInk[index]?.forEach { layer ->
+                            if (!layer.visible) return@forEach
+                            layer.strokes.forEach { stroke ->
+                                drawStroke(canvas, stroke, sheet.width.toFloat(), sheet.height.toFloat())
+                            }
+                            layer.texts.forEach { box ->
+                                drawText(canvas, box, sheet.width.toFloat(), sheet.height.toFloat())
+                            }
+                        }
+                        document.finishPage(page)
+                        written++
+                    } finally {
+                        sheet.close()
+                    }
+                }
+            } finally {
+                runCatching { renderer.close() }
+            }
+            out.parentFile?.mkdirs()
+            java.io.FileOutputStream(out).use { stream ->
+                document.writeTo(stream)
+                stream.flush()
+                stream.fd.sync()
+            }
+            return Written(out, written)
+        } catch (error: Throwable) {
+            out.delete()
+            return null
+        } finally {
+            runCatching { document.close() }
+            runCatching { descriptor.close() }
+        }
+    }
+
+    private fun render(sheet: PdfRenderer.Page): Bitmap? = runCatching {
+        val scale = (MAX_PIXELS / sheet.width).coerceIn(1f, RENDER_SCALE)
+        val width = (sheet.width * scale).toInt().coerceAtLeast(1)
+        val height = (sheet.height * scale).toInt().coerceAtLeast(1)
+        val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        Canvas(image).drawColor(Color.WHITE)
+        sheet.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+        image
+    }.getOrNull()
+
+    private fun drawStroke(canvas: Canvas, stroke: InkStroke, pageWidth: Float, pageHeight: Float) {
+        val points = stroke.points
+        if (points.isEmpty()) return
+        val base = stroke.width * pageWidth
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = stroke.colour
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = if (stroke.highlighter) Paint.Cap.SQUARE else Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+        if (stroke.highlighter) {
+            // The same transparency he sees on the page, and a multiply so the words under the
+            // mark stay words: this is what makes the mark translucent in another program.
+            paint.alpha = (HIGHLIGHT_ALPHA * 255).toInt().coerceIn(0, 255)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+        }
+
+        if (points.size == 1) {
+            val dot = Paint(paint)
+            dot.style = Paint.Style.FILL
+            canvas.drawCircle(points[0].x * pageWidth, points[0].y * pageHeight, base / 2f, dot)
+            return
+        }
+
+        for (i in 1 until points.size) {
+            val ax = points[i - 1].x * pageWidth
+            val ay = points[i - 1].y * pageHeight
+            val bx = points[i].x * pageWidth
+            val by = points[i].y * pageHeight
+            val run = kotlin.math.hypot(bx - ax, by - ay)
+            if (run <= 0.01f) continue
+            val speed = (run / 18f).coerceIn(0f, 1f)
+            paint.strokeWidth = when (stroke.nib) {
+                Nib.Ballpoint -> base
+                Nib.Fountain -> base * (1.15f - 0.45f * speed)
+                Nib.Pencil -> base * 0.9f
+                Nib.Brush -> base * (1.35f - 0.75f * speed)
+                Nib.Calligraphy -> {
+                    val angle = kotlin.math.atan2(by - ay, bx - ax)
+                    base * (0.25f + 0.75f * kotlin.math.abs(kotlin.math.sin(angle - CALLIGRAPHY)))
+                }
+            }.coerceAtLeast(0.8f)
+            val path = Path()
+            path.moveTo(ax, ay)
+            path.lineTo(bx, by)
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    private fun drawText(canvas: Canvas, box: InkText, pageWidth: Float, pageHeight: Float) {
+        if (box.text.isBlank()) return
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = box.colour
+        paint.textSize = box.size * pageHeight
+        paint.typeface = Typeface.create(
+            Typeface.SERIF,
+            when {
+                box.bold && box.italic -> Typeface.BOLD_ITALIC
+                box.bold -> Typeface.BOLD
+                box.italic -> Typeface.ITALIC
+                else -> Typeface.NORMAL
+            },
+        )
+        val lines = box.text.split('\n')
+        val step = paint.textSize * 1.35f
+        val x = box.x * pageWidth
+        lines.forEachIndexed { row, line ->
+            val baseline = box.y * pageHeight + paint.textSize + row * step
+            val start = when (box.align) {
+                1 -> x - paint.measureText(line) / 2f
+                2 -> x - paint.measureText(line)
+                else -> x
+            }
+            canvas.drawText(line, start, baseline, paint)
+            if (box.underline) {
+                val line_ = Paint(paint)
+                line_.strokeWidth = (paint.textSize * 0.06f).coerceAtLeast(0.6f)
+                canvas.drawLine(
+                    start,
+                    baseline + paint.textSize * 0.12f,
+                    start + paint.measureText(line),
+                    baseline + paint.textSize * 0.12f,
+                    line_,
+                )
+            }
+        }
+    }
+
+    private const val CALLIGRAPHY = 0.7853982f
+}

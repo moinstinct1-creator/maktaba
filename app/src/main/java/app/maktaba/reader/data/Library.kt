@@ -133,6 +133,88 @@ class Library(private val context: Context) {
         }
     }
 
+    /**
+     * A copy of a book with his marks written into it, added to the library beside the original.
+     * The file comes in already written and whole; it only takes its place among the books here.
+     */
+    suspend fun addExportedPdf(file: File, title: String, pages: Int): Book = withContext(Dispatchers.IO) {
+        val id = UUID.randomUUID().toString()
+        val target = File(booksDir, "$id.pdf")
+        if (!file.renameTo(target)) {
+            file.copyTo(target, overwrite = true)
+            file.delete()
+        }
+        val book = Book(
+            id = id,
+            title = title,
+            author = "",
+            fileName = target.name,
+            coverFile = null,
+            addedAt = System.currentTimeMillis(),
+            lastOpenedAt = 0L,
+            cfi = null,
+            fraction = 0f,
+            page = 0,
+            totalPages = pages,
+            description = "",
+            originalName = target.name,
+            format = "PDF",
+            sourceUri = null,
+        )
+        db.books().put(book)
+        book
+    }
+
+    /**
+     * His marks written onto the book's own file. The new file is written whole first, and only
+     * then does it take the old one's place; a copy of what was there is kept before anything is
+     * touched, so a save that stops halfway leaves the book as it was.
+     *
+     * Returns the path of the copy kept of the old file.
+     */
+    suspend fun saveOntoOriginal(book: Book, written: File): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val kept = File(File(context.filesDir, "backups").apply { mkdirs() }, "${book.id}.pdf")
+            val uri = book.sourceUri
+            if (uri != null) {
+                // A file in his own folder: the old bytes are read out first, then the new file is
+                // written into it in one go. If the writing fails, the old bytes go back.
+                val old = context.contentResolver.openInputStream(Uri.parse(uri))?.use { it.readBytes() }
+                    ?: return@withContext Result.failure(ImportError("تعذّر قراءة الملف الأصلي."))
+                kept.writeBytes(old)
+                val sink = context.contentResolver.openOutputStream(Uri.parse(uri), "wt")
+                    ?: return@withContext Result.failure(ImportError("تعذّر الكتابة على الملف."))
+                val done = runCatching {
+                    sink.use { out ->
+                        written.inputStream().use { input -> input.copyTo(out) }
+                        out.flush()
+                    }
+                }
+                if (done.isFailure) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(Uri.parse(uri), "wt")?.use { out ->
+                            out.write(old)
+                        }
+                    }
+                    return@withContext Result.failure(ImportError("تعذّر إتمام الحفظ؛ الملف كما كان."))
+                }
+                return@withContext Result.success(kept.absolutePath)
+            }
+            val target = File(booksDir, book.fileName)
+            target.copyTo(kept, overwrite = true)
+            val fresh = File(booksDir, "${book.fileName}.new")
+            written.copyTo(fresh, overwrite = true)
+            FileOutputStream(fresh, true).use { it.fd.sync() }
+            if (!fresh.renameTo(target)) {
+                fresh.delete()
+                return@withContext Result.failure(ImportError("تعذّر إتمام الحفظ؛ الملف كما كان."))
+            }
+            Result.success(kept.absolutePath)
+        } catch (error: Throwable) {
+            Result.failure(ImportError("تعذّر إتمام الحفظ؛ الملف كما كان."))
+        }
+    }
+
     /** For a caller that holds only the id: the book it opened is remembered, so its copy goes too. */
     fun releaseFile(bookId: String) {
         val known = openedBooks.remove(bookId)

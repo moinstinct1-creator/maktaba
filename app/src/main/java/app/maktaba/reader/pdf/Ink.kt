@@ -28,6 +28,9 @@ enum class Nib(val label: String, val weight: Float) {
     Calligraphy("قلم خط", 1.15f),
 }
 
+/** How much of what lies under a highlighter stays visible: on screen and in the written file alike. */
+const val HIGHLIGHT_ALPHA = 0.32f
+
 data class InkPoint(val x: Float, val y: Float)
 
 data class InkStroke(
@@ -117,8 +120,8 @@ fun DrawScope.drawInkStroke(stroke: InkStroke, pageWidth: Float, pageHeight: Flo
     if (points.isEmpty()) return
     val base = stroke.width * pageWidth
     val ink = Color(stroke.colour)
-    val alpha = if (stroke.highlighter) 0.32f else 1f
-    val colour = ink.copy(alpha = if (stroke.highlighter) alpha else ink.alpha)
+    // The very alpha the written file carries, so the mark on screen is the mark he gets.
+    val colour = ink.copy(alpha = if (stroke.highlighter) HIGHLIGHT_ALPHA else ink.alpha)
     fun at(p: InkPoint) = Offset(p.x * pageWidth, p.y * pageHeight)
 
     if (points.size == 1) {

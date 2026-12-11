@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +81,7 @@ import app.maktaba.reader.ui.Accent
 import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.ui.Cream
 import app.maktaba.reader.ui.CreamDeep
+import java.io.File
 import app.maktaba.reader.ui.CustomColoursScreen
 import app.maktaba.reader.ui.FullscreenEffect
 import app.maktaba.reader.ui.GoToPageDialog
@@ -158,6 +160,10 @@ fun PdfReaderScreen(
     val bars = rememberReadingBars()
     val barsVisible = bars.visible
     var settingsOpen by remember { mutableStateOf(false) }
+    // «حفظ»: the marks leave the app either as a copy of the file or written onto the file itself.
+    var saveOpen by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var saveNote by remember { mutableStateOf<String?>(null) }
     var coloursOpen by remember { mutableStateOf(false) }
     var goToPageOpen by remember { mutableStateOf(false) }
 
@@ -237,6 +243,44 @@ fun PdfReaderScreen(
 
     fun withLayers(index: Int, layers: List<InkLayer>) {
         pagesInk = pagesInk.toMutableMap().also { it[index] = layers }
+    }
+
+    /**
+     * Writes his marks into a PDF and puts it where he chose: a copy beside the book in the
+     * library, or onto the book's own file, which is written whole before it takes the old one's
+     * place and never leaves him without a copy of what was there.
+     */
+    fun startSave(onto: Boolean) {
+        if (saving) return
+        saving = true
+        saveNote = null
+        scope.launch {
+            val written = withContext(Dispatchers.IO) {
+                val draft = File(context.cacheDir, "maktaba-${System.currentTimeMillis()}.pdf")
+                PdfExport.write(file, pagesInk, draft)
+            }
+            if (written == null) {
+                saveNote = "تعذّر تجهيز الملف."
+                saving = false
+                return@launch
+            }
+            if (onto) {
+                val result = library.saveOntoOriginal(loaded, written.file)
+                written.file.delete()
+                saveNote = result.fold(
+                    onSuccess = { "حُفظ على الملف نفسه، ونسخة مما كان محفوظة." },
+                    onFailure = { it.message ?: "تعذّر إتمام الحفظ؛ الملف كما كان." },
+                )
+            } else {
+                val copy = library.addExportedPdf(
+                    written.file,
+                    "${loaded.title} - نسخة",
+                    written.pages,
+                )
+                saveNote = "حُفظت نسخة في المكتبة: ${copy.title}"
+            }
+            saving = false
+        }
     }
 
     // The volume keys turn the page here as they do in a book, on the same rule the arrows use, so
@@ -950,6 +994,13 @@ fun PdfReaderScreen(
                             tint = if (editing) Accent else Charcoal,
                         )
                     }
+                    IconButton(onClick = { saveNote = null; saveOpen = true }) {
+                        Icon(
+                            Icons.Outlined.Save,
+                            contentDescription = "حفظ",
+                            tint = Charcoal,
+                        )
+                    }
                     IconButton(onClick = { settingsOpen = true }) {
                         Icon(
                             Icons.Outlined.Settings,
@@ -1086,6 +1137,49 @@ fun PdfReaderScreen(
         ) {
             Surface(Modifier.fillMaxSize()) {
                 CustomColoursScreen(prefs) { coloursOpen = false }
+            }
+        }
+    }
+
+    if (saveOpen) {
+        Dialog(onDismissRequest = { if (!saving) saveOpen = false }) {
+            Surface(shape = RoundedCornerShape(18.dp), color = CreamDeep) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("حفظ", fontSize = 17.sp, color = Charcoal)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "التعديل يكون إما على نسخة من الملف أو الملف نفسه.",
+                        fontSize = 12.sp,
+                        color = Soft,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    if (saving) {
+                        Text("يُكتب الملف…", fontSize = 13.sp, color = Charcoal)
+                    } else {
+                        SaveChoice(
+                            title = "نسخة من الملف",
+                            subtitle = "تُضاف إلى المكتبة، والأصل كما هو",
+                        ) { startSave(false) }
+                        Spacer(Modifier.height(8.dp))
+                        SaveChoice(
+                            title = "على الملف نفسه",
+                            subtitle = "يُكتب الملف كاملًا ثم يحلّ محلّ الأصل، ونسخة مما كان محفوظة",
+                        ) { startSave(true) }
+                    }
+                    saveNote?.let {
+                        Spacer(Modifier.height(12.dp))
+                        Text(it, fontSize = 12.sp, color = Accent)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "إغلاق",
+                        fontSize = 13.sp,
+                        color = Soft,
+                        modifier = Modifier
+                            .clickable { if (!saving) saveOpen = false }
+                            .padding(vertical = 6.dp),
+                    )
+                }
             }
         }
     }
@@ -1301,5 +1395,21 @@ private fun PageSettingRow(
                 uncheckedColor = Soft,
             ),
         )
+    }
+}
+
+/** One of the two ways his marks leave the app, as a row he can read and tap. */
+@Composable
+private fun SaveChoice(title: String, subtitle: String, onPick: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Cream, RoundedCornerShape(14.dp))
+            .clickable { onPick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text(title, fontSize = 15.sp, color = Charcoal)
+        Spacer(Modifier.height(3.dp))
+        Text(subtitle, fontSize = 11.sp, color = Soft)
     }
 }
