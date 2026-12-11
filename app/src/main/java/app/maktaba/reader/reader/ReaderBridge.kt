@@ -16,6 +16,7 @@ class ReaderBridge(
         fun onError(message: String)
         fun onLog(message: String)
         fun onSelection(text: String, cfi: String, place: String)
+        fun onSelectionAction(note: Boolean)
         fun onAnnotation(value: String)
         fun onPluginPanel(pluginId: String, title: String, html: String)
         fun onPluginClose(pluginId: String)
@@ -52,6 +53,17 @@ class ReaderBridge(
     @JavascriptInterface
     fun selection(text: String, cfi: String, place: String) {
         main.post { events.onSelection(text, cfi, place) }
+    }
+
+    /** «تظليل» from the bar drawn in the page: keep the passage, or write on it. */
+    @JavascriptInterface
+    fun markSelection() {
+        main.post { events.onSelectionAction(false) }
+    }
+
+    @JavascriptInterface
+    fun noteSelection() {
+        main.post { events.onSelectionAction(true) }
     }
 
     /** A marked passage he tapped: the note that sits on it is opened. */

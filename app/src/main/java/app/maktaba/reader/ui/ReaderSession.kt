@@ -457,6 +457,8 @@ class ReaderSession(
             notes = library.notesFor(bookId)
             pushNotes()
             selection = null
+            // The passage has been kept: the selection goes, and the platform's toolbar with it.
+            js("window.MaktabaClearSelection && window.MaktabaClearSelection()")
         }
     }
 
@@ -547,6 +549,8 @@ class ReaderSession(
 
         override fun onSelection(text: String, cfi: String, place: String) =
             this@ReaderSession.onSelection(text, cfi, place)
+
+        override fun onSelectionAction(note: Boolean) = this@ReaderSession.askSelection(note)
 
         override fun onAnnotation(value: String) = this@ReaderSession.onAnnotation(value)
 

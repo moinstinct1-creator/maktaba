@@ -308,6 +308,7 @@ const pollSelection = () => {
     const text = found ? found.text : ''
     if (text !== state.lastSelection) {
         state.lastSelection = text
+        showSelectionBar(Boolean(text))
         // The app is told first: its bar is what offers to keep the passage.
         post('selection', text, found ? JSON.stringify(found) : '', text ? state.place : '')
         for (const callback of state.selectionCallbacks) {
@@ -421,6 +422,65 @@ window.MaktabaNotes = {
             view.goTo(view.getCFI(anchor.i)).then(() => setTimeout(drawNotes, 220)).catch(fail)
         } catch (e) { fail(e) }
     },
+}
+
+/**
+ * Our own bar, drawn in the page itself. The platform's selection toolbar belongs to Android and
+ * only some of its versions let an app add to it, so the two words he needs cannot live there
+ * alone: they live here, at the foot of the page, and appear the moment a passage is selected.
+ */
+const selectionBar = () => {
+    let bar = document.getElementById('mk-selection-bar')
+    if (bar) return bar
+    const style = document.createElement('style')
+    style.textContent = `
+        #mk-selection-bar {
+            position: fixed; inset-inline: 0; bottom: 14px; margin: auto;
+            width: fit-content; display: none; gap: 4px; align-items: center;
+            padding: 4px 6px; border-radius: 14px; z-index: 2147483000;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, .28);
+            font: 600 15px/1.2 'Amiri', serif;
+            -webkit-user-select: none; user-select: none;
+        }
+        #mk-selection-bar button {
+            border: 0; background: transparent; padding: 7px 14px; border-radius: 10px;
+            font: inherit; cursor: pointer;
+        }
+    `
+    document.head.append(style)
+    bar = document.createElement('div')
+    bar.id = 'mk-selection-bar'
+    const mark = document.createElement('button')
+    mark.textContent = 'تظليل'
+    const note = document.createElement('button')
+    note.textContent = 'ملاحظة'
+    // The press must not take the selection away before the words are read.
+    for (const button of [mark, note]) {
+        button.addEventListener('pointerdown', e => e.preventDefault())
+    }
+    mark.addEventListener('click', () => post('markSelection'))
+    note.addEventListener('click', () => post('noteSelection'))
+    bar.append(mark, note)
+    document.body.append(bar)
+    return bar
+}
+
+const showSelectionBar = visible => {
+    const bar = selectionBar()
+    const theme = THEMES[state.prefs.theme] || THEMES.day
+    bar.style.background = theme.bg
+    bar.style.border = '1px solid ' + theme.rule
+    for (const button of bar.querySelectorAll('button')) button.style.color = theme.link
+    bar.style.display = visible ? 'flex' : 'none'
+}
+
+/** Drops the selection, which also takes the platform's toolbar away with it. */
+window.MaktabaClearSelection = () => {
+    for (const { doc } of contentsOf()) {
+        try { doc.getSelection()?.removeAllRanges() } catch (e) { /* frame gone */ }
+    }
+    state.lastSelection = ''
+    showSelectionBar(false)
 }
 
 /**

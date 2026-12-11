@@ -40,6 +40,19 @@ class ReaderWebView(context: Context) : WebView(context) {
     override fun startActionMode(callback: ActionMode.Callback?): ActionMode? =
         super.startActionMode(wrap(callback))
 
+    // Some versions start the mode on the child rather than on the view itself; the same wrapper
+    // goes in either way, so whichever path Android takes, the two words are in the menu.
+    override fun startActionModeForChild(
+        originalView: android.view.View,
+        callback: ActionMode.Callback?,
+    ): ActionMode? = super.startActionModeForChild(originalView, wrap(callback))
+
+    override fun startActionModeForChild(
+        originalView: android.view.View,
+        callback: ActionMode.Callback?,
+        type: Int,
+    ): ActionMode? = super.startActionModeForChild(originalView, wrap(callback), type)
+
     private fun wrap(callback: ActionMode.Callback?): ActionMode.Callback? =
         when (callback) {
             null -> null
@@ -53,7 +66,9 @@ class ReaderWebView(context: Context) : WebView(context) {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             val made = inner.onCreateActionMode(mode, menu)
             menu.add(Menu.NONE, MARK_ITEM, 0, "تظليل")
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             menu.add(Menu.NONE, NOTE_ITEM, 1, "ملاحظة")
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             selectionMode = mode
             return made
         }
