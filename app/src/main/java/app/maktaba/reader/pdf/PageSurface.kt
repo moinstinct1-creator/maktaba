@@ -31,6 +31,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.sp
+import app.maktaba.reader.R
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 
@@ -156,7 +167,35 @@ fun PageSurface(state: PageSurfaceState, onText: (Long, String) -> Unit) {
     }
 }
 
-/** Words he typed on the page: a box where he put it, in the size, colour and slant he chose. */
+/** The face the app writes in unless he chooses another: it carries Arabic and its marks. */
+private val AmiriFace = FontFamily(
+    Font(R.font.amiri_regular, FontWeight.Normal),
+    Font(R.font.amiri_bold, FontWeight.Bold),
+)
+
+/** The faces he may write a box in, the app's own first. A box keeps the face it was written in. */
+val INK_FACES = listOf("أميري", "مُنسَّق", "عريض الحرف", "آلة كاتبة", "مائل")
+
+fun faceFamily(face: Int): FontFamily = when (face) {
+    1 -> FontFamily.Serif
+    2 -> FontFamily.SansSerif
+    3 -> FontFamily.Monospace
+    4 -> FontFamily.Cursive
+    else -> AmiriFace
+}
+
+/** The number a line of a numbered list carries, in the digits he reads. */
+private fun arabicNumber(value: Int): String {
+    val digits = "٠١٢٣٤٥٦٧٨٩"
+    return value.toString().map { digits[it - '0'] }.joinToString("")
+}
+
+/**
+ * Words he typed on the page: a box where he put it, in the face, size, colour, slant and shape he
+ * chose. While he writes in it the box is drawn around the words the way the notes app he sent
+ * draws it, so he can see what he is writing into; once he leaves it the frame goes and the words
+ * stay on the page as part of it.
+ */
 @Composable
 internal fun TextOnPage(
     box: InkText,
@@ -167,9 +206,12 @@ internal fun TextOnPage(
 ) {
     if (pageWidth <= 0f || pageHeight <= 0f) return
     val density = LocalDensity.current
+    val sizePx = box.size * pageHeight
+    val face = faceFamily(box.face)
     val style = TextStyle(
         color = Color(box.colour),
-        fontSize = with(density) { (box.size * pageHeight).toSp() },
+        fontSize = with(density) { sizePx.toSp() },
+        fontFamily = face,
         fontWeight = if (box.bold) FontWeight.Bold else FontWeight.Normal,
         fontStyle = if (box.italic) FontStyle.Italic else FontStyle.Normal,
         textDecoration = if (box.underline) TextDecoration.Underline else null,
@@ -178,7 +220,19 @@ internal fun TextOnPage(
             2 -> TextAlign.End
             else -> TextAlign.Start
         },
+        textDirection = if (box.direction == 1) TextDirection.Ltr else TextDirection.Content,
+        textIndent = TextIndent(
+            firstLine = 0.sp,
+            restLine = with(density) { (sizePx * box.indent).toSp() },
+        ),
     )
+    // A mark before each line, drawn rather than stored: the words he typed stay the words he typed.
+    val shown = when (box.list) {
+        1 -> box.text.lines().joinToString("\n") { "•  " + it }
+        2 -> box.text.lines().mapIndexed { i, line -> arabicNumber(i + 1) + ".  " + line }
+            .joinToString("\n")
+        else -> box.text
+    }
     val x = with(density) { (box.x * pageWidth).toDp() }
     val y = with(density) { (box.y * pageHeight).toDp() }
     val wide = with(density) { (pageWidth * 0.86f).toDp() }
@@ -187,17 +241,31 @@ internal fun TextOnPage(
         if (open) runCatching { focus.requestFocus() }
     }
     if (open) {
-        BasicTextField(
-            value = box.text,
-            onValueChange = onText,
-            textStyle = style,
-            cursorBrush = SolidColor(Color(box.colour)),
-            modifier = Modifier
+        Box(
+            Modifier
                 .offset(x = x, y = y)
                 .width(wide)
-                .focusRequester(focus),
-        )
+                .background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
+                .border(1.dp, Color(0x66C0633C), RoundedCornerShape(3.dp))
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+        ) {
+            BasicTextField(
+                value = shown,
+                onValueChange = { typed ->
+                    // The marks of a list are drawn, never typed: they are taken back out here.
+                    onText(typed.lines().joinToString("\n") { line ->
+                        line.removePrefix("•  ").replace(Regex("^[٠-٩]+\\.\\s+"), "")
+                    })
+                },
+                textStyle = style,
+                cursorBrush = SolidColor(Color(box.colour)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = with(density) { (sizePx * 1.3f).toDp() })
+                    .focusRequester(focus),
+            )
+        }
     } else if (box.text.isNotEmpty()) {
-        Text(box.text, style = style, modifier = Modifier.offset(x = x, y = y).width(wide))
+        Text(shown, style = style, modifier = Modifier.offset(x = x, y = y).width(wide))
     }
 }

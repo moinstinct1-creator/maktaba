@@ -29,6 +29,16 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.FormatBold
+import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.FormatAlignRight
+import androidx.compose.material.icons.filled.FormatAlignCenter
+import androidx.compose.material.icons.filled.FormatAlignLeft
+import androidx.compose.material.icons.filled.FormatIndentIncrease
+import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.AutoFixNormal
@@ -39,7 +49,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +89,14 @@ data class TextSet(
     val italic: Boolean = false,
     val underline: Boolean = false,
     val align: Int = 0,
+    /** How far the lines after the first are pushed in, in ems. */
+    val indent: Int = 0,
+    /** 0 plain, 1 with a mark before each line, 2 with a number before each line. */
+    val list: Int = 0,
+    /** 0 follows the writing on the page, 1 is written left to right. */
+    val direction: Int = 0,
+    /** The face, the app's own Amiri first. */
+    val face: Int = 0,
 )
 
 /** The colours he is offered first, his own among them. */
@@ -121,79 +141,79 @@ fun PdfEditBar(
     hasSelection: Boolean = false,
     onDeleteSelection: () -> Unit = {},
     onCopySelection: () -> Unit = {},
+    /** Whether the second layer, where the current tool's settings live, is open. */
+    panelOpen: Boolean = true,
+    onPanel: (Boolean) -> Unit = {},
 ) {
     var pickingColour by remember { mutableStateOf(false) }
+    var pickingFace by remember { mutableStateOf(false) }
+    // The name of the control he is holding, for as long as he holds it.
+    var hint by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(hint) {
+        if (hint != null) {
+            delay(1600)
+            hint = null
+        }
+    }
 
     Column(Modifier.fillMaxWidth().background(CreamDeep)) {
+        hint?.let { name ->
+            Text(
+                name,
+                fontSize = 12.sp,
+                color = Cream,
+                modifier = Modifier
+                    .padding(start = 12.dp, top = 6.dp)
+                    .background(Charcoal, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+        // One line of marks, and it drags in either way he holds the phone. Nothing here is
+        // weighted, so the strip can always be pulled past its own edge.
         Row(
             Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            ToolButton(EditTool.Text, tool == EditTool.Text) { onTool(EditTool.Text) }
-            ToolButton(EditTool.Pen, tool == EditTool.Pen) { onTool(EditTool.Pen) }
-            ToolButton(EditTool.Highlighter, tool == EditTool.Highlighter) { onTool(EditTool.Highlighter) }
-            ToolButton(EditTool.Eraser, tool == EditTool.Eraser) { onTool(EditTool.Eraser) }
-            ToolButton(EditTool.Laser, tool == EditTool.Laser) { onTool(EditTool.Laser) }
-            ToolButton(EditTool.Select, tool == EditTool.Select) { onTool(EditTool.Select) }
-            Spacer(Modifier.width(4.dp))
-            IconButton(onClick = onUndo, enabled = canUndo) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Undo,
-                    contentDescription = "تراجع",
-                    tint = if (canUndo) Charcoal else Soft,
-                )
+            fun pick(next: EditTool) {
+                // The tool he already has opens or closes its settings; a new tool opens them.
+                if (next == tool) {
+                    onPanel(!panelOpen)
+                } else {
+                    onTool(next)
+                    onPanel(true)
+                }
             }
-            IconButton(onClick = onRedo, enabled = canRedo) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Redo,
-                    contentDescription = "إعادة",
-                    tint = if (canRedo) Charcoal else Soft,
-                )
+            ToolButton(EditTool.Text, tool == EditTool.Text, { hint = it }) { pick(EditTool.Text) }
+            ToolButton(EditTool.Pen, tool == EditTool.Pen, { hint = it }) { pick(EditTool.Pen) }
+            ToolButton(EditTool.Highlighter, tool == EditTool.Highlighter, { hint = it }) {
+                pick(EditTool.Highlighter)
             }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = onLayers) {
-                Icon(Icons.Filled.Layers, contentDescription = "الطبقات", tint = Charcoal)
+            ToolButton(EditTool.Eraser, tool == EditTool.Eraser, { hint = it }) { pick(EditTool.Eraser) }
+            ToolButton(EditTool.Laser, tool == EditTool.Laser, { hint = it }) { pick(EditTool.Laser) }
+            ToolButton(EditTool.Select, tool == EditTool.Select, { hint = it }) { pick(EditTool.Select) }
+            Spacer(Modifier.width(3.dp))
+            MarkButton(Icons.AutoMirrored.Filled.Undo, "تراجع", canUndo, { hint = it }) {
+                if (canUndo) onUndo()
             }
-            Text(
-                "تمّ",
-                fontSize = 15.sp,
-                color = Accent,
-                modifier = Modifier
-                    .clickable(onClick = onDone)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            )
+            MarkButton(Icons.AutoMirrored.Filled.Redo, "إعادة", canRedo, { hint = it }) {
+                if (canRedo) onRedo()
+            }
+            MarkButton(Icons.Filled.Layers, "الطبقات", true, { hint = it }) { onLayers() }
+            MarkButton(Icons.Filled.Check, "تمّ", true, { hint = it }) { onDone() }
         }
 
-        when (tool) {
+        if (panelOpen) when (tool) {
             EditTool.Text -> {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SetButton("غ", textSet.bold, bold = true) { onTextSet(textSet.copy(bold = !textSet.bold)) }
-                    SetButton("م", textSet.italic, italic = true) { onTextSet(textSet.copy(italic = !textSet.italic)) }
-                    SetButton("ت", textSet.underline, underline = true) { onTextSet(textSet.copy(underline = !textSet.underline)) }
-                    Spacer(Modifier.width(10.dp))
-                    listOf("بداية" to 0, "وسط" to 1, "نهاية" to 2).forEach { (label, value) ->
-                        Text(
-                            label,
-                            fontSize = 12.sp,
-                            color = if (textSet.align == value) Cream else Charcoal,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onTextSet(textSet.copy(align = value)) }
-                                .background(
-                                    if (textSet.align == value) Accent else Cream,
-                                    RoundedCornerShape(9.dp),
-                                )
-                                .padding(vertical = 7.dp),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        )
+                // Every control is one mark, and its name comes up only when he holds it.
+                TextShapes(textSet, onTextSet, { pickingFace = true }) { hint = it }
+                if (pickingFace) {
+                    FaceRow(textSet.face) { chosen ->
+                        pickingFace = false
+                        onTextSet(textSet.copy(face = chosen))
                     }
                 }
                 SizeRow(size, onSize)
@@ -313,14 +333,187 @@ private fun SetButton(
     )
 }
 
+/**
+ * The shape of the writing: weight, slant, rule, where the line sits, how far it is pushed in, a
+ * mark or a number before each line, which way it runs, and the face. One mark each, and the name
+ * comes up when he holds it.
+ */
 @Composable
-private fun ToolButton(tool: EditTool, active: Boolean, onClick: () -> Unit) {
+private fun TextShapes(
+    set: TextSet,
+    onChange: (TextSet) -> Unit,
+    onFace: () -> Unit,
+    onHint: (String) -> Unit,
+) {
     Row(
         Modifier
-            .background(if (active) Terracotta else Color.Transparent, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        ShapeButton(Icons.Filled.FormatBold, "عريض", set.bold, onHint) {
+            onChange(set.copy(bold = !set.bold))
+        }
+        ShapeButton(Icons.Filled.FormatItalic, "مائل", set.italic, onHint) {
+            onChange(set.copy(italic = !set.italic))
+        }
+        ShapeButton(Icons.Filled.FormatUnderlined, "مسطَّر", set.underline, onHint) {
+            onChange(set.copy(underline = !set.underline))
+        }
+        Spacer(Modifier.width(4.dp))
+        ShapeButton(Icons.Filled.FormatAlignRight, "إلى البداية", set.align == 0, onHint) {
+            onChange(set.copy(align = 0))
+        }
+        ShapeButton(Icons.Filled.FormatAlignCenter, "في الوسط", set.align == 1, onHint) {
+            onChange(set.copy(align = 1))
+        }
+        ShapeButton(Icons.Filled.FormatAlignLeft, "إلى النهاية", set.align == 2, onHint) {
+            onChange(set.copy(align = 2))
+        }
+        Spacer(Modifier.width(4.dp))
+        ShapeButton(
+            Icons.Filled.FormatIndentIncrease,
+            "إزاحة الأسطر",
+            set.indent > 0,
+            onHint,
+        ) {
+            onChange(set.copy(indent = if (set.indent >= 3) 0 else set.indent + 1))
+        }
+        ShapeButton(Icons.Filled.FormatListBulleted, "نقاط", set.list == 1, onHint) {
+            onChange(set.copy(list = if (set.list == 1) 0 else 1))
+        }
+        ShapeButton(Icons.Filled.FormatListNumbered, "أرقام", set.list == 2, onHint) {
+            onChange(set.copy(list = if (set.list == 2) 0 else 2))
+        }
+        Spacer(Modifier.width(4.dp))
+        // The way the writing runs: an arrow pointing the way the words go.
+        ShapeGlyph(
+            if (set.direction == 1) "→" else "←",
+            if (set.direction == 1) "من اليسار" else "من اليمين",
+            set.direction == 1,
+            onHint,
+        ) {
+            onChange(set.copy(direction = if (set.direction == 1) 0 else 1))
+        }
+        ShapeButton(Icons.Filled.TextFields, "شكل الخط", true, onHint) { onFace() }
+    }
+}
+
+/** The faces he may write in, the app's own first so a box keeps the face it was written in. */
+@Composable
+private fun FaceRow(selected: Int, onPick: (Int) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        INK_FACES.forEachIndexed { index, name ->
+            val active = index == selected
+            Text(
+                name,
+                fontSize = 13.sp,
+                fontFamily = faceFamily(index),
+                color = if (active) Cream else Charcoal,
+                modifier = Modifier
+                    .clickable { onPick(index) }
+                    .background(if (active) Accent else Cream, RoundedCornerShape(9.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShapeGlyph(
+    glyph: String,
+    name: String,
+    active: Boolean,
+    onHint: (String) -> Unit,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(36.dp)
+            .background(if (active) Accent else Color.Transparent, RoundedCornerShape(9.dp))
+            .combinedClickable(onClick = onClick, onLongClick = { onHint(name) }),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            glyph,
+            fontSize = 18.sp,
+            color = if (active) Cream else Charcoal,
+        )
+    }
+}
+
+@Composable
+private fun ShapeButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    name: String,
+    active: Boolean,
+    onHint: (String) -> Unit,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(36.dp)
+            .background(if (active) Accent else Color.Transparent, RoundedCornerShape(9.dp))
+            .combinedClickable(onClick = onClick, onLongClick = { onHint(name) }),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = name,
+            tint = if (active) Cream else Charcoal,
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
+
+@Composable
+private fun MarkButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    name: String,
+    enabled: Boolean,
+    onHint: (String) -> Unit,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(36.dp)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = { onHint(name) },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = name,
+            tint = if (enabled) Charcoal else Soft,
+            modifier = Modifier.size(21.dp),
+        )
+    }
+}
+
+@Composable
+private fun ToolButton(tool: EditTool, active: Boolean, onHint: (String) -> Unit, onClick: () -> Unit) {
+    // One mark, no words: the strip stays short, and the name comes up on a hold.
+    Box(
+        Modifier
+            .background(if (active) Terracotta else Color.Transparent, RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { onHint(tool.label) },
+            )
+            .padding(horizontal = 7.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             when (tool) {
@@ -333,15 +526,7 @@ private fun ToolButton(tool: EditTool, active: Boolean, onClick: () -> Unit) {
             },
             contentDescription = tool.label,
             tint = if (active) Cream else Charcoal,
-            modifier = Modifier.size(19.dp),
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            tool.label,
-            fontSize = 13.sp,
-            color = if (active) Cream else Charcoal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.size(21.dp),
         )
     }
 }

@@ -89,6 +89,14 @@ data class InkText(
     val underline: Boolean = false,
     /** 0 at the start of the line, 1 in the middle, 2 at its end. */
     val align: Int = 0,
+    /** The face he chose: 0 is the app's own Amiri, and a box keeps the face it was written in. */
+    val face: Int = 0,
+    /** How far the lines after the first are pushed in, in ems. */
+    val indent: Int = 0,
+    /** 0 plain, 1 with a mark before each line, 2 with a number before each line. */
+    val list: Int = 0,
+    /** 0 follows the writing on the page, 1 is written left to right. */
+    val direction: Int = 0,
 )
 
 data class InkLayer(
@@ -290,6 +298,10 @@ class InkStore(context: Context) {
                         italic = text.optBoolean("italic"),
                         underline = text.optBoolean("underline"),
                         align = text.optInt("align"),
+                        face = text.optInt("face"),
+                        indent = text.optInt("indent"),
+                        list = text.optInt("list"),
+                        direction = text.optInt("direction"),
                     ),
                 )
             }
@@ -339,7 +351,11 @@ class InkStore(context: Context) {
                         .put("bold", text.bold)
                         .put("italic", text.italic)
                         .put("underline", text.underline)
-                        .put("align", text.align),
+                        .put("align", text.align)
+                        .put("face", text.face)
+                        .put("indent", text.indent)
+                        .put("list", text.list)
+                        .put("direction", text.direction),
                 )
             }
             out.put(

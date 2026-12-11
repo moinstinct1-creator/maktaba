@@ -187,6 +187,9 @@ fun PdfReaderScreen(
     var strokeEraser by remember { mutableStateOf(true) }
     var layersOpen by remember { mutableStateOf(false) }
     var textSet by remember { mutableStateOf(TextSet()) }
+    // The second layer of the bar, where the current tool's settings live: open when he asks for
+    // them, and out of the way the moment he starts marking the page.
+    var panelOpen by remember { mutableStateOf(true) }
     var openText by remember { mutableStateOf<Long?>(null) }
     var laser by remember { mutableStateOf<List<Pair<Long, InkStroke>>>(emptyList()) }
     var laserNow by remember { mutableStateOf(0L) }
@@ -438,7 +441,16 @@ fun PdfReaderScreen(
             spot.x >= box.x - 0.02f && spot.y >= box.y - 0.02f && spot.y <= box.y + box.size * 2.4f
         }
         if (existing != null) {
-            textSet = TextSet(existing.bold, existing.italic, existing.underline, existing.align)
+            textSet = TextSet(
+                bold = existing.bold,
+                italic = existing.italic,
+                underline = existing.underline,
+                align = existing.align,
+                indent = existing.indent,
+                list = existing.list,
+                direction = existing.direction,
+                face = existing.face,
+            )
             openText = existing.id
             return
         }
@@ -455,6 +467,10 @@ fun PdfReaderScreen(
             italic = textSet.italic,
             underline = textSet.underline,
             align = textSet.align,
+            indent = textSet.indent,
+            list = textSet.list,
+            direction = textSet.direction,
+            face = textSet.face,
         )
         val target = layersOf(page).firstOrNull { it.id == layerId }?.id
             ?: layersOf(page).firstOrNull()?.id
@@ -743,6 +759,9 @@ fun PdfReaderScreen(
                                         if (spot != null) {
                                             val open = live
                                             if (open == null) {
+                                                // He has started marking the page: the settings
+                                                // layer goes, and the page has the room.
+                                                panelOpen = false
                                                 live = InkStroke(
                                                     id = strokeSeq,
                                                     nib = nib,
@@ -1034,6 +1053,8 @@ fun PdfReaderScreen(
                             editing = false
                             openText = null
                         },
+                        panelOpen = panelOpen,
+                        onPanel = { panelOpen = it },
                         textSet = textSet,
                         onTextSet = { updated ->
                             textSet = updated
@@ -1044,6 +1065,10 @@ fun PdfReaderScreen(
                                         italic = updated.italic,
                                         underline = updated.underline,
                                         align = updated.align,
+                                        indent = updated.indent,
+                                        list = updated.list,
+                                        direction = updated.direction,
+                                        face = updated.face,
                                     )
                                 }
                             }
