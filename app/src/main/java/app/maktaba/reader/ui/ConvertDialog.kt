@@ -95,14 +95,21 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
         previewPage = null
         previewText = null
         previewing = true
+        // A book the library turned into an EPUB has no Word document in hand any more: the file it
+        // holds is the built book. Converting it again needs the document he brought.
+        if (direction == "epub" && !library.hasSource(book)) {
+            note = "هذا الكتاب صار EPUB بالفعل، ولا نسخة Word له على الهاتف."
+            previewing = false
+            return@LaunchedEffect
+        }
         val built = withContext(Dispatchers.IO) {
             runCatching {
-                val file = library.bookFile(book)
                 if (direction == "epub") {
-                    val bytes = file.readBytes()
-                    DocxToEpub.toEpubBytes(bytes, book.title).getOrNull()?.let { firstChapter(it) }
+                    val source = library.sourceFile(book) ?: return@runCatching null
+                    DocxToEpub.toEpubBytes(source.readBytes(), book.title)
+                        .getOrNull()?.let { firstChapter(it) }
                 } else {
-                    EpubToPdf.preview(context, file, look)
+                    EpubToPdf.preview(context, library.bookFile(book), look)
                 }
             }.getOrNull()
         }
@@ -274,18 +281,25 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                 progress = 0f
                                 note = null
                                 scope.launch {
-                                    val file = library.bookFile(book)
                                     val result = withContext(Dispatchers.IO) {
                                         when (direction) {
-                                            "docx" -> EpubToDocx.convert(context, file, book.title, look) {
-                                                progress = it
+                                            "docx" -> EpubToDocx.convert(
+                                                context, library.bookFile(book), book.title, look,
+                                            ) { progress = it }
+                                            // The document he brought, never the EPUB built from it.
+                                            "epub" -> when (val source = library.sourceFile(book)) {
+                                                null -> Result.failure(
+                                                    DocxToEpub.Refusal(
+                                                        "هذا الكتاب صار EPUB بالفعل، ولا نسخة Word له على الهاتف.",
+                                                    ),
+                                                )
+                                                else -> DocxToEpub.convert(context, source, book.title) {
+                                                    progress = it
+                                                }
                                             }
-                                            "epub" -> DocxToEpub.convert(context, file, book.title) {
-                                                progress = it
-                                            }
-                                            else -> EpubToPdf.convert(context, file, book.title, look) {
-                                                progress = it
-                                            }
+                                            else -> EpubToPdf.convert(
+                                                context, library.bookFile(book), book.title, look,
+                                            ) { progress = it }
                                         }
                                     }
                                     busy = false

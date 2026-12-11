@@ -81,6 +81,33 @@ class Library(private val context: Context) {
         (book.relativePath ?: book.originalName ?: book.fileName)
             .substringAfterLast('.', "").lowercase()
 
+    /**
+     * The Word document the book came in as, for the converter: the copy kept beside the book when it
+     * was added, or the file in his own folder brought over for the moment it is needed. Null when
+     * the book was an EPUB to begin with — the library has already built that one, and handing the
+     * built book back to the Word converter is how a perfectly good document came to be refused.
+     */
+    fun sourceFile(book: Book): File? {
+        val kept = book.originalFile?.let { File(booksDir, it) }
+        if (kept != null && kept.isFile && kept.length() > 0L) return kept
+        val uri = book.sourceUri ?: return null
+        val ext = sourceExtension(book)
+        if (ext !in CONVERTED) return null
+        val copy = File(context.cacheDir, "source-${book.id}.$ext")
+        if (copy.length() > 0L) return copy
+        return runCatching {
+            context.contentResolver.openInputStream(Uri.parse(uri))?.use { input ->
+                copy.outputStream().use { input.copyTo(it) }
+            }
+            copy.takeIf { it.length() > 0L }
+        }.getOrNull()
+    }
+
+    /** True when the book still has the document it came in as, so it can be converted again. */
+    fun hasSource(book: Book): Boolean =
+        book.originalFile?.let { File(booksDir, it).isFile } == true ||
+            (book.sourceUri != null && sourceExtension(book) in CONVERTED)
+
     /** True when the book only reads after it has been turned into an EPUB first. */
     private fun needsConversion(book: Book): Boolean = sourceExtension(book) in CONVERTED
 

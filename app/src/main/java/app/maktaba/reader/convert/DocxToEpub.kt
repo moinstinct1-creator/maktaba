@@ -83,7 +83,20 @@ object DocxToEpub {
         } catch (e: Exception) {
             throw Refusal("ملف DOCX تالف: تعذّر فتح محتواه الداخلي.")
         }
-        return zip.use { build(it, title, onProgress) }
+        return zip.use { open ->
+            // An EPUB is a zip too, and it is the one thing this converter is most likely to be
+            // handed by mistake: its own output, passed back in. Saying so is better than telling
+            // him his book has no document inside it.
+            val mimetype = open.getEntry("mimetype")?.let { entry ->
+                runCatching {
+                    open.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
+                }.getOrNull()
+            }
+            if (mimetype != null && mimetype.contains("epub")) {
+                throw Refusal("هذا ملف EPUB لا مستند Word، فلا حاجة لتحويله.")
+            }
+            build(open, title, onProgress)
+        }
     }
 
     /** A DOCX is a zip; anything else is a Word file of another age, and is named as such. */
