@@ -260,14 +260,25 @@ class Library(private val context: Context) {
     suspend fun scanDevice(): Result<FolderScan> = withContext(Dispatchers.IO) {
         runCatching {
             val folder = deviceFolder()
-            val found = DeviceScan.walk(DeviceScan.root())
-            val rootPath = DeviceScan.root().absolutePath
+            // The phone's own storage first, then any card he put in it: a card is part of the
+            // phone's files as much as the built-in storage is.
+            val roots = deviceRoots()
+            val seen = HashSet<String>()
+            val files = ArrayList<File>()
+            for (root in roots) {
+                val found = DeviceScan.walk(root)
+                for (file in found.files) {
+                    if (files.size >= DeviceScan.MAX_FILES) break
+                    if (seen.add(file.absolutePath)) files.add(file)
+                }
+                if (files.size >= DeviceScan.MAX_FILES) break
+            }
             var added = 0
             var skipped = 0
             var failed = 0
-            var stamp = System.currentTimeMillis() + found.files.size
-            for (file in found.files) {
-                val path = file.absolutePath.removePrefix(rootPath).trimStart('/')
+            var stamp = System.currentTimeMillis() + files.size
+            for (file in files) {
+                val path = file.absolutePath.trimStart('/')
                 if (db.books().byPath(folder.id, path) != null) {
                     skipped++
                     continue
@@ -284,6 +295,22 @@ class Library(private val context: Context) {
             }
             FolderScan(folder, added, skipped, failed)
         }
+    }
+
+    /** Every place the phone keeps his files: its own storage, and any card he has put in it. */
+    private fun deviceRoots(): List<File> {
+        val roots = ArrayList<File>()
+        roots.add(DeviceScan.root())
+        runCatching {
+            context.getExternalFilesDirs(null).filterNotNull().forEach { dir ->
+                var step: File? = dir
+                while (step != null && step.name != "Android") step = step.parentFile
+                step?.parentFile?.let { root ->
+                    if (roots.none { it.absolutePath == root.absolutePath }) roots.add(root)
+                }
+            }
+        }
+        return roots
     }
 
     /** The folder the scan fills, made the first time he asks for the scan. */
