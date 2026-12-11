@@ -21,12 +21,14 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.readium.r2.navigator.DecorableNavigator
+import org.readium.r2.navigator.HyperlinkNavigator
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.epub.css.FontStyle
 import org.readium.r2.navigator.epub.css.FontWeight
 import org.readium.r2.navigator.preferences.FontFamily
 import org.readium.r2.shared.publication.Link
+import org.readium.r2.shared.util.AbsoluteUrl
 import org.readium.r2.shared.publication.services.positions
 
 /**
@@ -61,6 +63,23 @@ class ReadiumReaderFragment : Fragment() {
         childFragmentManager.fragmentFactory = factory.createFragmentFactory(
             initialLocator = null,
             initialPreferences = prefs.toEpubPreferences(),
+            // A footnote marker is a link in the book's own markup. The navigator would carry him
+            // to the notes at the back of the book; he wants the note where he is, so the tap is
+            // taken here, and the card is drawn over the page he was reading.
+            listener = object : EpubNavigatorFragment.Listener {
+                override fun shouldFollowInternalLink(
+                    link: Link,
+                    context: HyperlinkNavigator.LinkContext?,
+                ): Boolean {
+                    if (context is HyperlinkNavigator.FootnoteContext) {
+                        handle.showFootnote(context.noteContent, link.href.toString())
+                        return false
+                    }
+                    return true
+                }
+
+                override fun onExternalLinkActivated(url: AbsoluteUrl) = Unit
+            },
             configuration = EpubNavigatorFragment.Configuration {
                 // In scrolling mode a swipe past the end may turn to the next resource; the
                 // end-of-section watcher below does it on its own as well.

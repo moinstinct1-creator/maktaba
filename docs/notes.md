@@ -50,3 +50,11 @@
 ملف Markdown في «التنزيلات» باسم «ملاحظات <عنوان الكتاب>.md»: عنوان الكتاب، وتاريخ التصدير
 بالأرقام العربية، ثم كل ملاحظة بفصلها واقتباسها ونصّها. وهو النسخة التي تبقى بعد إزالة
 التطبيق، لأن إزالة التطبيق تمحو بياناته.
+
+## الهوامش
+علامة الهامش في الكتاب رابط في ترميزه (`a epub:type="noteref"`). القارئ نفسه لا يعرض هامشًا في
+بطاقة: `R2BasicWebView` يكتشف الرابط و`EpubNavigatorFragment$WebViewListener.onFootnoteLinkActivated`
+ينتقل إلى موضع الهامش، أي إلى حواشي آخر الكتاب. صار التطبيق يمرّر `EpubNavigatorFragment.Listener`
+إلى `createFragmentFactory`، وفيه `shouldFollowInternalLink` يردّ `false` حين يكون السياق
+`FootnoteContext` فيعرض الهامش في بطاقة فوق الصفحة («هامش» ثم النص ثم «رجوع»)، والنص يُجرَّد من
+وسوم HTML في `plainText`.

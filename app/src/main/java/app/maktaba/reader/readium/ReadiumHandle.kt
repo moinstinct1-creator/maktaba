@@ -89,6 +89,14 @@ class ReadiumHandle {
      */
     var selection by mutableStateOf<Selection?>(null)
 
+    /** A footnote he tapped: its words, and the place in the book it came from. */
+    var footnote by mutableStateOf<Footnote?>(null)
+
+    /** Opens a footnote in a card instead of carrying him away from the page he is reading. */
+    fun showFootnote(html: String, href: String) {
+        footnote = Footnote(text = plainText(html), href = href)
+    }
+
     /** Set by the screen: he tapped a marked passage, by the id of the note drawn on it. */
     var onNoteTapped: ((String) -> Unit)? = null
 
@@ -448,3 +456,25 @@ class ReadiumHandle {
 
 /** The group the notes' decorations live in, told apart from any other the reader may draw. */
 const val NOTES_GROUP = "notes"
+
+/** A footnote as the book gives it: the words, and where they sit in the file. */
+data class Footnote(val text: String, val href: String)
+
+/**
+ * The words of a fragment of the book's own HTML. The navigator hands the note over as markup, and
+ * what he reads in the card is the text inside it, with the tags gone and the entities put back.
+ */
+fun plainText(html: String): String = html
+    .replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), " ")
+    .replace(Regex("(?i)<br\\s*/?>"), "\n")
+    .replace(Regex("(?i)</p>"), "\n")
+    .replace(Regex("(?s)<[^>]+>"), "")
+    .replace("&nbsp;", " ")
+    .replace("&amp;", "&")
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .replace("&quot;", "\"")
+    .replace("&#39;", "'")
+    .replace(Regex("[ \\t]+"), " ")
+    .replace(Regex("\n{3,}"), "\n\n")
+    .trim()

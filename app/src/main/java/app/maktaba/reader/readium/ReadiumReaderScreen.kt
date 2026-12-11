@@ -425,6 +425,46 @@ fun ReadiumReaderScreen(
             )
         }
 
+        // A footnote opens here, over the page he is reading, and «رجوع» puts him back where he was
+        // without a jump through the book.
+        handle.footnote?.let { note ->
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 24.dp)
+                    .windowInsetsPadding(bottomGesture),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 8.dp,
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "هامش",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        note.text.ifBlank { "لم يُقرأ نصّ الهامش." },
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            "رجوع",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable { handle.footnote = null }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         // What he selects is offered here, over the page itself: keep it, or write on it.
         handle.selection?.let { found ->
             val quote = found.locator.text.highlight.orEmpty()
