@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -110,10 +111,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import androidx.compose.ui.draw.shadow
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/** The most pixels one page may be drawn at: past this the picture costs more than the phone has. */
+private const val MAX_PAGE_PIXELS = 8_000_000
+
+/** A page in the column is one of several on the screen at once, so each one gets a smaller share. */
+private const val COLUMN_PAGE_PIXELS = 3_000_000
 
 /**
  * Reading a PDF. A page of a document is a fixed picture, so nothing here reflows it: the page is
@@ -234,6 +242,15 @@ fun PdfReaderScreen(
 
     var viewWidth by remember { mutableStateOf(0) }
     var viewHeight by remember { mutableStateOf(0) }
+    // The zoom the page is drawn at: where the pinch came to rest, not every frame of it. The page
+    // is rendered again at the size it fills the screen once his fingers stop, and the picture he
+    // already has stays up until the new one arrives, so bringing the page closer never blinks.
+    var renderZoom by remember { mutableStateOf(1f) }
+    LaunchedEffect(zoom) {
+        if (kotlin.math.abs(zoom - renderZoom) < 0.02f) return@LaunchedEffect
+        delay(150)
+        renderZoom = zoom
+    }
     // Where the bars are on the screen. A touch that starts on one of them belongs to it: the
     // gesture layer below was taking that touch too — it asks for the first finger without
     // requiring it to be unconsumed — so a sideways pull on the strip became a drag of the page,
@@ -245,17 +262,43 @@ fun PdfReaderScreen(
     // One renderer, one page open at a time: PdfRenderer cannot be used from two places at once.
     val renderLock = remember { Mutex() }
 
-    suspend fun draw(index: Int, width: Int): Bitmap? = renderLock.withLock {
+    /**
+     * The page as a picture, drawn at the pixels he is actually looking at. Brought closer, the page
+     * is rendered again at [sharp] times the size it rests at, instead of one resting picture being
+     * blown up until the words break into squares. [cap] is the memory a page may cost.
+     */
+    suspend fun draw(
+        index: Int,
+        width: Int,
+        sharp: Float = 1f,
+        cap: Int = MAX_PAGE_PIXELS,
+    ): Bitmap? = renderLock.withLock {
         val engine = renderer ?: return@withLock null
         withContext(Dispatchers.IO) {
             runCatching {
                 engine.openPage(index).use { pdfPage ->
-                    val scale = (width.toFloat() / pdfPage.width).coerceIn(0.1f, 4f)
+                    val resting = (width.toFloat() / pdfPage.width).coerceIn(0.1f, 4f)
+                    var scale = (resting * sharp.coerceAtLeast(1f)).coerceIn(0.1f, 4f)
+                    val area = pdfPage.width.toDouble() * pdfPage.height.toDouble()
+                    if (area > 0.0) {
+                        val most = kotlin.math.sqrt(cap / area).toFloat()
+                        if (scale > most) scale = most
+                    }
+                    // Never coarser than the page at rest, whatever the budget says.
+                    if (scale < resting) scale = resting
                     val w = (pdfPage.width * scale).toInt().coerceAtLeast(1)
                     val h = (pdfPage.height * scale).toInt().coerceAtLeast(1)
                     val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     Canvas(image).drawColor(android.graphics.Color.WHITE)
-                    pdfPage.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    // Close up, the page is drawn for paper rather than for a screen: that is the
+                    // sharper of the two, and it is what he is looking at when the words fill the
+                    // display.
+                    val mode = if (scale > resting * 1.05f) {
+                        PdfRenderer.Page.RENDER_MODE_FOR_PRINT
+                    } else {
+                        PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
+                    }
+                    pdfPage.render(image, null, null, mode)
                     image
                 }
             }.getOrNull()
@@ -404,8 +447,13 @@ fun PdfReaderScreen(
     val paperInk = prefs.paperInk()
     val ground = Color(paperPage)
     val filter = remember(paperPage, paperInk) { paperFilter(paperPage, paperInk) }
+    // Where one page ends and the next begins: a hairline round the sheet, and its number in the
+    // gap under it. On light paper the line is a shade of ink, on dark paper a shade of light.
+    val lightPaper = android.graphics.Color.luminance(paperPage) > 0.5f
+    val sheetEdge = if (lightPaper) Color(0x33000000) else Color(0x40FFFFFF)
+    val sheetNumber = if (lightPaper) Color(0x99000000) else Color(0x99FFFFFF)
 
-    val shown = if (!scrolling) bitmapFor(page, viewWidth, pages, ::draw) else null
+    val shown = if (!scrolling) bitmapFor(page, viewWidth, pages, ::draw, renderZoom) else null
     val fitted = remember(shown, viewWidth, viewHeight) {
         if (shown == null || shown.width == 0 || viewWidth == 0) Offset.Zero
         else {
@@ -1041,7 +1089,10 @@ fun PdfReaderScreen(
                             paper = ground,
                             filter = filter,
                             marks = Marks(layersOf(index)),
-                            draw = { draw(index, viewWidth) },
+                            edge = sheetEdge,
+                            number = sheetNumber,
+                            sharp = renderZoom,
+                            draw = { draw(index, viewWidth, renderZoom, COLUMN_PAGE_PIXELS) },
                         )
                     }
                 }
@@ -1061,6 +1112,7 @@ fun PdfReaderScreen(
                             panY = pan.y,
                             fittedX = fitted.x,
                             fittedY = fitted.y,
+                            edge = sheetEdge,
                             layers = layersOf(page),
                             live = live,
                             marquee = marquee,
@@ -1544,58 +1596,78 @@ private fun ScrolledPage(
     paper: Color,
     filter: androidx.compose.ui.graphics.ColorFilter?,
     marks: Marks,
+    edge: Color,
+    number: Color,
+    sharp: Float,
     draw: suspend () -> Bitmap?,
 ) {
-    var image by remember(index, width) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(index, width) {
+    var image by remember(index, width, sharp) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(index, width, sharp) {
         if (width > 0) image = draw()
     }
     val shown = image
-    if (shown != null && shown.width > 0) {
-        // The page and his marks are one surface here too, so a marked page reads marked in the
-        // column, at whatever size the column stands.
-        Box(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-            // Kept for the same reason as on the page itself: a new wrapper means the whole picture
-            // goes to the screen again.
-            val picture = remember(shown) { shown.asImageBitmap() }
-            Image(
-                bitmap = picture,
-                contentDescription = null,
-                contentScale = ContentScale.FillWidth,
-                colorFilter = filter,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Canvas(Modifier.fillMaxSize()) {
-                marks.layers.forEach { layer ->
-                    if (layer.visible) {
-                        layer.strokes.forEach { drawInkStroke(it, size.width, size.height) }
-                    }
-                }
-            }
-            marks.layers.forEach { layer ->
-                if (layer.visible) {
-                    layer.texts.forEach { box ->
-                        TextOnPage(
-                            box = box,
-                            pageWidth = shown.width.toFloat(),
-                            pageHeight = shown.height.toFloat(),
-                            open = false,
-                            onText = {},
-                            onBox = { _, _, _ -> },
-                        )
-                    }
-                }
-            }
-        }
-    } else {
+    // The sheet is lifted off the ground with an edge and a shadow, and the gap under it carries
+    // its number, so the end of one page and the start of the next are told apart at a glance.
+    Column(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 5.dp)) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(360.dp)
-                .padding(vertical = 3.dp)
+                .padding(horizontal = 3.dp)
+                .shadow(3.dp, RoundedCornerShape(1.dp))
+                .border(0.5.dp, edge, RoundedCornerShape(1.dp))
                 .background(paper),
+        ) {
+            if (shown != null && shown.width > 0) {
+                // The page and his marks are one surface here too, so a marked page reads marked
+                // in the column, at whatever size the column stands.
+                // Kept for the same reason as on the page itself: a new wrapper means the whole
+                // picture goes to the screen again.
+                val picture = remember(shown) { shown.asImageBitmap() }
+                Image(
+                    bitmap = picture,
+                    contentDescription = null,
+                    contentScale = ContentScale.FillWidth,
+                    colorFilter = filter,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Canvas(Modifier.fillMaxSize()) {
+                    marks.layers.forEach { layer ->
+                        if (layer.visible) {
+                            layer.strokes.forEach { drawInkStroke(it, size.width, size.height) }
+                        }
+                    }
+                }
+                marks.layers.forEach { layer ->
+                    if (layer.visible) {
+                        layer.texts.forEach { box ->
+                            TextOnPage(
+                                box = box,
+                                pageWidth = shown.width.toFloat(),
+                                pageHeight = shown.height.toFloat(),
+                                open = false,
+                                onText = {},
+                                onBox = { _, _, _ -> },
+                            )
+                        }
+                    }
+                }
+            } else {
+                Box(Modifier.fillMaxWidth().height(360.dp))
+            }
+        }
+        Text(
+            arabicDigits(index + 1),
+            color = number,
+            fontSize = 11.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
         )
     }
+}
+
+/** A number in the digits he reads. */
+private fun arabicDigits(value: Int): String {
+    val digits = "٠١٢٣٤٥٦٧٨٩"
+    return value.toString().map { digits[it - '0'] }.joinToString("")
 }
 
 /**
@@ -1607,11 +1679,12 @@ private fun bitmapFor(
     index: Int,
     width: Int,
     pages: Int,
-    draw: suspend (Int, Int) -> Bitmap?,
+    draw: suspend (Int, Int, Float) -> Bitmap?,
+    sharp: Float,
 ): Bitmap? {
-    var image by remember(index, width) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(index, width) {
-        if (width > 0 && index in 0 until pages) image = draw(index, width)
+    var image by remember(index, width, sharp) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(index, width, sharp) {
+        if (width > 0 && index in 0 until pages) image = draw(index, width, sharp)
     }
     return image
 }

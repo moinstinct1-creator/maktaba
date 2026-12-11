@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.Font
@@ -82,6 +83,8 @@ data class PageSurfaceState(
     val laser: List<Pair<Long, InkStroke>>,
     val laserNow: Long,
     val openText: Long?,
+    /** The hairline round the sheet, so a page on its own has an edge and is not the ground itself. */
+    val edge: Color = Color.Transparent,
 )
 
 /**
@@ -103,6 +106,8 @@ fun PageSurface(
                 with(density) { state.fittedX.toDp() },
                 with(density) { state.fittedY.toDp() },
             )
+            .shadow(3.dp, RoundedCornerShape(1.dp))
+            .border(0.5.dp, state.edge, RoundedCornerShape(1.dp))
             .graphicsLayer(
                 scaleX = state.zoom,
                 scaleY = state.zoom,
