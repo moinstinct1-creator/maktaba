@@ -72,6 +72,8 @@ class ReaderSession(
     var opened by mutableStateOf<Note?>(null)
     /** What the export said, in one line under the notes. */
     var exportNote by mutableStateOf<String?>(null)
+    /** A line for him when something could not be read, shown and then gone. */
+    var hint by mutableStateOf<String?>(null)
     var webView by mutableStateOf<ReaderWebView?>(null)
 
     private var saveJob: Job? = null
@@ -352,7 +354,37 @@ class ReaderSession(
     }
 
     fun onAnnotation(value: String) {
-        opened = notes.firstOrNull { it.cfi == value }
+        opened = notes.firstOrNull { it.id == value }
+    }
+
+    /**
+     * «تظليل» or «ملاحظة» from the selection menu. The words and their place are read from the page
+     * at the moment he chooses, because that is when the selection is certainly still there.
+     */
+    fun askSelection(note: Boolean) {
+        val view = webView ?: return
+        view.evaluateJavascript("window.MaktabaSelection && window.MaktabaSelection()") { raw ->
+            val found = runCatching {
+                val text = org.json.JSONTokener(raw ?: "").nextValue() as? String
+                text?.let { JSONObject(it) }
+            }.getOrNull()
+            val quote = found?.optString("text").orEmpty()
+            if (quote.isBlank()) {
+                hint = "لم يُقرأ النص المحدد. أعد التحديد ثم اختر «تظليل»."
+                view.finishSelection()
+                return@evaluateJavascript
+            }
+            // The anchor is the place itself; the words are kept beside it, not inside it.
+            val anchor = JSONObject(found.toString()).apply { remove("text") }.toString()
+            val place = found?.optString("place").orEmpty()
+            hint = null
+            view.finishSelection()
+            if (note) {
+                composing = Composing(null, quote, anchor, place, "", HIGHLIGHT_COLOUR)
+            } else {
+                keep(Selection(quote, anchor, place), "", HIGHLIGHT_COLOUR)
+            }
+        }
     }
 
     fun loadNotes() {
@@ -366,7 +398,10 @@ class ReaderSession(
     fun pushNotes() {
         val array = JSONArray()
         notes.forEach { note ->
-            array.put(JSONObject().put("value", note.cfi).put("colour", cssColour(note.colour)))
+            val anchor = runCatching { JSONObject(note.cfi) }.getOrNull() ?: return@forEach
+            anchor.put("key", note.id)
+            anchor.put("colour", cssColour(note.colour))
+            array.put(anchor)
         }
         js("window.MaktabaNotes && window.MaktabaNotes.show(" + array + ")")
     }
@@ -438,7 +473,8 @@ class ReaderSession(
     fun jumpTo(note: Note) {
         notesOpen = false
         opened = null
-        js("window.MaktabaNotes && window.MaktabaNotes.goTo(" + JSONObject.quote(note.cfi) + ")")
+        val anchor = runCatching { JSONObject(note.cfi) }.getOrNull() ?: return
+        js("window.MaktabaNotes && window.MaktabaNotes.goTo(" + anchor + ")")
     }
 
     /** The copy he keeps: the one thing that outlives the app. */

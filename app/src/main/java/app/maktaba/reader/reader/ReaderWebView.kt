@@ -2,6 +2,9 @@ package app.maktaba.reader.reader
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.webkit.WebView
 import kotlin.math.abs
@@ -16,6 +19,72 @@ class ReaderWebView(context: Context) : WebView(context) {
 
     var onTapZone: ((Int) -> Unit)? = null
     var onSwipe: ((Int) -> Unit)? = null
+
+    /**
+     * «تظليل» and «ملاحظة», added to the selection menu Android already shows for a WebView. The
+     * app does not take the platform's menu away: copy, paste and select all stay where they were,
+     * and the two words of ours sit beside them.
+     */
+    var onSelectionAction: ((Boolean) -> Unit)? = null
+
+    private var selectionMode: ActionMode? = null
+
+    fun finishSelection() {
+        selectionMode?.finish()
+        selectionMode = null
+    }
+
+    override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? =
+        super.startActionMode(wrap(callback), type)
+
+    override fun startActionMode(callback: ActionMode.Callback?): ActionMode? =
+        super.startActionMode(wrap(callback))
+
+    private fun wrap(callback: ActionMode.Callback?): ActionMode.Callback? =
+        when (callback) {
+            null -> null
+            is SelectionCallback -> callback
+            else -> SelectionCallback(callback)
+        }
+
+    private inner class SelectionCallback(
+        private val inner: ActionMode.Callback,
+    ) : ActionMode.Callback {
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+            val made = inner.onCreateActionMode(mode, menu)
+            menu.add(Menu.NONE, MARK_ITEM, 0, "تظليل")
+            menu.add(Menu.NONE, NOTE_ITEM, 1, "ملاحظة")
+            selectionMode = mode
+            return made
+        }
+
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean =
+            inner.onPrepareActionMode(mode, menu)
+
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean = when (item.itemId) {
+            // The menu stays up until the page has answered with the words he selected: finishing
+            // it first would drop the selection before it could be read.
+            MARK_ITEM -> {
+                onSelectionAction?.invoke(false)
+                true
+            }
+            NOTE_ITEM -> {
+                onSelectionAction?.invoke(true)
+                true
+            }
+            else -> inner.onActionItemClicked(mode, item)
+        }
+
+        override fun onDestroyActionMode(mode: ActionMode) {
+            if (selectionMode === mode) selectionMode = null
+            inner.onDestroyActionMode(mode)
+        }
+    }
+
+    private companion object {
+        const val MARK_ITEM = 0x4D4B01
+        const val NOTE_ITEM = 0x4D4B02
+    }
 
     private var downX = 0f
     private var downY = 0f

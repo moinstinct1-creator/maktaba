@@ -82,6 +82,7 @@ import app.maktaba.reader.reader.PluginStore
 import app.maktaba.reader.reader.ReaderBridge
 import app.maktaba.reader.reader.ReaderWebView
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private const val BASE_URL = "https://appassets.androidplatform.net"
 
@@ -197,6 +198,7 @@ fun ReaderScreen(
                     else session.js("Reader.tap($zone)")
                 }
                 web.onSwipe = { direction -> session.js("Reader.swipe($direction)") }
+                web.onSelectionAction = { note -> session.askSelection(note) }
                 session.webView = web
                 session.onPageCreated()
                 session.applyRenderMode()
@@ -263,6 +265,27 @@ fun ReaderScreen(
                         Text("ملاحظة", color = Accent, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
+
+        session.hint?.let { line ->
+            LaunchedEffect(line) {
+                delay(4000)
+                if (session.hint == line) session.hint = null
+            }
+            Surface(
+                color = Ink,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 120.dp, start = 12.dp, end = 12.dp),
+            ) {
+                Text(
+                    line,
+                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    color = Paper,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
 

@@ -44,8 +44,9 @@ const state = {
     ready: false,
     // The chapter he is reading, so a note can say where it sits in the book.
     place: '',
-    // The CFI of every note drawn on the page, so the next list can take them off again.
-    noteValues: [],
+    // The notes the app sent, and the keys of the ones drawn on the page now.
+    noteList: [],
+    noteKeys: [],
     plugins: [],
     selectionCallbacks: [],
     lastSelection: '',
@@ -298,18 +299,8 @@ const chapterText = () => {
  * place, not by a page number, so it still lands on the same words after the font changes.
  */
 const selectionNow = () => {
-    for (const { doc, index } of contentsOf()) {
-        try {
-            const selection = doc?.getSelection?.()
-            if (!selection || selection.isCollapsed) continue
-            const text = String(selection).trim()
-            if (!text) continue
-            let cfi = ''
-            try { cfi = state.view.getCFI(index, selection.getRangeAt(0)) } catch (e) { cfi = '' }
-            return { text, cfi }
-        } catch (e) { /* frame gone */ }
-    }
-    return null
+    const found = window.MaktabaSelection()
+    return found ? JSON.parse(found) : null
 }
 
 const pollSelection = () => {
@@ -318,7 +309,7 @@ const pollSelection = () => {
     if (text !== state.lastSelection) {
         state.lastSelection = text
         // The app is told first: its bar is what offers to keep the passage.
-        post('selection', text, found ? found.cfi : '', text ? state.place : '')
+        post('selection', text, found ? JSON.stringify(found) : '', text ? state.place : '')
         for (const callback of state.selectionCallbacks) {
             try {
                 callback(text)
@@ -331,66 +322,136 @@ const pollSelection = () => {
 setInterval(pollSelection, 400)
 
 /**
- * The notes he keeps, drawn over the words they belong to. The app holds them and sends the whole
- * list whenever it changes, so what is on the page is always what is in the database.
+ * A place inside the page he is reading, as a path from the page element down to the text node and
+ * an offset in it. The reader lays each section into its own element rather than a frame of its own,
+ * so a CFI for a selection does not survive the trip back; a path into the section does, and it does
+ * not move when the font, the size or the paper colour changes.
  */
+const pathIn = (node, root) => {
+    const path = []
+    let step = node
+    while (step && step !== root) {
+        const parent = step.parentNode
+        if (!parent) return null
+        path.unshift(Array.prototype.indexOf.call(parent.childNodes, step))
+        step = parent
+    }
+    return step === root ? path : null
+}
+
+const nodeAtPath = (root, path) => {
+    let node = root
+    for (const index of path || []) {
+        if (!node || !node.childNodes) return null
+        node = node.childNodes[index]
+    }
+    return node || null
+}
+
+/** The element the section was laid into: what `body` means for this page. */
+const pageRoot = doc => {
+    try { return doc.body || doc.documentElement } catch (e) { return null }
+}
+
+const rangeOf = (doc, anchor) => {
+    const root = pageRoot(doc)
+    if (!root || !anchor) return null
+    const start = nodeAtPath(root, anchor.s)
+    const end = nodeAtPath(root, anchor.e)
+    if (!start || !end) return null
+    try {
+        const range = doc.createRange()
+        range.setStart(start, anchor.so)
+        range.setEnd(end, anchor.eo)
+        return range
+    } catch (e) {
+        return null
+    }
+}
+
+/**
+ * The notes he keeps, drawn over the words they belong to. The app holds them and sends the whole
+ * list whenever it changes, so what is on the page is always what is in the database. Each note is
+ * drawn on its own section's layer, and the note's own id is the key the layer is asked about when
+ * he taps a marked passage.
+ */
+const drawNotes = () => {
+    const contents = contentsOf()
+    for (const { overlayer } of contents) {
+        if (!overlayer) continue
+        for (const key of state.noteKeys) {
+            try { overlayer.remove(key) } catch (e) { /* not on this page */ }
+        }
+    }
+    state.noteKeys = []
+    for (const note of state.noteList || []) {
+        const item = contents.find(x => x.index === note.i)
+        if (!item || !item.overlayer) continue
+        const range = rangeOf(item.doc, note)
+        if (!range) continue
+        try {
+            item.overlayer.add(note.key, range, Overlayer.highlight, { color: note.colour })
+            state.noteKeys.push(note.key)
+        } catch (e) { /* a place that no longer resolves is left alone */ }
+    }
+}
+
 window.MaktabaNotes = {
-    async show(list) {
-        const view = state.view
-        if (!view) return
-        // Kept, because a new page's layer is empty: what is drawn here has to be drawn again on
-        // every section he turns to, or a note would vanish with the page it was made on.
+    show(list) {
         state.noteList = list || []
-        for (const value of state.noteValues) {
-            try { await view.deleteAnnotation({ value }) } catch (e) { /* gone already */ }
-        }
-        state.noteValues = []
-        for (const item of list || []) {
-            if (!item || !item.value) continue
-            state.noteValues.push(item.value)
-            try {
-                await view.addAnnotation({ value: item.value, colour: item.colour })
-            } catch (e) { /* a place that no longer resolves is left alone */ }
-        }
+        drawNotes()
     },
-    goTo(cfi) {
-        if (state.view && cfi) state.view.goTo(cfi).catch(fail)
+    goTo(anchor) {
+        const view = state.view
+        if (!view || !anchor) return
+        const item = contentsOf().find(x => x.index === anchor.i)
+        if (item) {
+            const range = rangeOf(item.doc, anchor)
+            if (range) {
+                const rect = range.getBoundingClientRect?.()
+                if (rect) {
+                    const el = range.startContainer?.parentElement
+                    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' })
+                }
+                return
+            }
+        }
+        // Not on the page in front of him: ask the reader for that section, then draw again.
+        try {
+            view.goTo(view.getCFI(anchor.i)).then(() => setTimeout(drawNotes, 220)).catch(fail)
+        } catch (e) { fail(e) }
     },
 }
 
-const pluginContext = () => ({
-    info: {
-        title: labelOf(state.book?.metadata?.title),
-        author: labelOf(state.book?.metadata?.author),
-        rtl: state.rtl,
-    },
-    log: message => post('log', String(message)),
-    getSelection,
-    onSelection: (id, callback) => {
-        if (typeof callback === 'function') state.selectionCallbacks.push(callback)
-    },
-    pageText,
-    chapterText,
-    next: () => move('next'),
-    prev: () => move('prev'),
-    goToHref: href => {
-        if (state.view) state.view.goTo(href).catch(fail)
-    },
-    panel: (id, title, html) => post('pluginPanel', String(id), String(title), String(html)),
-    closePanel: id => post('pluginClose', String(id)),
-    storeGet: (id, key) => {
+/**
+ * What he has selected, with the place that holds it, for the two words the app puts in the
+ * selection menu. Empty when nothing is selected.
+ */
+window.MaktabaSelection = () => {
+    for (const { doc, index } of contentsOf()) {
         try {
-            return ANDROID?.pluginStoreGet?.(String(id), String(key)) ?? null
-        } catch (e) {
-            return null
-        }
-    },
-    storeSet: (id, key, value) => {
-        try {
-            ANDROID?.pluginStoreSet?.(String(id), String(key), String(value))
-        } catch (e) { /* ignore */ }
-    },
-})
+            const selection = doc?.getSelection?.()
+            if (!selection || selection.isCollapsed) continue
+            const text = String(selection).trim()
+            if (!text) continue
+            const root = pageRoot(doc)
+            const range = selection.getRangeAt(0)
+            const s = pathIn(range.startContainer, root)
+            const e = pathIn(range.endContainer, root)
+            if (!s || !e) continue
+            return JSON.stringify({
+                text,
+                i: index,
+                s,
+                so: range.startOffset,
+                e,
+                eo: range.endOffset,
+                place: state.place,
+            })
+        } catch (err) { /* frame gone */ }
+    }
+    return ''
+}
 
 const startPlugins = () => {
     state.selectionCallbacks = []
@@ -440,17 +501,9 @@ const open = async (url, cfi, prefsJson, pluginsJson, fraction, attempt = 0) => 
         stage('view:opened')
 
         view.addEventListener('relocate', onRelocate)
-        // A note is drawn as a highlighter band in the colour he chose for it.
-        view.addEventListener('draw-annotation', e => {
-            const { draw, annotation } = e.detail || {}
-            if (typeof draw !== 'function') return
-            try {
-                draw(Overlayer.highlight, { color: annotation?.colour || 'rgba(214,168,64,.35)' })
-            } catch (err) { fail(err) }
-        })
         // A section that has just been laid out has an empty layer: the notes are put back on it.
         view.addEventListener('create-overlay', () => {
-            if (state.noteList?.length) window.MaktabaNotes.show(state.noteList)
+            if (state.noteList?.length) drawNotes()
         })
         // Tapping a marked passage opens the note that is on it.
         view.addEventListener('show-annotation', e => {
