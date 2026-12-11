@@ -123,6 +123,16 @@ private const val MAX_PAGE_PIXELS = 8_000_000
 /** A page in the column is one of several on the screen at once, so each one gets a smaller share. */
 private const val COLUMN_PAGE_PIXELS = 3_000_000
 
+/**
+ * What a page in the column may cost in pixels at the zoom it is drawn at. A fixed budget was the
+ * reason the words went soft when he brought a page close: three million pixels over an A4 page is
+ * about 2.4 pixels per point whatever the zoom, while the screen asks for 5.4 at three times. The
+ * budget now grows with the zoom, up to a ceiling the phone can carry, so the page is drawn at the
+ * pixels the display shows for as far as the memory allows.
+ */
+private fun columnPixels(zoom: Float): Int =
+    (COLUMN_PAGE_PIXELS * zoom * zoom).toInt().coerceIn(COLUMN_PAGE_PIXELS, 10_000_000)
+
 /** What the sharp slice under his eye may cost: it is a screenful, not a sheet, so it can be rich. */
 private const val CLOSE_UP_PIXELS = 6_000_000
 
@@ -881,9 +891,8 @@ fun PdfReaderScreen(
 
     /** Bringing the page closer, and moving it, are one act: both happen inside his own edges. */
     fun bring(factor: Float, by: Offset) {
-        // The column may be brought below the page's own width, so as many pages as fit stand on
-        // the screen at once; a page on its own never shrinks past its own size.
-        val floor = if (scrolling) PdfPlacement.MIN_COLUMN else 1f
+        // Neither view shrinks past the width of the screen: once the page fits, the pinch stops.
+        val floor = PdfPlacement.MIN_COLUMN
         val target = PdfPlacement.zoomedTo(zoom, factor, floor)
         if (!scrolling && target <= PdfPlacement.OWN_SIZE) {
             // Back at its own size there is nothing to hold, so the lock lets go by itself.
@@ -1157,7 +1166,7 @@ fun PdfReaderScreen(
                             edge = sheetEdge,
                             sharp = renderZoom,
                             draw = {
-                                draw(index, viewWidth, renderZoom, COLUMN_PAGE_PIXELS, null)?.bitmap
+                                draw(index, viewWidth, renderZoom, columnPixels(renderZoom), null)?.bitmap
                             },
                         )
                     }

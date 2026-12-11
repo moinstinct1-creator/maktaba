@@ -18,12 +18,11 @@ object PdfPlacement {
     const val OWN_SIZE = 1.01f
 
     /**
-     * The smallest the column may be brought: about a third of the page's own width. There the
-     * shape of the text and the page breaks are still clear and the words are not, which is what a
-     * column of many pages is for. Below it the pages are slivers and the scroll is long for
-     * nothing, so it stops here rather than running down to nothing.
+     * The smallest the page may be brought, in either view: its own width, which is the width of
+     * the screen. Once it fits the screen there is nothing more to see and everything to lose —
+     * smaller pages, a longer scroll and a band of empty window — so the pinch stops there.
      */
-    const val MIN_COLUMN = 0.35f
+    const val MIN_COLUMN = 1f
 
     /**
      * How far the page may be moved sideways before its own edge would leave the screen. In
@@ -39,8 +38,8 @@ object PdfPlacement {
         if (scrolling) 0f else ((pageHeight * zoom - viewHeight) / 2f).coerceAtLeast(0f)
 
     /**
-     * Bringing the page closer or further, kept between [floor] and the furthest he may go. A page
-     * on its own never goes below its own size, and the column stops at the screen's width.
+     * Bringing the page closer or further, kept between [floor] and the furthest he may go. Neither
+     * view goes below the width of the screen.
      */
     fun zoomedTo(current: Float, factor: Float, floor: Float = 1f): Float {
         val next = current * factor
