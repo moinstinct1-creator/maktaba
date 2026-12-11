@@ -22,9 +22,9 @@ window.addEventListener('error', e => fail(e.message || e.error))
 window.addEventListener('unhandledrejection', e => fail(e.reason))
 
 const THEMES = {
-    day: { bg: '#FBF7EE', fg: '#1A1A1A', link: '#7A5B2E' },
-    sepia: { bg: '#F2E7CE', fg: '#3A2E1C', link: '#6B4B1E' },
-    night: { bg: '#101010', fg: '#C7C7C7', link: '#8FB3D9' },
+    day: { bg: '#FBF7EE', fg: '#1A1A1A', link: '#7A5B2E', rule: '#DCD2BC' },
+    sepia: { bg: '#F2E7CE', fg: '#3A2E1C', link: '#6B4B1E', rule: '#D2BE97' },
+    night: { bg: '#101010', fg: '#C7C7C7', link: '#8FB3D9', rule: '#333333' },
 }
 
 const state = {
@@ -134,6 +134,22 @@ h1, h2, h3, h4, h5, h6 {
 }
 a { color: ${theme.link} !important; }
 img, svg, image { max-width: 100% !important; height: auto !important; }
+/* A table comes out of a Word document with its own grid. It is laid out to the page's width and
+   its cells wrap, so nothing is ever cut off at the page edge: the reader pages the book into a
+   fixed box and has no sideways pan, so a table wider than the page would lose its far columns.
+   Word's column widths are kept as shares of that width, in a colgroup the converter writes. */
+table { border-collapse: collapse !important; width: 100% !important; table-layout: fixed !important;
+        margin: 0 0 ${(fontSize * 0.55).toFixed(1)}px 0 !important; }
+th, td { padding: 0.25em 0.4em !important; vertical-align: top !important;
+         overflow-wrap: anywhere !important; word-break: break-word !important; }
+th { font-weight: bold !important; text-align: start !important; }
+table.mk-bordered th, table.mk-bordered td { border: 1px solid ${theme.rule} !important; }
+/* A footnote's text sits at the end of its chapter and opens from its number, the way the
+   reader's own footnotes do. */
+.mk-notes { font-size: 0.85em !important; opacity: 0.85 !important;
+            border-top: 1px solid ${theme.rule} !important; margin-top: 1em !important; }
+.mk-note { margin: 0.5em 0 0 0 !important; }
+.mk-ref a { text-decoration: none !important; }
 pre { white-space: pre-wrap !important; }
 ::selection { background: rgba(128, 110, 60, .3); }
 `

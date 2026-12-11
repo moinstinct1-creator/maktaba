@@ -87,6 +87,15 @@ class Library(private val context: Context) {
     /** The books whose files are in hand, so a release by id alone can still let the copy go. */
     private val openedBooks = java.util.concurrent.ConcurrentHashMap<String, Book>()
 
+    /**
+     * Why a book that has to be converted could not be, by book id. The reader asks for it when the
+     * file is missing, so he hears the real reason instead of being told his file is not on the
+     * phone when it is.
+     */
+    private val refusals = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun conversionProblem(bookId: String): String? = refusals[bookId]
+
     fun bookFile(book: Book): File {
         openedBooks[book.id] = book
         val own = File(booksDir, book.fileName)
@@ -96,12 +105,22 @@ class Library(private val context: Context) {
         // not twice, and his own file is never written to.
         if (needsConversion(book)) {
             if (own.length() == 0L) {
-                runCatching {
-                    val bytes = context.contentResolver.openInputStream(Uri.parse(uri))
-                        ?.use { it.readBytes() }
-                        ?: return own
-                    convertInto(bytes, own, sourceExtension(book), book.title)
-                }.onFailure { own.delete() }
+                refusals.remove(book.id)
+                val bytes = runCatching {
+                    context.contentResolver.openInputStream(Uri.parse(uri))?.use { it.readBytes() }
+                }.getOrNull()
+                if (bytes == null) {
+                    refusals[book.id] = "تعذّر قراءة ملف الكتاب من مكانه، فلم يُفتح."
+                    return own
+                }
+                // The converter's own reason, kept: a refusal is not a failure of the phone but a
+                // sentence about the document, and it is the sentence he needs to see.
+                val refusal = runCatching { convertInto(bytes, own, sourceExtension(book), book.title) }
+                    .getOrElse { app.maktaba.reader.convert.DocxToEpub.reason(it) }
+                if (refusal != null) {
+                    own.delete()
+                    refusals[book.id] = refusal
+                }
             }
             return own
         }
@@ -560,11 +579,12 @@ class Library(private val context: Context) {
 
             // The library reads EPUB. A book in another format is turned into one here, so the
             // reader never has to know it came from anywhere else.
-            val ext = displayName(uri).substringAfterLast('.', "").lowercase()
+            val shown = displayName(uri)
+            val ext = extensionOf(shown, uri, file)
             // A book that came from his folder needs no copy of its own: the original is right
             // there, and a copy would be the same bytes twice on his phone.
             val inFolder = folderId != null && relativePath != null
-            val bareName = displayName(uri).substringBeforeLast('.')
+            val bareName = shown.substringBeforeLast('.').ifBlank { "بلا عنوان" }
             // The file he picked, kept beside the book when the book had to be turned into
             // something else to be read.
             var keptOriginal: String? = null
@@ -701,6 +721,7 @@ class Library(private val context: Context) {
             "cbz" -> app.maktaba.reader.convert.CbzToEpub.convert(bytes)
             "cbr" -> app.maktaba.reader.convert.CbrToEpub.convert(bytes)
             "docx" -> app.maktaba.reader.convert.DocxToEpub.toEpubBytes(bytes, title)
+                .getOrElse { return app.maktaba.reader.convert.DocxToEpub.reason(it) }
             "txt" -> app.maktaba.reader.convert.TxtToEpub.convert(bytes, title)
             "mobi", "azw", "azw3" ->
                 when (val outcome = app.maktaba.reader.convert.MobiToEpub.convert(bytes, title)) {
@@ -714,7 +735,6 @@ class Library(private val context: Context) {
                 "fb2" -> "ملف FB2 تالف أو غير مكتمل، فلم يُضَف."
                 "cbz" -> "ملف CBZ لا يحوي صفحات صورة، فلم يُضَف."
                 "cbr" -> "ملف CBR تالف أو مقفل، فلم يُضَف."
-                "docx" -> "ملف DOCX لا يحوي نصًّا، فلم يُضَف."
                 "txt" -> "ملف نصّي فارغ، فلم يُضَف."
                 else -> "ملف هذا الكتاب تالف أو غير مكتمل، فلم يُضَف."
             }
@@ -1089,6 +1109,52 @@ class Library(private val context: Context) {
     } catch (e: Exception) {
         null
     }
+
+    /**
+     * What a file is, for one whose own name does not say. The name carries it best; failing that,
+     * the type the provider reports; failing that, the file's own first bytes, because a DOCX is a
+     * zip with a Word document inside it and nothing else a library opens is.
+     */
+    private fun extensionOf(shown: String, uri: Uri, file: File): String {
+        val named = shown.substringAfterLast('.', "").lowercase()
+        if (named.isNotEmpty() && named != shown.lowercase()) return named
+        val fromType = mimeExtension(runCatching { context.contentResolver.getType(uri) }.getOrNull())
+        if (fromType != null) return fromType
+        return sniffExtension(file) ?: ""
+    }
+
+    /** The extension a reported type names, where it names one that is not merely "a zip". */
+    private fun mimeExtension(mime: String?): String? =
+        when (mime?.lowercase()?.substringBefore(';')?.trim()) {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+            "application/msword", "application/vnd.ms-word" -> "doc"
+            "application/epub+zip" -> "epub"
+            "application/pdf" -> "pdf"
+            "text/plain" -> "txt"
+            "application/x-fictionbook+xml", "application/x-fictionbook" -> "fb2"
+            "application/vnd.comicbook+zip", "application/x-cbz" -> "cbz"
+            "application/vnd.comicbook-rar", "application/x-cbr" -> "cbr"
+            "application/x-mobipocket-ebook" -> "mobi"
+            "application/vnd.amazon.ebook" -> "azw3"
+            // A zip is not a format: the file inside decides, so the sniff below is asked.
+            "application/zip", "application/x-zip-compressed" -> null
+            else -> null
+        }
+
+    /** What the file itself is, when neither its name nor its type says. */
+    private fun sniffExtension(file: File): String? = runCatching {
+        java.util.zip.ZipFile(file).use { zip ->
+            when {
+                zip.getEntry("word/document.xml") != null -> "docx"
+                zip.getEntry("mimetype") != null -> {
+                    val type = zip.getInputStream(zip.getEntry("mimetype"))
+                        .use { it.readBytes().toString(Charsets.UTF_8) }
+                    if (type.contains("epub")) "epub" else null
+                }
+                else -> null
+            }
+        }
+    }.getOrNull()
 
     fun displayName(uri: Uri): String {
         try {

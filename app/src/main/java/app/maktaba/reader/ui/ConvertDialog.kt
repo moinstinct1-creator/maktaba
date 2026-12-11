@@ -100,8 +100,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                 val file = library.bookFile(book)
                 if (direction == "epub") {
                     val bytes = file.readBytes()
-                    val epub = DocxToEpub.toEpubBytes(bytes, book.title)
-                    if (epub == null) null else firstChapter(epub)
+                    DocxToEpub.toEpubBytes(bytes, book.title).getOrNull()?.let { firstChapter(it) }
                 } else {
                     EpubToPdf.preview(context, file, look)
                 }

@@ -73,7 +73,8 @@ class ReaderSession(
         library.touch(bookId)
         val file = library.bookFile(found)
         if (!file.isFile || file.length() < 1024L) {
-            failure = "ملف الكتاب ليس على الهاتف. احذفه من المكتبة ثم أضفه مرة أخرى."
+            failure = library.conversionProblem(found.id)
+                ?: "ملف الكتاب ليس على الهاتف. احذفه من المكتبة ثم أضفه مرة أخرى."
             library.note("open: missing file ${found.fileName} len=${file.length()}")
             return
         }
