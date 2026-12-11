@@ -84,3 +84,23 @@ data class Plugin(
     val installedAt: Long,
     val dirName: String,
 )
+
+/**
+ * A note on a passage of a book: the words he marked, what he wrote about them, and where they are.
+ * The place is an EPUB CFI range, not a page number, so the note still lands on the same words after
+ * the font, the size or the paper colour changes.
+ */
+@Entity(tableName = "notes", indices = [androidx.room.Index("bookId")])
+data class Note(
+    @PrimaryKey val id: String,
+    val bookId: String,
+    val cfi: String,
+    /** The chapter it sits in, as the book names it, so the list and the export read like a book. */
+    val place: String,
+    /** The words he marked, kept as they were, so a note reads on its own in the list. */
+    val quote: String,
+    /** What he wrote about them. Empty when it is a highlight only. */
+    val note: String,
+    val colour: Int,
+    val createdAt: Long,
+)

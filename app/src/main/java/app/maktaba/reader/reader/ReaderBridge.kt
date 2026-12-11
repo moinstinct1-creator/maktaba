@@ -15,6 +15,8 @@ class ReaderBridge(
         fun onProgress(cfi: String, fraction: Float, page: Int, total: Int, rtl: Boolean)
         fun onError(message: String)
         fun onLog(message: String)
+        fun onSelection(text: String, cfi: String, place: String)
+        fun onAnnotation(value: String)
         fun onPluginPanel(pluginId: String, title: String, html: String)
         fun onPluginClose(pluginId: String)
     }
@@ -44,6 +46,18 @@ class ReaderBridge(
     @JavascriptInterface
     fun log(message: String) {
         main.post { events.onLog(message) }
+    }
+
+    /** The passage he has selected, and the place in the book that holds it. */
+    @JavascriptInterface
+    fun selection(text: String, cfi: String, place: String) {
+        main.post { events.onSelection(text, cfi, place) }
+    }
+
+    /** A marked passage he tapped: the note that sits on it is opened. */
+    @JavascriptInterface
+    fun annotation(value: String) {
+        main.post { events.onAnnotation(value) }
     }
 
     @JavascriptInterface

@@ -15,7 +15,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -68,6 +74,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import app.maktaba.reader.data.Library
+import app.maktaba.reader.data.Note
 import app.maktaba.reader.reader.BookAssetHandler
 import app.maktaba.reader.reader.MaktabaAssetsPathHandler
 import app.maktaba.reader.reader.PluginAssetHandler
@@ -235,6 +242,30 @@ fun ReaderScreen(
             BottomBar(session) { session.settingsOpen = true }
         }
 
+        // What he selects is offered here, above the bars: keep it as a highlight, or write on it.
+        session.selection?.let { picked ->
+            Surface(
+                color = Paper.copy(alpha = 0.98f),
+                shadowElevation = 3.dp,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 92.dp, start = 12.dp, end = 12.dp),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { session.highlightSelection() }) {
+                        Text("تظليل", color = Accent, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = { session.noteSelection() }) {
+                        Text("ملاحظة", color = Accent, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         session.failure?.let { message ->
             Surface(
                 color = Color(0xFF7A2E2E),
@@ -280,6 +311,11 @@ fun ReaderScreen(
     if (session.settingsOpen) {
         SettingsSheet(session, prefs) { session.settingsOpen = false }
     }
+    if (session.notesOpen) {
+        NotesSheet(session) { session.notesOpen = false }
+    }
+    session.composing?.let { draft -> ComposeNoteDialog(session, draft) { session.composing = null } }
+    session.opened?.let { note -> OpenedNoteDialog(session, note) { session.opened = null } }
     session.panel?.let { panel ->
         Dialog(onDismissRequest = { session.panel = null }) {
             Surface(
@@ -334,6 +370,9 @@ private fun TopBar(session: ReaderSession, onClose: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            IconButton(onClick = { session.notesOpen = true }) {
+                Icon(Icons.Filled.Edit, contentDescription = "الملاحظات", tint = Ink)
+            }
             IconButton(onClick = { session.tocOpen = true }) {
                 Icon(Icons.Filled.List, contentDescription = "الفهرس", tint = Ink)
             }
@@ -536,4 +575,204 @@ private fun ChoiceRow(
             }
         }
     }
+}
+
+@Composable
+private fun NotesSheet(session: ReaderSession, onClose: () -> Unit) {
+    Surface(
+        color = Paper,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Column(Modifier.padding(top = 18.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "الملاحظات",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Ink,
+                )
+                if (session.notes.isNotEmpty()) {
+                    Text(
+                        "  " + countInArabic(session.notes.size),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Muted,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (session.notes.isNotEmpty()) {
+                    TextButton(onClick = { session.exportNotes() }) {
+                        Text("تصدير", color = Accent)
+                    }
+                }
+                TextButton(onClick = onClose) { Text("إغلاق") }
+            }
+            session.exportNote?.let { line ->
+                Text(
+                    line,
+                    Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
+                )
+            }
+            if (session.notes.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("لا ملاحظات في هذا الكتاب بعد", color = Muted)
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(session.notes) { note ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clickable { session.jumpTo(note) }
+                                    .padding(vertical = 10.dp),
+                            ) {
+                                if (note.place.isNotBlank()) {
+                                    Text(
+                                        note.place,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Muted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    note.quote,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Ink,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (note.note.isNotBlank()) {
+                                    Text(
+                                        note.note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Accent,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { session.editNote(note) }) {
+                                Icon(Icons.Filled.Edit, contentDescription = "تعديل", tint = Muted)
+                            }
+                            IconButton(onClick = { session.removeNote(note) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "حذف", tint = Muted)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposeNoteDialog(session: ReaderSession, draft: Composing, onClose: () -> Unit) {
+    var text by remember(draft) { mutableStateOf(draft.text) }
+    var colour by remember(draft) { mutableStateOf(draft.colour) }
+    Dialog(onDismissRequest = onClose) {
+        Surface(shape = RoundedCornerShape(16.dp), color = Paper) {
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    if (draft.id == null) "ملاحظة" else "تعديل الملاحظة",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Ink,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "«" + draft.quote + "»",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth().height(120.dp),
+                    placeholder = { Text("اكتب ملاحظتك") },
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    NOTE_COLOURS.forEach { pair ->
+                        val value = pair.first
+                        Box(
+                            Modifier
+                                .padding(end = 8.dp)
+                                .size(28.dp)
+                                .background(Color(value), CircleShape)
+                                .border(
+                                    if (value == colour) 2.dp else 1.dp,
+                                    if (value == colour) Ink else Muted,
+                                    CircleShape,
+                                )
+                                .clickable { colour = value },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onClose) { Text("إلغاء", color = Muted) }
+                    TextButton(onClick = {
+                        session.keepComposing(text, colour)
+                        onClose()
+                    }) {
+                        Text("حفظ", color = Accent, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenedNoteDialog(session: ReaderSession, note: Note, onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        Surface(shape = RoundedCornerShape(16.dp), color = Paper) {
+            Column(Modifier.padding(16.dp)) {
+                if (note.place.isNotBlank()) {
+                    Text(
+                        note.place,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                Text("«" + note.quote + "»", style = MaterialTheme.typography.bodyMedium, color = Ink)
+                if (note.note.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(note.note, style = MaterialTheme.typography.bodyMedium, color = Accent)
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { session.removeNote(note); onClose() }) {
+                        Text("حذف", color = Muted)
+                    }
+                    TextButton(onClick = { session.editNote(note); onClose() }) {
+                        Text("تعديل", color = Accent)
+                    }
+                    TextButton(onClick = onClose) { Text("إغلاق", color = Ink) }
+                }
+            }
+        }
+    }
+}
+
+/** A number in the digits he reads. */
+private fun countInArabic(value: Int): String {
+    val digits = "٠١٢٣٤٥٦٧٨٩"
+    return value.toString().map { digits[it - '0'] }.joinToString("")
 }

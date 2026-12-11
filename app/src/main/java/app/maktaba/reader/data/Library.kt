@@ -123,6 +123,100 @@ class Library(private val context: Context) {
 
     fun conversionProblem(bookId: String): String? = refusals[bookId]
 
+    // ---- «الملاحظات»: what he wrote on a book's passages ---------------------
+
+    suspend fun notesFor(bookId: String): List<Note> = withContext(Dispatchers.IO) {
+        runCatching { db.notes().forBook(bookId) }.getOrDefault(emptyList())
+    }
+
+    suspend fun putNote(note: Note): Unit = withContext(Dispatchers.IO) {
+        runCatching { db.notes().put(note) }.let { }
+    }
+
+    suspend fun deleteNote(id: String): Unit = withContext(Dispatchers.IO) {
+        runCatching { db.notes().delete(id) }.let { }
+    }
+
+    /**
+     * His notes on a book, written to a file he keeps. This is the one thing that outlives the app:
+     * uninstalling wipes its data, so the export is not a convenience, it is the copy that survives.
+     * Plain text in Markdown, so any editor on any phone or computer opens it.
+     */
+    suspend fun exportNotes(book: Book, notes: List<Note>): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stamp = java.text.SimpleDateFormat("yyyy/MM/dd", java.util.Locale.US)
+                .format(java.util.Date())
+            val text = buildString {
+                append("# ملاحظات: ").append(book.title.ifBlank { "بلا عنوان" }).append('\n')
+                if (book.author.isNotBlank()) append(book.author).append('\n')
+                append("صُدِّرت في ").append(arabicDate(stamp)).append('\n')
+                if (notes.isEmpty()) {
+                    append('\n').append("لا ملاحظات على هذا الكتاب.\n")
+                }
+                notes.forEachIndexed { index, note ->
+                    append('\n').append("## ").append(arabicNumber(index + 1))
+                    if (note.place.isNotBlank()) append(" — ").append(note.place)
+                    append('\n')
+                    if (note.quote.isNotBlank()) {
+                        note.quote.lineSequence().forEach { line ->
+                            append("> ").append(line).append('\n')
+                        }
+                        append('\n')
+                    }
+                    if (note.note.isNotBlank()) {
+                        append(note.note).append('\n')
+                    }
+                }
+            }
+            val name = "ملاحظات " + book.title.trim().ifBlank { "كتاب" }
+                .replace(Regex("[/\\\\:*?\"<>|]"), " ").take(60) + ".md"
+            writeToDownloads(name, text.toByteArray(Charsets.UTF_8), "text/markdown")
+        }
+    }
+
+    /** Writes a file he keeps into his own Downloads, and gives back where it went. */
+    private fun writeToDownloads(name: String, bytes: ByteArray, mime: String): Uri {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
+                put(
+                    android.provider.MediaStore.Downloads.RELATIVE_PATH,
+                    android.os.Environment.DIRECTORY_DOWNLOADS,
+                )
+                put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("تعذّر إنشاء الملف في التنزيلات")
+            resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: error("تعذّرت الكتابة في التنزيلات")
+            values.clear()
+            values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return uri
+        }
+        val dir = File(
+            context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+                ?: context.filesDir,
+            "",
+        )
+        dir.mkdirs()
+        val out = File(dir, name)
+        out.writeBytes(bytes)
+        return Uri.fromFile(out)
+    }
+
+    private fun arabicNumber(value: Int): String {
+        val digits = "٠١٢٣٤٥٦٧٨٩"
+        return value.toString().map { digits[it - '0'] }.joinToString("")
+    }
+
+    private fun arabicDate(text: String): String {
+        val digits = "٠١٢٣٤٥٦٧٨٩"
+        return text.map { if (it in '0'..'9') digits[it - '0'] else it }.joinToString("")
+    }
+
     fun bookFile(book: Book): File {
         openedBooks[book.id] = book
         val own = File(booksDir, book.fileName)

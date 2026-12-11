@@ -153,3 +153,21 @@ interface PluginDao {
     @Query("DELETE FROM plugins WHERE id = :id")
     suspend fun delete(id: String)
 }
+
+@Dao
+interface NoteDao {
+    @Query("SELECT * FROM notes WHERE bookId = :bookId ORDER BY createdAt")
+    suspend fun forBook(bookId: String): List<Note>
+
+    @Query("SELECT * FROM notes ORDER BY createdAt")
+    suspend fun all(): List<Note>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(note: Note)
+
+    @Query("DELETE FROM notes WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM notes WHERE bookId = :bookId")
+    suspend fun clear(bookId: String)
+}

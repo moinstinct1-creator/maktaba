@@ -11,8 +11,11 @@ import android.database.sqlite.SQLiteDatabase
 import java.io.File
 
 @Database(
-    entities = [Book::class, Plugin::class, Folder::class, Collection::class, CollectionBook::class],
-    version = 7,
+    entities = [
+        Book::class, Plugin::class, Folder::class, Collection::class, CollectionBook::class,
+        Note::class,
+    ],
+    version = 8,
     exportSchema = true,
 )
 abstract class MaktabaDatabase : RoomDatabase() {
@@ -20,6 +23,7 @@ abstract class MaktabaDatabase : RoomDatabase() {
     abstract fun plugins(): PluginDao
     abstract fun folders(): FolderDao
     abstract fun collections(): CollectionDao
+    abstract fun notes(): NoteDao
 
     companion object {
         @Volatile
@@ -140,6 +144,21 @@ abstract class MaktabaDatabase : RoomDatabase() {
          * missing is added, and a table whose shape cannot be altered is rebuilt with its rows
          * copied across by name.
          */
+        /** «الملاحظات»: a table of its own, beside the books it belongs to. */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `notes` (" +
+                        "`id` TEXT NOT NULL, `bookId` TEXT NOT NULL, `cfi` TEXT NOT NULL, " +
+                        "`place` TEXT NOT NULL, " +
+                        "`quote` TEXT NOT NULL, `note` TEXT NOT NULL, " +
+                        "`colour` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notes_bookId` ON `notes` (`bookId`)")
+            }
+        }
+
         private val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 repairBooks(RoomDb(db))
@@ -236,6 +255,7 @@ abstract class MaktabaDatabase : RoomDatabase() {
                 MIGRATION_4_5,
                 MIGRATION_5_6,
                 MIGRATION_6_7,
+                MIGRATION_7_8,
             )
 
         /**

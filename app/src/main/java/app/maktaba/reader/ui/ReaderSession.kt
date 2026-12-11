@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Library
+import app.maktaba.reader.data.Note
 import app.maktaba.reader.reader.ReaderBridge
 import app.maktaba.reader.reader.ReaderWebView
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,20 @@ import org.json.JSONObject
 data class TocEntry(val label: String, val href: String, val depth: Int)
 
 data class PluginPanel(val pluginId: String, val title: String, val html: String)
+
+/** What he has selected in the book: the words, where they are, and the chapter that holds them. */
+data class Selection(val text: String, val cfi: String, val place: String)
+
+/** A note being written: the passage it will sit on, and what he has typed so far. */
+data class Composing(
+    /** The note he is changing, or null when it is a new one. */
+    val id: String?,
+    val quote: String,
+    val cfi: String,
+    val place: String,
+    val text: String,
+    val colour: Int,
+)
 
 class ReaderSession(
     private val library: Library,
@@ -44,6 +59,19 @@ class ReaderSession(
     var framePath by mutableStateOf("-")
     var pageProbe by mutableStateOf("-")
     var panel by mutableStateOf<PluginPanel?>(null)
+
+    // ---- «الملاحظات» ---------------------------------------------------------
+    /** What he has selected, which the bar offers to keep. */
+    var selection by mutableStateOf<Selection?>(null)
+    /** Every note on this book, in the order he made them. */
+    var notes by mutableStateOf<List<Note>>(emptyList())
+    var notesOpen by mutableStateOf(false)
+    /** The note he is writing, and the passage it will sit on. */
+    var composing by mutableStateOf<Composing?>(null)
+    /** The note on a marked passage he tapped. */
+    var opened by mutableStateOf<Note?>(null)
+    /** What the export said, in one line under the notes. */
+    var exportNote by mutableStateOf<String?>(null)
     var webView by mutableStateOf<ReaderWebView?>(null)
 
     private var saveJob: Job? = null
@@ -317,6 +345,121 @@ class ReaderSession(
         }
     }
 
+    // ---- notes ---------------------------------------------------------------
+
+    fun onSelection(text: String, cfi: String, place: String) {
+        selection = if (text.isBlank() || cfi.isBlank()) null else Selection(text, cfi, place)
+    }
+
+    fun onAnnotation(value: String) {
+        opened = notes.firstOrNull { it.cfi == value }
+    }
+
+    fun loadNotes() {
+        scope.launch {
+            notes = library.notesFor(bookId)
+            pushNotes()
+        }
+    }
+
+    /** Sends the whole list to the page, which draws them over the words they belong to. */
+    fun pushNotes() {
+        val array = JSONArray()
+        notes.forEach { note ->
+            array.put(JSONObject().put("value", note.cfi).put("colour", cssColour(note.colour)))
+        }
+        js("window.MaktabaNotes && window.MaktabaNotes.show(" + array + ")")
+    }
+
+    /** «تظليل»: the passage kept with nothing written about it. */
+    fun highlightSelection() {
+        val picked = selection ?: return
+        keep(picked, "", HIGHLIGHT_COLOUR)
+    }
+
+    /** «ملاحظة»: the passage kept, with a place to write about it. */
+    fun noteSelection() {
+        val picked = selection ?: return
+        composing = Composing(null, picked.text, picked.cfi, picked.place, "", HIGHLIGHT_COLOUR)
+    }
+
+    fun editNote(note: Note) {
+        opened = null
+        composing = Composing(note.id, note.quote, note.cfi, note.place, note.note, note.colour)
+    }
+
+    /** Keeps what he typed: a new note, or the note he was changing. */
+    fun keepComposing(text: String, colour: Int) {
+        val draft = composing ?: return
+        composing = null
+        val id = draft.id
+        if (id == null) {
+            keep(Selection(draft.quote, draft.cfi, draft.place), text.trim(), colour)
+            return
+        }
+        scope.launch {
+            val existing = notes.firstOrNull { it.id == id } ?: return@launch
+            library.putNote(existing.copy(note = text.trim(), colour = colour))
+            notes = library.notesFor(bookId)
+            pushNotes()
+        }
+    }
+
+    private fun keep(picked: Selection, text: String, colour: Int) {
+        scope.launch {
+            library.putNote(
+                Note(
+                    id = java.util.UUID.randomUUID().toString(),
+                    bookId = bookId,
+                    cfi = picked.cfi,
+                    place = picked.place,
+                    quote = picked.text,
+                    note = text,
+                    colour = colour,
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
+            notes = library.notesFor(bookId)
+            pushNotes()
+            selection = null
+        }
+    }
+
+    fun removeNote(note: Note) {
+        opened = null
+        scope.launch {
+            library.deleteNote(note.id)
+            notes = library.notesFor(bookId)
+            pushNotes()
+        }
+    }
+
+    /** Takes him back to the words a note was made on. */
+    fun jumpTo(note: Note) {
+        notesOpen = false
+        opened = null
+        js("window.MaktabaNotes && window.MaktabaNotes.goTo(" + JSONObject.quote(note.cfi) + ")")
+    }
+
+    /** The copy he keeps: the one thing that outlives the app. */
+    fun exportNotes() {
+        val found = book ?: return
+        val kept = notes
+        scope.launch {
+            exportNote = library.exportNotes(found, kept).fold(
+                onSuccess = { "صُدِّرت الملاحظات إلى التنزيلات." },
+                onFailure = { "تعذّر التصدير: " + (it.message ?: "سبب غير معروف") },
+            )
+        }
+    }
+
+    private fun cssColour(colour: Int): String {
+        val red = (colour shr 16) and 0xFF
+        val green = (colour shr 8) and 0xFF
+        val blue = colour and 0xFF
+        return "rgba(" + red + "," + green + "," + blue + ",0.42)"
+    }
+
     val events = object : ReaderBridge.Events {
         override fun onPageLoaded() = this@ReaderSession.onPageLoaded()
 
@@ -326,6 +469,7 @@ class ReaderSession(
             this@ReaderSession.status = "فُتح الكتاب"
             if (title.isNotBlank()) this@ReaderSession.title = title
             this@ReaderSession.toc = parseToc(toc)
+            this@ReaderSession.loadNotes()
             library.note("ready: ${this@ReaderSession.title}")
         }
 
@@ -365,6 +509,11 @@ class ReaderSession(
             }
         }
 
+        override fun onSelection(text: String, cfi: String, place: String) =
+            this@ReaderSession.onSelection(text, cfi, place)
+
+        override fun onAnnotation(value: String) = this@ReaderSession.onAnnotation(value)
+
         override fun onPluginPanel(pluginId: String, title: String, html: String) {
             panel = PluginPanel(pluginId, title, html)
         }
@@ -394,3 +543,13 @@ class ReaderSession(
         return out
     }
 }
+
+/** The colours a note can be drawn in, and the one a new note starts with. */
+val NOTE_COLOURS = listOf(
+    0xFFE8B84B.toInt() to "عنبري",
+    0xFF7FB069.toInt() to "أخضر",
+    0xFF6C9BD1.toInt() to "أزرق",
+    0xFFD98BA0.toInt() to "وردي",
+)
+
+const val HIGHLIGHT_COLOUR = 0xFFE8B84B.toInt()
