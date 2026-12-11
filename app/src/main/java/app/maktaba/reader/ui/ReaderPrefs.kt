@@ -130,6 +130,14 @@ class ReaderPrefs(context: Context) {
         prefs.edit().putBoolean("paperFollowsScreen", value).apply()
     }
 
+    /** «مسح قلم التحديد فقط»: the eraser lifts the highlighter's bands and leaves the ink. */
+    var eraseHighlightOnly by mutableStateOf(prefs.getBoolean("eraseHighlightOnly", false))
+
+    fun chooseEraseHighlightOnly(value: Boolean) {
+        eraseHighlightOnly = value
+        prefs.edit().putBoolean("eraseHighlightOnly", value).apply()
+    }
+
     /** «تحديد حر» draws a loop; «مستطيل» draws a box. */
     var selectionFree by mutableStateOf(prefs.getBoolean("selectionFree", false))
 

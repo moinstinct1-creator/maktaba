@@ -192,6 +192,7 @@ private class BarCalls(
     val onLaserRainbow: (Boolean) -> Unit,
     val onSelectFree: (Boolean) -> Unit,
     val onSelectPartial: (Boolean) -> Unit,
+    val onEraseHighlightOnly: (Boolean) -> Unit,
     val onDeleteSelection: () -> Unit,
     val onCopySelection: () -> Unit,
     val canUndo: Boolean,
@@ -256,6 +257,9 @@ fun PdfEditBar(
     onLaserShape: (Int) -> Unit = {},
     laserRainbow: Boolean = false,
     onLaserRainbow: (Boolean) -> Unit = {},
+    /** «مسح قلم التحديد فقط»: the eraser lifts the bands and leaves the ink. */
+    eraseHighlightOnly: Boolean = false,
+    onEraseHighlightOnly: (Boolean) -> Unit = {},
     /** «تحديد حر» or «مستطيل», and whether a mark the loop only clips comes with it. */
     selectFree: Boolean = false,
     onSelectFree: (Boolean) -> Unit = {},
@@ -287,6 +291,7 @@ fun PdfEditBar(
             onOpacity = onOpacity, onTextWeight = onTextWeight, onTextWeightOn = onTextWeightOn,
             onLaserShape = onLaserShape, onLaserRainbow = onLaserRainbow,
             onSelectFree = onSelectFree, onSelectPartial = onSelectPartial,
+            onEraseHighlightOnly = onEraseHighlightOnly,
             onCopySelection = onCopySelection, canUndo = canUndo, canRedo = canRedo,
             onEraseAll = onEraseAll,
         ),
@@ -324,6 +329,8 @@ fun PdfEditBar(
     val pickLaserRainbow: (Boolean) -> Unit = remember { { value -> current.onLaserRainbow(value) } }
     val pickSelectFree: (Boolean) -> Unit = remember { { value -> current.onSelectFree(value) } }
     val pickSelectPartial: (Boolean) -> Unit = remember { { value -> current.onSelectPartial(value) } }
+    val pickEraseHighlightOnly: (Boolean) -> Unit =
+        remember { { value -> current.onEraseHighlightOnly(value) } }
 
     Column(Modifier.fillMaxWidth().background(CreamDeep)) {
         hint?.let { name ->
@@ -434,6 +441,8 @@ fun PdfEditBar(
                 onTextWeightOn = pickTextWeightOn,
                 onLaserShape = pickLaserShape,
                 onLaserRainbow = pickLaserRainbow,
+                eraseHighlightOnly = eraseHighlightOnly,
+                onEraseHighlightOnly = pickEraseHighlightOnly,
                 selectFree = selectFree,
                 selectPartial = selectPartial,
                 onSelectFree = pickSelectFree,
@@ -788,6 +797,8 @@ private fun EditPanel(
     onTextWeightOn: (Boolean) -> Unit,
     onLaserShape: (Int) -> Unit,
     onLaserRainbow: (Boolean) -> Unit,
+    eraseHighlightOnly: Boolean,
+    onEraseHighlightOnly: (Boolean) -> Unit,
     selectFree: Boolean,
     selectPartial: Boolean,
     onSelectFree: (Boolean) -> Unit,
@@ -935,7 +946,8 @@ when (tool) {
             ChoiceRow("ممحاة الخطوط", selected = strokeEraser) { onStrokeEraser(true) }
             ChoiceRow("ممحاة المنطقة", selected = !strokeEraser) { onStrokeEraser(false) }
             Spacer(Modifier.height(4.dp))
-            SizeRow(size, onSize)
+            ValueSlider(size, onSize, tint = Color(0xFF9A968E))
+            SwitchRow("مسح قلم التحديد فقط", "ترفع الممحاة التظليل وتترك الحبر تحته", eraseHighlightOnly, onEraseHighlightOnly)
             Spacer(Modifier.height(6.dp))
             Box(
                 Modifier

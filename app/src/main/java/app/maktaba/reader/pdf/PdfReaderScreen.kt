@@ -664,8 +664,12 @@ fun PdfReaderScreen(
         // stroke eraser, which lifts one line at a time.
         val radius = strokeWidth() * (if (strokeEraser) 1.6f else 3.4f)
         var changed = false
+        // «مسح قلم التحديد فقط»: the band goes and the ink under it stays.
+        val onlyBands = prefs.eraseHighlightOnly
         val layers = layersOf(page).map { layer ->
-            val kept = layer.strokes.filterNot { it.touchedBy(point.x, point.y, radius) }
+            val kept = layer.strokes.filterNot {
+                (!onlyBands || it.highlighter) && it.touchedBy(point.x, point.y, radius)
+            }
             if (kept.size != layer.strokes.size) changed = true
             layer.copy(strokes = kept)
         }
@@ -1127,6 +1131,8 @@ fun PdfReaderScreen(
                         onLaserShape = { prefs.chooseLaserShape(it) },
                         laserRainbow = prefs.laserRainbow,
                         onLaserRainbow = { prefs.chooseLaserRainbow(it) },
+                        eraseHighlightOnly = prefs.eraseHighlightOnly,
+                        onEraseHighlightOnly = { prefs.chooseEraseHighlightOnly(it) },
                         selectFree = prefs.selectionFree,
                         onSelectFree = { prefs.chooseSelectionFree(it) },
                         selectPartial = prefs.selectionPartial,
