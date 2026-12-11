@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,7 +87,28 @@ fun FoldersScreen(
             .background(Cream)
             .safeDrawingPadding(),
     ) {
-        TopBar(onMenu = onMenu, title = "المجلدات", onAdd = { picker.launch(null) })
+        TopBar(
+            onMenu = onMenu,
+            title = "المجلدات",
+            onAdd = { picker.launch(null) },
+            // Anywhere inside a folder, this closes every folder he opened in one tap and puts the
+            // list back at its root, instead of climbing out one folder at a time.
+            trailing = if (open.isNotEmpty()) {
+                {
+                    Text(
+                        "البداية",
+                        fontSize = 13.sp,
+                        color = Accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { open = emptySet() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            } else {
+                null
+            },
+        )
 
         ScanRow(onTap = { scanOpen = true })
 

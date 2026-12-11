@@ -18,12 +18,11 @@ object PdfPlacement {
     const val OWN_SIZE = 1.01f
 
     /**
-     * The smallest the column may be brought: about a third of the page's own width. There the
-     * shape of the text and the page breaks are still clear and the words are not, which is what a
-     * column of many pages is for. Below it the pages are slivers and the scroll is long for
-     * nothing, so it stops here rather than running down to nothing.
+     * The smallest he may bring the page to. Shrinking is his to do, and far down; the floor is
+     * only there so the page cannot be pinched down to a dot by accident. What keeps it whole and
+     * in the middle of the window as it shrinks is how it is drawn, not a limit on the gesture.
      */
-    const val MIN_COLUMN = 0.35f
+    const val MIN_COLUMN = 0.25f
 
     /**
      * How far the page may be moved sideways before its own edge would leave the screen. In
@@ -40,7 +39,7 @@ object PdfPlacement {
 
     /**
      * Bringing the page closer or further, kept between [floor] and the furthest he may go. A page
-     * on its own never goes below its own size; the column may, down to [MIN_COLUMN].
+     * on its own never goes below its own size, and the column stops at the screen's width.
      */
     fun zoomedTo(current: Float, factor: Float, floor: Float = 1f): Float {
         val next = current * factor

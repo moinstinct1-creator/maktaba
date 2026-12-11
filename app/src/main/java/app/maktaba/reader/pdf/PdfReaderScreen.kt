@@ -511,7 +511,9 @@ fun PdfReaderScreen(
     val renderCrop = remember(renderZoom, renderPan, fitted, viewWidth, viewHeight) {
         visibleCrop(renderZoom, renderPan.x, renderPan.y, fitted, viewWidth, viewHeight)
     }
-    val closeUp = if (!scrolling && renderCrop != null) {
+    // The sharp slice stays on the screen while the next one is drawn, and it stays through a
+    // scroll too: taking it away and putting it back is exactly the blink he saw at every step.
+    val closeUp = if (renderCrop != null) {
         pictureFor(listOf(page, viewWidth, renderZoom, renderCrop.toList())) {
             draw(page, viewWidth, renderZoom, CLOSE_UP_PIXELS, renderCrop)
         }
@@ -873,20 +875,13 @@ fun PdfReaderScreen(
 
     /** Bringing the page closer, and moving it, are one act: both happen inside his own edges. */
     fun bring(factor: Float, by: Offset) {
-        // The column may be brought below the page's own width, so as many pages as fit stand on
-        // the screen at once; a page on its own never shrinks past its own size.
-        val floor = if (scrolling) PdfPlacement.MIN_COLUMN else 1f
+        // Shrinking is his to do as far as he takes it, down to a floor far below the page's own
+        // size; the page stays whole and in the middle of the window because of how it is drawn,
+        // not because the gesture is stopped.
+        val floor = PdfPlacement.MIN_COLUMN
         val target = PdfPlacement.zoomedTo(zoom, factor, floor)
-        if (!scrolling && target <= PdfPlacement.OWN_SIZE) {
-            // Back at its own size there is nothing to hold, so the lock lets go by itself.
-            zoom = 1f
-            lockX = false
-            heldX = 0f
-            pan = Offset.Zero
-            return
-        }
-        // A column narrower than the screen has nothing to move sideways, so the lock lets go.
-        if (scrolling && target <= PdfPlacement.OWN_SIZE && lockX) {
+        // At or below its own size there is nothing to hold, so the lock lets go by itself.
+        if (target <= PdfPlacement.OWN_SIZE && lockX) {
             lockX = false
             heldX = 0f
         }
@@ -1131,13 +1126,20 @@ fun PdfReaderScreen(
                         scaleX = zoom,
                         scaleY = zoom,
                         translationX = pan.x,
-                        transformOrigin = TransformOrigin(0.5f, 0f),
+                        // Brought closer, it grows from the top so the line he was reading stays
+                        // where his eye left it; shrunk, it closes on the middle of the window and
+                        // leaves the same space above and below, instead of sliding up to the top
+                        // and leaving the rest of the screen empty under it.
+                        transformOrigin = TransformOrigin(0.5f, if (zoom < 1f) 0.5f else 0f),
                     ),
             ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
+                    // A document shorter than the screen sits in the middle of it, not against the
+                    // top with the rest of the window empty below; a longer one scrolls as before.
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     items(count = pages) { index ->
                         ScrolledPage(
@@ -1724,9 +1726,17 @@ private fun ScrolledPage(
  */
 @Composable
 private fun pictureFor(key: Any?, produce: suspend () -> PagePicture?): PagePicture? {
-    var picture by remember(key) { mutableStateOf<PagePicture?>(null) }
-    LaunchedEffect(key) { picture = produce() }
-    return picture
+    // The picture he already has stays up while the next one is made. It used to be remembered
+    // against the key, so a new key began at nothing: at every step of a pinch the sharp slice was
+    // dropped for as long as its replacement took to render, and the blurred sheet showed through
+    // between the two. One picture, replaced only when its successor has actually arrived.
+    val held = remember { mutableStateOf<PagePicture?>(null) }
+    val request = rememberUpdatedState(produce)
+    LaunchedEffect(key) {
+        val next = request.value()
+        if (next != null) held.value = next
+    }
+    return held.value
 }
 
 /**
