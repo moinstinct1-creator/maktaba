@@ -483,6 +483,11 @@ fun PdfReaderScreen(
     }
 
     /** Every stroke he has selected, wherever it sits on the page. */
+    /** One callback for the page surface, remembered so a tool change never hands it a new one. */
+    val textEdited = remember {
+        { id: Long, typed: String -> changeText(id) { it.copy(text = typed) } }
+    }
+
     fun selectedStrokes(): List<InkStroke> =
         layersOf(page).flatMap { it.strokes }.filter { it.id in selection }
 
@@ -851,7 +856,7 @@ fun PdfReaderScreen(
                             width = viewWidth,
                             paper = ground,
                             filter = filter,
-                            layers = layersOf(index),
+                            marks = Marks(layersOf(index)),
                             draw = { draw(index, viewWidth) },
                         )
                     }
@@ -860,88 +865,28 @@ fun PdfReaderScreen(
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (shown != null && fitted.x > 0f) {
-                    // The page and his marks are one surface: they are brought closer, moved and
-                    // turned together, so a mark can never drift away from the line it was drawn on.
-                    Box(
-                        Modifier
-                            .size(
-                                with(LocalDensity.current) { fitted.x.toDp() },
-                                with(LocalDensity.current) { fitted.y.toDp() },
-                            )
-                            .graphicsLayer(
-                                scaleX = zoom,
-                                scaleY = zoom,
-                                translationX = pan.x,
-                                translationY = pan.y,
-                            ),
-                    ) {
-                        Image(
-                            bitmap = shown.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.FillBounds,
-                            colorFilter = filter,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        Canvas(Modifier.fillMaxSize()) {
-                            layersOf(page).forEach { layer ->
-                                if (layer.visible) {
-                                    layer.strokes.forEach { drawInkStroke(it, size.width, size.height) }
-                                }
-                            }
-                            live?.let { drawInkStroke(it, size.width, size.height) }
-                            marquee?.let { box ->
-                                val x0 = box[0] * size.width
-                                val y0 = box[1] * size.height
-                                val x1 = box[2] * size.width
-                                val y1 = box[3] * size.height
-                                drawRect(
-                                    color = Color(0x33C0633C),
-                                    topLeft = Offset(x0, y0),
-                                    size = androidx.compose.ui.geometry.Size(x1 - x0, y1 - y0),
-                                )
-                                drawRect(
-                                    color = Color(0xFFC0633C),
-                                    topLeft = Offset(x0, y0),
-                                    size = androidx.compose.ui.geometry.Size(x1 - x0, y1 - y0),
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f),
-                                )
-                            }
-                            selectionBox?.let { box ->
-                                val x0 = box[0] * size.width
-                                val y0 = box[1] * size.height
-                                val x1 = box[2] * size.width
-                                val y1 = box[3] * size.height
-                                drawRect(
-                                    color = Color(0xFFC0633C),
-                                    topLeft = Offset(x0, y0),
-                                    size = androidx.compose.ui.geometry.Size(x1 - x0, y1 - y0),
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f),
-                                )
-                            }
-                            val now = laserNow
-                            laser.forEach { (at, stroke) ->
-                                val life = 1f - (now - at) / 1400f
-                                if (life > 0f) {
-                                    val faded = (stroke.colour and 0x00FFFFFF) or
-                                        ((life.coerceIn(0f, 1f) * 255).toInt() shl 24)
-                                    drawInkStroke(stroke.copy(colour = faded), size.width, size.height)
-                                }
-                            }
-                        }
-                        layersOf(page).forEach { layer ->
-                            if (layer.visible) {
-                                layer.texts.forEach { box ->
-                                    TextOnPage(
-                                        box = box,
-                                        pageWidth = fitted.x,
-                                        pageHeight = fitted.y,
-                                        open = box.id == openText,
-                                        onText = { typed -> changeText(box.id) { it.copy(text = typed) } },
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    // The page is handed everything it draws from as one value, so a change of pen
+                    // or of tool leaves it untouched instead of rebuilding it and redrawing every
+                    // stroke he has made.
+                    PageSurface(
+                        state = PageSurfaceState(
+                            bitmap = shown,
+                            filter = filter,
+                            zoom = zoom,
+                            panX = pan.x,
+                            panY = pan.y,
+                            fittedX = fitted.x,
+                            fittedY = fitted.y,
+                            layers = layersOf(page),
+                            live = live,
+                            marquee = marquee,
+                            selection = selectionBox,
+                            laser = laser,
+                            laserNow = laserNow,
+                            openText = openText,
+                        ),
+                        onText = textEdited,
+                    )
                 } else {
                     Text("يُصوَّر…", color = Soft, fontSize = 13.sp)
                 }
@@ -1293,52 +1238,6 @@ fun PdfReaderScreen(
     }
 }
 
-/** A box of typed words, sitting on the page at the place he put it and moving with it. */
-@Composable
-private fun TextOnPage(
-    box: InkText,
-    pageWidth: Float,
-    pageHeight: Float,
-    open: Boolean,
-    onText: (String) -> Unit,
-) {
-    if (pageWidth <= 0f || pageHeight <= 0f) return
-    val density = LocalDensity.current
-    val style = androidx.compose.ui.text.TextStyle(
-        color = Color(box.colour),
-        fontSize = with(density) { (box.size * pageHeight).toSp() },
-        fontWeight = if (box.bold) FontWeight.Bold else FontWeight.Normal,
-        fontStyle = if (box.italic) FontStyle.Italic else FontStyle.Normal,
-        textDecoration = if (box.underline) TextDecoration.Underline else null,
-        textAlign = when (box.align) {
-            1 -> androidx.compose.ui.text.style.TextAlign.Center
-            2 -> androidx.compose.ui.text.style.TextAlign.End
-            else -> androidx.compose.ui.text.style.TextAlign.Start
-        },
-    )
-    val x = with(density) { (box.x * pageWidth).toDp() }
-    val y = with(density) { (box.y * pageHeight).toDp() }
-    val wide = with(density) { (pageWidth * 0.86f).toDp() }
-    val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(open) {
-        if (open) runCatching { focus.requestFocus() }
-    }
-    if (open) {
-        androidx.compose.foundation.text.BasicTextField(
-            value = box.text,
-            onValueChange = onText,
-            textStyle = style,
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(box.colour)),
-            modifier = Modifier
-                .offset(x = x, y = y)
-                .width(wide)
-                .focusRequester(focus),
-        )
-    } else if (box.text.isNotEmpty()) {
-        Text(box.text, style = style, modifier = Modifier.offset(x = x, y = y).width(wide))
-    }
-}
-
 /** The layer a page starts with, so the first stroke has somewhere to go. */
 private const val FIRST_LAYER = "layer-1"
 
@@ -1349,7 +1248,7 @@ private fun ScrolledPage(
     width: Int,
     paper: Color,
     filter: androidx.compose.ui.graphics.ColorFilter?,
-    layers: List<InkLayer>,
+    marks: Marks,
     draw: suspend () -> Bitmap?,
 ) {
     var image by remember(index, width) { mutableStateOf<Bitmap?>(null) }
@@ -1369,13 +1268,13 @@ private fun ScrolledPage(
                 modifier = Modifier.fillMaxWidth(),
             )
             Canvas(Modifier.fillMaxSize()) {
-                layers.forEach { layer ->
+                marks.layers.forEach { layer ->
                     if (layer.visible) {
                         layer.strokes.forEach { drawInkStroke(it, size.width, size.height) }
                     }
                 }
             }
-            layers.forEach { layer ->
+            marks.layers.forEach { layer ->
                 if (layer.visible) {
                     layer.texts.forEach { box ->
                         TextOnPage(
