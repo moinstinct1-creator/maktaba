@@ -73,6 +73,7 @@ fun BookMenuHost(
     var detail by remember(book.id) { mutableStateOf(book) }
     var askingDelete by remember(book.id) { mutableStateOf(false) }
     var converting by remember(book.id) { mutableStateOf(false) }
+    var message by remember(book.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(book.id, mode) {
         if (mode == DETAILS) detail = library.refreshDetails(book.id) ?: book
@@ -149,12 +150,27 @@ fun BookMenuHost(
                         // none, so the row is not there at all.
                         when (current.format.uppercase()) {
                             "PDF", "UNSUPPORTED" -> Unit
-                            "DOCX" -> MenuRow("تحويل إلى EPUB", Icons.Outlined.Description) {
-                                converting = true
+                            "DOCX" -> {
+                                MenuRow("تحويل إلى EPUB", Icons.Outlined.Description) {
+                                    converting = true
+                                }
+                                MenuRow("تحويل إلى PDF", Icons.Outlined.PictureAsPdf) {
+                                    message = "يحوّل المستند إلى PDF…"
+                                    scope.launch {
+                                        message = library.docxToPdf(current).fold(
+                                            onSuccess = { "أُضيفت «${it.title}» إلى المكتبة، نسخةً في PDF." },
+                                            onFailure = { "تعذّر التحويل: ${it.message ?: "سبب غير معروف"}" },
+                                        )
+                                    }
+                                }
                             }
                             else -> MenuRow("تحويل الكتاب", Icons.Outlined.PictureAsPdf) {
                                 converting = true
                             }
+                        }
+                        message?.let {
+                            Spacer(Modifier.height(6.dp))
+                            Text(it, fontSize = 13.sp, color = Soft)
                         }
                         Spacer(Modifier.height(4.dp))
                         HorizontalDivider(color = Border)

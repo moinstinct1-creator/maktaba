@@ -507,6 +507,63 @@ class Library(private val context: Context) {
     fun isDeviceFolder(folder: Folder): Boolean = folder.uri == DEVICE_FOLDER_URI
 
     /**
+     * «تحويل إلى PDF»: the Word document he has becomes a PDF that sits in the library as a book of
+     * its own, laid out again at A4 in the face he reads in. His own file is never touched, and the
+     * copy keeps his title, his author and his description.
+     */
+    suspend fun docxToPdf(
+        book: Book,
+        look: app.maktaba.reader.convert.PdfLook = app.maktaba.reader.convert.PdfLook(page = "a4"),
+        onProgress: (Float) -> Unit = {},
+    ): Result<Book> = withContext(Dispatchers.IO) {
+        runCatching {
+            val source = originalBytes(book) ?: error("تعذّر قراءة ملف المستند من مكانه.")
+            val outcome = app.maktaba.reader.convert.DocxToPdf
+                .convert(context, source, book.title, look, onProgress)
+                .getOrThrow()
+            val id = UUID.randomUUID().toString()
+            val fileName = "$id.pdf"
+            File(booksDir, fileName).writeBytes(outcome.bytes)
+            // What the conversion cost on his own phone, so a large document can be measured where
+            // it will actually be converted rather than guessed at.
+            android.util.Log.i(
+                "MaktabaConvert",
+                "docx to pdf: ${outcome.millis} ms, peak ${outcome.peakBytes / (1024 * 1024)} MB, " +
+                    "${outcome.bytes.size / 1024} KB",
+            )
+            val copy = Book(
+                id = id,
+                title = book.title,
+                author = book.author,
+                fileName = fileName,
+                coverFile = null,
+                addedAt = System.currentTimeMillis(),
+                lastOpenedAt = 0L,
+                cfi = null,
+                fraction = 0f,
+                page = 0,
+                totalPages = 0,
+                description = book.description,
+                originalName = book.originalName.ifBlank { book.title + ".pdf" },
+                format = "PDF",
+                inReading = false,
+            )
+            db.books().put(copy)
+            copy
+        }
+    }
+
+    /** The Word file itself, wherever it lives: kept beside the book, or in the folder he added. */
+    private fun originalBytes(book: Book): ByteArray? {
+        val kept = book.originalFile?.let { File(booksDir, it) }
+        if (kept != null && kept.isFile && kept.length() > 0L) return kept.readBytes()
+        val uri = book.sourceUri ?: return null
+        return runCatching {
+            context.contentResolver.openInputStream(Uri.parse(uri))?.use { it.readBytes() }
+        }.getOrNull()
+    }
+
+    /**
      * «البحث عن ملفات»: one pass over the folders he chose and, when he chooses it, the whole phone.
      * It says where it has reached while it runs and stops the moment he asks it to, so a card full
      * of books never leaves the screen sitting on a still picture.
