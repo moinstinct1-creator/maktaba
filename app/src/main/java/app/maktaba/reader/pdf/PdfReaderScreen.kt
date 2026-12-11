@@ -451,7 +451,6 @@ fun PdfReaderScreen(
     // gap under it. On light paper the line is a shade of ink, on dark paper a shade of light.
     val lightPaper = android.graphics.Color.luminance(paperPage) > 0.5f
     val sheetEdge = if (lightPaper) Color(0x33000000) else Color(0x40FFFFFF)
-    val sheetNumber = if (lightPaper) Color(0x99000000) else Color(0x99FFFFFF)
 
     val shown = if (!scrolling) bitmapFor(page, viewWidth, pages, ::draw, renderZoom) else null
     val fitted = remember(shown, viewWidth, viewHeight) {
@@ -1090,7 +1089,6 @@ fun PdfReaderScreen(
                             filter = filter,
                             marks = Marks(layersOf(index)),
                             edge = sheetEdge,
-                            number = sheetNumber,
                             sharp = renderZoom,
                             draw = { draw(index, viewWidth, renderZoom, COLUMN_PAGE_PIXELS) },
                         )
@@ -1597,7 +1595,6 @@ private fun ScrolledPage(
     filter: androidx.compose.ui.graphics.ColorFilter?,
     marks: Marks,
     edge: Color,
-    number: Color,
     sharp: Float,
     draw: suspend () -> Bitmap?,
 ) {
@@ -1606,9 +1603,10 @@ private fun ScrolledPage(
         if (width > 0) image = draw()
     }
     val shown = image
-    // The sheet is lifted off the ground with an edge and a shadow, and the gap under it carries
-    // its number, so the end of one page and the start of the next are told apart at a glance.
-    Column(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 5.dp)) {
+    // The sheet is lifted off the ground with an edge and a shadow, and the gap between two sheets
+    // stays narrow: he asked for the break to be seen, not for a band of empty screen, and the
+    // number a page carries is the document's own, not one of ours.
+    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -1655,19 +1653,7 @@ private fun ScrolledPage(
                 Box(Modifier.fillMaxWidth().height(360.dp))
             }
         }
-        Text(
-            arabicDigits(index + 1),
-            color = number,
-            fontSize = 11.sp,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
-        )
     }
-}
-
-/** A number in the digits he reads. */
-private fun arabicDigits(value: Int): String {
-    val digits = "٠١٢٣٤٥٦٧٨٩"
-    return value.toString().map { digits[it - '0'] }.joinToString("")
 }
 
 /**
