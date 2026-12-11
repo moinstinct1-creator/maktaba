@@ -112,6 +112,36 @@ class ReaderPrefs(context: Context) {
         prefs.edit().putInt("customShift", customShift).apply()
     }
 
+    /**
+     * The sets of writing colours he has turned on, a bit for each set as his picture shows them.
+     * The first four are the ones he had ticked, so a fresh install offers the same row he saw.
+     */
+    var inkSets by mutableStateOf(prefs.getInt("inkSets", app.maktaba.reader.pdf.INK_SETS_DEFAULT))
+
+    /** The colours he made himself, newest first, kept on the phone between one page and the next. */
+    var inkCustom by mutableStateOf(storedInkCustom())
+
+    fun chooseInkSets(mask: Int) {
+        inkSets = mask
+        prefs.edit().putInt("inkSets", mask).apply()
+    }
+
+    /** Keeps a colour he made, at the front of his own row, and never twice. */
+    fun keepInkColour(argb: Int) {
+        val next = (listOf(argb) + inkCustom.filter { it != argb }).take(INK_CUSTOM_LIMIT)
+        inkCustom = next
+        prefs.edit()
+            .putString("inkCustom", next.joinToString(",") { Integer.toHexString(it) })
+            .apply()
+    }
+
+    private fun storedInkCustom(): List<Int> {
+        val stored = prefs.getString("inkCustom", null) ?: return emptyList()
+        return stored.split(',')
+            .mapNotNull { runCatching { it.toLong(16).toInt() }.getOrNull() }
+            .take(INK_CUSTOM_LIMIT)
+    }
+
     fun chooseTheme(value: String) {
         theme = value
         prefs.edit().putString("theme", value).apply()
@@ -269,6 +299,9 @@ fun ReaderPrefs.readerTheme(): String = when (theme) {
 
 /** How far the strip can move a colour either way, in percent of lightness. */
 const val SHIFT_LIMIT = 30
+
+/** How many colours of his own he keeps at hand. */
+const val INK_CUSTOM_LIMIT = 12
 
 /** His colour with its lightness moved and its hue and saturation kept exactly as he picked them. */
 fun shiftedColour(argb: Int, percent: Int): Int {

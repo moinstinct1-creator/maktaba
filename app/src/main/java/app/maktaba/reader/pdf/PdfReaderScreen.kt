@@ -190,6 +190,10 @@ fun PdfReaderScreen(
     // The second layer of the bar, where the current tool's settings live: open when he asks for
     // them, and out of the way the moment he starts marking the page.
     var panelOpen by remember { mutableStateOf(true) }
+    // The colours he is offered: the sets he turned on, then the ones he made himself.
+    val offeredColours = remember(prefs.inkSets) { inkColoursFor(prefs.inkSets) }
+    // The eyedropper, waiting for him to touch the page.
+    var dropping by remember { mutableStateOf(false) }
     var openText by remember { mutableStateOf<Long?>(null) }
     var laser by remember { mutableStateOf<List<Pair<Long, InkStroke>>>(emptyList()) }
     var laserNow by remember { mutableStateOf(0L) }
@@ -544,6 +548,35 @@ fun PdfReaderScreen(
         )
     }
 
+    /** The colour he chose, wherever it came from: a swatch, his own picker, or the page itself. */
+    fun useColour(picked: Int) {
+        inkColour = picked
+        if (tool == EditTool.Select) {
+            restyleSelection(colour = picked)
+        } else {
+            openText?.let { id -> changeText(id) { it.copy(colour = picked) } }
+        }
+    }
+
+    /**
+     * «قطارة»: the colour the page carries under his finger, taken as it is. The page is read at its
+     * own colours, before any paper colour the app lays over it, so what goes into his file is
+     * exactly what he touched and the mark on the page is drawn in that same value.
+     */
+    fun takeColourFromPage(at: Offset) {
+        val spot = onPage(at) ?: return
+        val width = maxOf(viewWidth, 720)
+        scope.launch {
+            val image = draw(page, width) ?: return@launch
+            val x = (spot.x * image.width).toInt().coerceIn(0, image.width - 1)
+            val y = (spot.y * image.height).toInt().coerceIn(0, image.height - 1)
+            val picked = colourAt(image, x, y)
+            image.recycle()
+            useColour(picked)
+            dropping = false
+        }
+    }
+
     fun moveSelection(dx: Float, dy: Float) {
         if (selection.isEmpty()) return
         withLayers(
@@ -750,7 +783,7 @@ fun PdfReaderScreen(
                                 taken = true
                             } else if (editing && tool == EditTool.Text) {
                                 // A tap with the text tool opens a box; nothing is drawn.
-                            } else if (editing) {
+                            } else if (editing && !dropping) {
                                 // A finger on the page writes; two fingers still bring it closer.
                                 when (tool) {
                                     EditTool.Eraser -> eraseAt(change.position)
@@ -814,7 +847,12 @@ fun PdfReaderScreen(
                         grabbingStroke = null
                     }
                     if (editing) {
-                        if (tool == EditTool.Text) {
+                        if (dropping) {
+                            if (!pinching && travelled.getDistance() < viewConfiguration.touchSlop) {
+                                takeColourFromPage(down.position)
+                            }
+                            taken = true
+                        } else if (tool == EditTool.Text) {
                             if (!pinching && travelled.getDistance() < viewConfiguration.touchSlop) {
                                 placeText(down.position)
                             }
@@ -1009,13 +1047,16 @@ fun PdfReaderScreen(
                         onNib = { nib = it },
                         colour = inkColour,
                         onColour = { picked ->
-                            inkColour = picked
-                            if (tool == EditTool.Select) {
-                                restyleSelection(colour = picked)
-                            } else {
-                                openText?.let { id -> changeText(id) { it.copy(colour = picked) } }
-                            }
+                            dropping = false
+                            useColour(picked)
                         },
+                        palette = offeredColours,
+                        kept = prefs.inkCustom,
+                        onKeep = { prefs.keepInkColour(it) },
+                        setsMask = prefs.inkSets,
+                        onSets = { prefs.chooseInkSets(it) },
+                        dropping = dropping,
+                        onEyedropper = { dropping = !dropping },
                         size = inkSize,
                         onSize = { value ->
                             inkSize = value

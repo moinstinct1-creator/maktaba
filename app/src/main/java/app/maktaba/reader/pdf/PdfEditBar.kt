@@ -23,6 +23,9 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Delete
@@ -39,6 +42,22 @@ import androidx.compose.material.icons.filled.FormatIndentIncrease
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.AutoFixNormal
@@ -144,8 +163,20 @@ fun PdfEditBar(
     /** Whether the second layer, where the current tool's settings live, is open. */
     panelOpen: Boolean = true,
     onPanel: (Boolean) -> Unit = {},
+    /** The colours the sets he turned on offer, then the ones he made himself. */
+    palette: List<Int> = INK_COLOURS,
+    kept: List<Int> = emptyList(),
+    /** Keeps a colour he made, so it is there the next time he opens the bar. */
+    onKeep: (Int) -> Unit = {},
+    /** Which sets of colours he has turned on, a bit for each. */
+    setsMask: Int = INK_SETS_DEFAULT,
+    onSets: (Int) -> Unit = {},
+    /** The eyedropper is waiting for a touch on the page. */
+    dropping: Boolean = false,
+    onEyedropper: () -> Unit = {},
 ) {
     var pickingColour by remember { mutableStateOf(false) }
+    var pickingSets by remember { mutableStateOf(false) }
     var pickingFace by remember { mutableStateOf(false) }
     // The name of the control he is holding, for as long as he holds it.
     var hint by remember { mutableStateOf<String?>(null) }
@@ -217,11 +248,31 @@ fun PdfEditBar(
                     }
                 }
                 SizeRow(size, onSize)
-                ColourRow(colour, onColour) { pickingColour = true }
+                ColourRow(
+                        colour = colour,
+                        palette = palette,
+                        kept = kept,
+                        dropping = dropping,
+                        onColour = onColour,
+                        onEyedropper = onEyedropper,
+                        onNew = { pickingColour = true },
+                        onSets = { pickingSets = true },
+                        onHint = { hint = it },
+                    )
             }
             EditTool.Laser -> {
                 SizeRow(size, onSize)
-                ColourRow(colour, onColour) { pickingColour = true }
+                ColourRow(
+                        colour = colour,
+                        palette = palette,
+                        kept = kept,
+                        dropping = dropping,
+                        onColour = onColour,
+                        onEyedropper = onEyedropper,
+                        onNew = { pickingColour = true },
+                        onSets = { pickingSets = true },
+                        onHint = { hint = it },
+                    )
             }
             EditTool.Select -> {
                 if (hasSelection) {
@@ -251,7 +302,17 @@ fun PdfEditBar(
                         Text("اسحب ما حدّدته لتحريكه", fontSize = 11.sp, color = Soft)
                     }
                     SizeRow(size, onSize)
-                    ColourRow(colour, onColour) { pickingColour = true }
+                    ColourRow(
+                        colour = colour,
+                        palette = palette,
+                        kept = kept,
+                        dropping = dropping,
+                        onColour = onColour,
+                        onEyedropper = onEyedropper,
+                        onNew = { pickingColour = true },
+                        onSets = { pickingSets = true },
+                        onHint = { hint = it },
+                    )
                 } else {
                     Text(
                         "اسحب بإصبعك حول ما تريد تحديده من كتابتك",
@@ -264,12 +325,32 @@ fun PdfEditBar(
             EditTool.Pen -> {
                 NibRow(nib, onNib)
                 SizeRow(size, onSize)
-                ColourRow(colour, onColour) { pickingColour = true }
+                ColourRow(
+                        colour = colour,
+                        palette = palette,
+                        kept = kept,
+                        dropping = dropping,
+                        onColour = onColour,
+                        onEyedropper = onEyedropper,
+                        onNew = { pickingColour = true },
+                        onSets = { pickingSets = true },
+                        onHint = { hint = it },
+                    )
                 SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
             }
             EditTool.Highlighter -> {
                 SizeRow(size, onSize)
-                ColourRow(colour, onColour) { pickingColour = true }
+                ColourRow(
+                        colour = colour,
+                        palette = palette,
+                        kept = kept,
+                        dropping = dropping,
+                        onColour = onColour,
+                        onEyedropper = onEyedropper,
+                        onNew = { pickingColour = true },
+                        onSets = { pickingSets = true },
+                        onHint = { hint = it },
+                    )
                 SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
             }
             EditTool.Eraser -> {
@@ -302,7 +383,23 @@ fun PdfEditBar(
     }
 
     if (pickingColour) {
-        ColourDialog(colour, onPick = { onColour(it) }, onClose = { pickingColour = false })
+        InkColourDialog(
+            initial = colour,
+            kept = kept,
+            onKeep = onKeep,
+            onPick = { onColour(it) },
+            onClose = { pickingColour = false },
+        )
+    }
+    if (pickingSets) {
+        ColourSetsDialog(
+            initial = setsMask,
+            onApply = {
+                onSets(it)
+                pickingSets = false
+            },
+            onClose = { pickingSets = false },
+        )
     }
 }
 
@@ -481,6 +578,8 @@ private fun MarkButton(
     name: String,
     enabled: Boolean,
     onHint: (String) -> Unit,
+    /** Lit while it is waiting for something from him, as the eyedropper waits for a touch. */
+    lit: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
@@ -496,7 +595,11 @@ private fun MarkButton(
         Icon(
             icon,
             contentDescription = name,
-            tint = if (enabled) Charcoal else Soft,
+            tint = when {
+                !enabled -> Soft
+                lit -> Accent
+                else -> Charcoal
+            },
             modifier = Modifier.size(21.dp),
         )
     }
@@ -575,46 +678,73 @@ private fun SizeRow(size: Float, onSize: (Float) -> Unit) {
     }
 }
 
+/** One swatch of ink, as a circle: the one in his hand is larger and carries a tick. */
 @Composable
-private fun ColourRow(colour: Int, onColour: (Int) -> Unit, onCustom: () -> Unit) {
+private fun Swatch(value: Int, active: Boolean, size: Dp, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(if (active) size + 5.dp else size)
+            .background(Color(value), CircleShape)
+            .border(
+                if (active) 2.dp else 1.dp,
+                if (active) Charcoal else Soft.copy(alpha = 0.45f),
+                CircleShape,
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (active) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                tint = if (isLightInk(value)) Charcoal else Cream,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+    }
+}
+
+/** Whether a colour is pale enough that a tick on it has to be dark. */
+internal fun isLightInk(argb: Int): Boolean {
+    val r = ((argb shr 16) and 0xFF) / 255f
+    val g = ((argb shr 8) and 0xFF) / 255f
+    val b = (argb and 0xFF) / 255f
+    return 0.299f * r + 0.587f * g + 0.114f * b > 0.62f
+}
+
+/**
+ * The colours, in one line: the eyedropper, a colour of his own making, the sets, and then the
+ * swatches themselves — the sets he turned on in his picture's order, then what he made himself.
+ * The line drags, so a long set never pushes the bar wider than the page.
+ */
+@Composable
+private fun ColourRow(
+    colour: Int,
+    palette: List<Int>,
+    kept: List<Int>,
+    dropping: Boolean,
+    onColour: (Int) -> Unit,
+    onEyedropper: () -> Unit,
+    onNew: () -> Unit,
+    onSets: () -> Unit,
+    onHint: (String) -> Unit,
+) {
+    val offered = (listOf(colour) + palette + kept).distinct()
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        INK_COLOURS.forEach { value ->
-            val active = value == colour
-            Box(
-                Modifier
-                    .size(if (active) 26.dp else 22.dp)
-                    .background(Color(value), CircleShape)
-                    .border(
-                        if (active) 2.dp else 1.dp,
-                        if (active) Charcoal else Soft.copy(alpha = 0.5f),
-                        CircleShape,
-                    )
-                    .clickable { onColour(value) },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (active) {
-                    Icon(
-                        Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = if (value == 0xFF1C1B18.toInt()) Cream else Color.White,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
+        MarkButton(Icons.Filled.Colorize, "قطارة", true, onHint, lit = dropping) { onEyedropper() }
+        MarkButton(Icons.Filled.Palette, "لون جديد", true, onHint) { onNew() }
+        MarkButton(Icons.Filled.GridView, "مجموعات الألوان", true, onHint) { onSets() }
+        Box(Modifier.width(1.dp).height(22.dp).background(Soft.copy(alpha = 0.35f)))
+        offered.forEach { value ->
+            Swatch(value, value == colour, 23.dp) { onColour(value) }
         }
-        Box(
-            Modifier
-                .size(22.dp)
-                .background(Color(colour), CircleShape)
-                .border(1.dp, Accent, CircleShape)
-                .clickable(onClick = onCustom),
-        )
     }
 }
 
@@ -641,42 +771,180 @@ private fun SwitchRow(title: String, note: String, checked: Boolean, onChange: (
     }
 }
 
-/** «لوني»: a hue and a brightness, and the colour he lands on is his. */
+/**
+ * «لون جديد»: a ring of hues to turn round, a field inside it to move in for how pure the colour is
+ * and how bright, and a place to keep what he makes. Two bars cannot do this: a colour is three
+ * things at once, and a bar moves one of them blind to the other two.
+ */
 @Composable
-fun ColourDialog(initial: Int, onPick: (Int) -> Unit, onClose: () -> Unit) {
+fun InkColourDialog(
+    initial: Int,
+    kept: List<Int>,
+    onKeep: (Int) -> Unit,
+    onPick: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
     val start = remember(initial) { toHsv(initial) }
     var hue by remember { mutableStateOf(start[0]) }
-    var brightness by remember { mutableStateOf(start[2]) }
-    val shown = fromHsv(hue, 0.85f, brightness)
+    var saturation by remember { mutableStateOf(start[1]) }
+    var brightness by remember { mutableStateOf(if (start[2] <= 0.02f) 1f else start[2]) }
+    val shown = fromHsv(hue, saturation, brightness)
+    val ring = remember { (0..360 step 12).map { Color(fromHsv(it.toFloat(), 1f, 1f)) } }
+
     Dialog(onDismissRequest = onClose) {
-        Surface(shape = RoundedCornerShape(18.dp), color = CreamDeep) {
-            Column(Modifier.padding(16.dp)) {
-                Text("لونٌ من عندك", fontSize = 17.sp, color = Charcoal)
+        Surface(shape = RoundedCornerShape(20.dp), color = CreamDeep) {
+            Column(Modifier.width(310.dp).padding(16.dp)) {
+                Text(
+                    "لونٌ من عندك",
+                    fontSize = 16.sp,
+                    color = Charcoal,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
                 Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth().height(232.dp), contentAlignment = Alignment.Center) {
+                    // The ring: the hue, all of it, and nothing else.
+                    Canvas(
+                        Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                fun turn(at: Offset) {
+                                    val centre = Offset(size.width / 2f, size.height / 2f)
+                                    val degrees = Math.toDegrees(
+                                        atan2(at.y - centre.y, at.x - centre.x).toDouble(),
+                                    ).toFloat()
+                                    hue = ((degrees % 360f) + 360f) % 360f
+                                }
+                                detectDragGestures(
+                                    onDragStart = { turn(it) },
+                                    onDrag = { change, _ ->
+                                        turn(change.position)
+                                        change.consume()
+                                    },
+                                )
+                            }
+                            .pointerInput(Unit) {
+                                fun turn(at: Offset) {
+                                    val centre = Offset(size.width / 2f, size.height / 2f)
+                                    val degrees = Math.toDegrees(
+                                        atan2(at.y - centre.y, at.x - centre.x).toDouble(),
+                                    ).toFloat()
+                                    hue = ((degrees % 360f) + 360f) % 360f
+                                }
+                                detectTapGestures(onPress = { turn(it) })
+                            },
+                    ) {
+                        val band = 20.dp.toPx()
+                        val radius = (size.minDimension - band) / 2f
+                        drawCircle(
+                            brush = Brush.sweepGradient(ring),
+                            radius = radius,
+                            center = center,
+                            style = Stroke(band),
+                        )
+                        val angle = Math.toRadians(hue.toDouble())
+                        val knob = Offset(
+                            center.x + radius * cos(angle).toFloat(),
+                            center.y + radius * sin(angle).toFloat(),
+                        )
+                        drawCircle(Cream, radius = band / 2f, center = knob, style = Stroke(2.dp.toPx()))
+                    }
+                    // The field: how pure the colour is across, how bright it is up and down.
+                    Canvas(
+                        Modifier
+                            .size(150.dp)
+                            .pointerInput(hue) {
+                                fun moveTo(at: Offset) {
+                                    saturation = (at.x / size.width).coerceIn(0f, 1f)
+                                    brightness = (1f - at.y / size.height).coerceIn(0f, 1f)
+                                }
+                                detectDragGestures(
+                                    onDragStart = { moveTo(it) },
+                                    onDrag = { change, _ ->
+                                        moveTo(change.position)
+                                        change.consume()
+                                    },
+                                )
+                            }
+                            .pointerInput(hue) {
+                                fun moveTo(at: Offset) {
+                                    saturation = (at.x / size.width).coerceIn(0f, 1f)
+                                    brightness = (1f - at.y / size.height).coerceIn(0f, 1f)
+                                }
+                                detectTapGestures(onPress = { moveTo(it) })
+                            },
+                    ) {
+                        drawRect(Color(fromHsv(hue, 1f, 1f)))
+                        drawRect(Brush.horizontalGradient(listOf(Color.White, Color.Transparent)))
+                        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
+                        val knob = Offset(saturation * size.width, (1f - brightness) * size.height)
+                        drawCircle(Color.White, radius = 6.dp.toPx(), center = knob, style = Stroke(2.dp.toPx()))
+                        drawCircle(
+                            Color.Black.copy(alpha = 0.45f),
+                            radius = 7.5.dp.toPx(),
+                            center = knob,
+                            style = Stroke(1.dp.toPx()),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier
-                            .size(44.dp)
+                            .size(40.dp)
                             .background(Color(shown), CircleShape)
                             .border(1.dp, Soft, CircleShape),
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Text("اللون", fontSize = 13.sp, color = Soft)
+                    Spacer(Modifier.width(10.dp))
+                    Text("اللون", fontSize = 13.sp, color = Soft, modifier = Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .clickable {
+                                onKeep(shown)
+                                onPick(shown)
+                            }
+                            .background(Accent, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text("احفظه", fontSize = 13.sp, color = Cream)
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
-                Text("الدرجة", fontSize = 12.sp, color = Soft)
-                Slider(value = hue, onValueChange = { hue = it }, valueRange = 0f..360f, colors = maktabaSliderColors())
-                Text("السطوع", fontSize = 12.sp, color = Soft)
-                Slider(value = brightness, onValueChange = { brightness = it }, colors = maktabaSliderColors())
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (kept.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("ما حفظته", fontSize = 12.sp, color = Soft)
+                    Spacer(Modifier.height(5.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        kept.forEach { value ->
+                            Swatch(value, value == shown, 23.dp) {
+                                val there = toHsv(value)
+                                hue = there[0]
+                                saturation = there[1]
+                                brightness = there[2]
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         "إلغاء",
                         fontSize = 15.sp,
                         color = Soft,
-                        modifier = Modifier.clickable(onClick = onClose).padding(8.dp),
+                        modifier = Modifier.clickable(onClick = onClose).padding(horizontal = 22.dp, vertical = 8.dp),
                     )
+                    Box(Modifier.width(1.dp).height(18.dp).background(Soft.copy(alpha = 0.35f)))
                     Text(
-                        "اختيار",
+                        "تمّ",
                         fontSize = 15.sp,
                         color = Accent,
                         modifier = Modifier
@@ -684,7 +952,109 @@ fun ColourDialog(initial: Int, onPick: (Int) -> Unit, onClose: () -> Unit) {
                                 onPick(shown)
                                 onClose()
                             }
-                            .padding(8.dp),
+                            .padding(horizontal = 22.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * «مجموعات الألوان»: his seven sets as he sent them, each with a tick to turn it on or off. The
+ * swatches run the way his picture has them — left to right, the hollow ring first in the first row
+ * — and the tick sits at the end of the row, as it does there.
+ */
+@Composable
+fun ColourSetsDialog(initial: Int, onApply: (Int) -> Unit, onClose: () -> Unit) {
+    var mask by remember { mutableStateOf(initial) }
+    Dialog(onDismissRequest = onClose) {
+        Surface(shape = RoundedCornerShape(20.dp), color = CreamDeep) {
+            Column(Modifier.width(330.dp).padding(horizontal = 14.dp, vertical = 14.dp)) {
+                Text(
+                    "تحديد مجموعة الألوان لإظهارها",
+                    fontSize = 15.sp,
+                    color = Charcoal,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(10.dp))
+                INK_SETS.forEachIndexed { index, row ->
+                    val on = mask and (1 shl index) != 0
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { mask = mask xor (1 shl index) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // The tick sits at the end of the row, where his picture has it, and the
+                        // swatches keep the order his picture shows them in.
+                        Box(
+                            Modifier
+                                .size(26.dp)
+                                .background(
+                                    if (on) Color(0xFF2E6BFF) else Color.Transparent,
+                                    CircleShape,
+                                )
+                                .border(1.5.dp, if (on) Color(0xFF2E6BFF) else Soft.copy(alpha = 0.7f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (on) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "مجموعة مُظهَرة",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                row.forEach { value ->
+                                    if (value == 0) {
+                                        Box(
+                                            Modifier
+                                                .size(24.dp)
+                                                .border(1.5.dp, Soft.copy(alpha = 0.7f), CircleShape),
+                                        )
+                                    } else {
+                                        Box(
+                                            Modifier
+                                                .size(24.dp)
+                                                .background(Color(value), CircleShape),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Soft.copy(alpha = 0.35f)))
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "إلغاء",
+                        fontSize = 15.sp,
+                        color = Soft,
+                        modifier = Modifier.clickable(onClick = onClose).padding(horizontal = 26.dp, vertical = 8.dp),
+                    )
+                    Box(Modifier.width(1.dp).height(18.dp).background(Soft.copy(alpha = 0.35f)))
+                    Text(
+                        "تمّ",
+                        fontSize = 15.sp,
+                        color = Accent,
+                        modifier = Modifier
+                            .clickable { onApply(mask) }
+                            .padding(horizontal = 26.dp, vertical = 8.dp),
                     )
                 }
             }
