@@ -934,36 +934,6 @@ fun PdfReaderScreen(
             }
         }
 
-        // The lock stays over the page while the bars are hidden, so the size he pinned is still
-        // reachable without bringing the bar back.
-        if (!barsVisible && (lockX || PdfPlacement.holds(zoom))) {
-            Row(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp)
-                    .background(
-                        if (lockX) Terracotta else Cream.copy(alpha = 0.92f),
-                        RoundedCornerShape(20.dp),
-                    )
-                    .clickable { toggleLock() }
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    if (lockX) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                    contentDescription = if (lockX) "الموضع مثبَّت" else "تثبيت الموضع",
-                    tint = if (lockX) Cream else Charcoal,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.size(6.dp))
-                Text(
-                    if (lockX) "مثبَّت" else "تثبيت",
-                    fontSize = 12.sp,
-                    color = if (lockX) Cream else Charcoal,
-                )
-            }
-        }
-
         if (barsVisible || editing) {
             ReaderTopBar(
                 title = loaded.title,
