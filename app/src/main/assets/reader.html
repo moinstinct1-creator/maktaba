@@ -24,6 +24,13 @@
     width: 100%;
     height: 100%;
   }
+  /* The shell's own words are not text he means to select, but the book's are: the page turns
+     selection off, and everything inside the view turns it back on. Without this a long press
+     shows Android's toolbar and the page itself never sees a selection at all. */
+  foliate-view, foliate-view * {
+    -webkit-user-select: text;
+    user-select: text;
+  }
   /* A line of text that does not come from the book at all: it belongs to the
      page the reader itself lives in. If this one shows and the one inside the
      book does not, the book page is the problem, not the WebView. */

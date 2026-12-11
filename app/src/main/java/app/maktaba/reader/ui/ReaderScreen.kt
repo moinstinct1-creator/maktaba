@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -140,7 +141,11 @@ fun ReaderScreen(
                     displayZoomControls = false
                     mediaPlaybackRequiresUserGesture = true
                     textZoom = 100
+                    // The reader's own files come from the app's assets, and a WebView that keeps
+                    // an old copy of them can run last version's page inside this version's app.
+                    cacheMode = WebSettings.LOAD_NO_CACHE
                 }
+                web.clearCache(true)
                 // Algorithmic darkening rewrites the page's colours behind the
                 // app's back, and light text on a light background is exactly
                 // what it can produce. The reader draws its own themes.
@@ -239,7 +244,9 @@ fun ReaderScreen(
 
         AnimatedVisibility(
             visible = session.bars,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            // Clear of the system's own gesture strip: a swipe up from the bottom belongs to the
+            // phone, and the progress bar must not be what that swipe lands on.
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
         ) {
             BottomBar(session) { session.settingsOpen = true }
         }

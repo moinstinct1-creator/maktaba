@@ -28,6 +28,9 @@ const THEMES = {
     night: { bg: '#101010', fg: '#C7C7C7', link: '#8FB3D9', rule: '#333333' },
 }
 
+/** The build this script belongs to, so a stale copy in a WebView cannot pretend to be new. */
+const BUILD = '0.3.74'
+
 const state = {
     prefs: {
         theme: 'day',
@@ -309,6 +312,8 @@ const pollSelection = () => {
     if (text !== state.lastSelection) {
         state.lastSelection = text
         showSelectionBar(Boolean(text))
+        showDiagnostics(text)
+        post('log', 'mk-diag: ' + (text ? 'selection ' + text.length : 'none'))
         // The app is told first: its bar is what offers to keep the passage.
         post('selection', text, found ? JSON.stringify(found) : '', text ? state.place : '')
         for (const callback of state.selectionCallbacks) {
@@ -463,6 +468,33 @@ const selectionBar = () => {
     bar.append(mark, note)
     document.body.append(bar)
     return bar
+}
+
+/**
+ * One line at the head of the page, for this build only: it says which script is running and
+ * whether a selection has been seen. If it is missing, the WebView is running an older copy of
+ * this file; if it says «no selection» while words are selected, the page cannot see them.
+ */
+const showDiagnostics = text => {
+    let line = document.getElementById('mk-diag')
+    if (!line) {
+        const style = document.createElement('style')
+        style.textContent = `
+            #mk-diag {
+                position: fixed; top: 0; inset-inline: 0; margin: auto; width: fit-content;
+                padding: 2px 10px; z-index: 2147483001; pointer-events: none;
+                font: 500 11px/1.4 sans-serif; border-radius: 0 0 8px 8px; opacity: .85;
+            }
+        `
+        document.head.append(style)
+        line = document.createElement('div')
+        line.id = 'mk-diag'
+        document.body.append(line)
+    }
+    const theme = THEMES[state.prefs.theme] || THEMES.day
+    line.style.background = theme.fg
+    line.style.color = theme.bg
+    line.textContent = 'MK ' + BUILD + ' · ' + (text ? 'selected ' + text.length : 'no selection')
 }
 
 const showSelectionBar = visible => {
