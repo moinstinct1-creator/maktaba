@@ -143,6 +143,18 @@ fun ReadiumReaderScreen(
     val activity = context as? FragmentActivity
     val handle = remember(bookId) { ReadiumSession.handle(bookId) }
     val scope = rememberCoroutineScope()
+    // «وضع الشاشة الدائمة»: while the reader is open the screen stays awake, and it lets go the
+    // moment he leaves or turns the setting off.
+    DisposableEffect(prefs.keepAwake, activity) {
+        val window = activity?.window
+        if (prefs.keepAwake) {
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
     // The gesture strip along the bottom edge is there whether the system bars are shown or not,
     // so the chrome is kept clear of it by the inset the window still reports when they are hidden.
     // (safeDrawing falls to zero once the bars hide, which is what left the ruler on the edge.)
@@ -488,14 +500,18 @@ fun ReadiumReaderScreen(
         }
 
         if (handle.ready && handle.barsVisible) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
+            ) {
             ReaderTopBar(
                 title = handle.chapter.ifBlank { title },
                 onBack = onClose,
                 container = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
                 content = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
+                modifier = Modifier.fillMaxWidth(),
                 actions = {
                     IconButton(onClick = { notes.sheetOpen = true }) {
                         Icon(Icons.Filled.Edit, contentDescription = "الملاحظات")
@@ -514,6 +530,17 @@ fun ReadiumReaderScreen(
                     }
                 },
             )
+                // The progress he has read, drawn along the bar's own bottom edge: it lies on the
+                // bar, so it reads against the bar's colour whatever colour the page is.
+                ProgressRuler(
+                    fraction = handle.fraction,
+                    big = false,
+                    onSeek = { handle.goToFraction(it) },
+                    modifier = Modifier.fillMaxWidth().height(5.dp),
+                    line = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                    bead = MaterialTheme.colorScheme.primary,
+                )
+            }
 
             if (handle.autoFellBack && fallbackNote) {
                 Surface(
@@ -566,22 +593,7 @@ fun ReadiumReaderScreen(
             }
         }
 
-        // The progress ruler he asked for, now at the top: it hangs under the top bar and leaves
-        // with it, so the bottom of the screen is the page and nothing else. It is drawn over the
-        // page and never changes its size.
-        if (handle.ready && handle.barsVisible) {
-            ProgressRuler(
-                fraction = handle.fraction,
-                big = true,
-                onSeek = { handle.goToFraction(it) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                    .padding(top = RULER_TOP_GAP),
-            )
-        }
+
     }
 
     if (goToPageOpen) {
@@ -808,6 +820,25 @@ fun ReadiumReaderScreen(
                         Checkbox(
                             checked = prefs.fullscreen,
                             onCheckedChange = { prefs.chooseFullscreen(it) },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = Terracotta,
+                                uncheckedColor = Soft,
+                                checkmarkColor = Cream,
+                            ),
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "إبقاء الشاشة مضاءة",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Checkbox(
+                            checked = prefs.keepAwake,
+                            onCheckedChange = { prefs.chooseKeepAwake(it) },
                             colors = CheckboxDefaults.colors(
                                 checkedColor = Terracotta,
                                 uncheckedColor = Soft,

@@ -221,6 +221,14 @@ class ReaderPrefs(context: Context) {
      */
     var noteSets by mutableStateOf(prefs.getInt("noteSets", app.maktaba.reader.pdf.INK_SETS_DEFAULT))
 
+    /** «وضع الشاشة الدائمة»: while a book is open the screen does not go dark on its own. */
+    var keepAwake by mutableStateOf(prefs.getBoolean("keepAwake", false))
+
+    fun chooseKeepAwake(value: Boolean) {
+        keepAwake = value
+        prefs.edit().putBoolean("keepAwake", value).apply()
+    }
+
     fun chooseNoteSets(mask: Int) {
         noteSets = mask
         prefs.edit().putInt("noteSets", mask).apply()

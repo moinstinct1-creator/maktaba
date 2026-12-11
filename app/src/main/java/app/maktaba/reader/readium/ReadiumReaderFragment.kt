@@ -135,7 +135,7 @@ class ReadiumReaderFragment : Fragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
                     handle.readSelection()
-                    kotlinx.coroutines.delay(300)
+                    kotlinx.coroutines.delay(100)
                 }
             }
         }
