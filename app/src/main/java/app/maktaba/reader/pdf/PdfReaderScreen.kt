@@ -179,6 +179,11 @@ fun PdfReaderScreen(
     var openText by remember { mutableStateOf<Long?>(null) }
     var laser by remember { mutableStateOf<List<Pair<Long, InkStroke>>>(emptyList()) }
     var laserNow by remember { mutableStateOf(0L) }
+    var marquee by remember { mutableStateOf<FloatArray?>(null) }
+    var marqueeStart by remember { mutableStateOf<InkPoint?>(null) }
+    var grabbingStroke by remember { mutableStateOf<Pair<Offset, InkPoint>?>(null) }
+    var selection by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectionBox by remember { mutableStateOf<FloatArray?>(null) }
     var live by remember { mutableStateOf<InkStroke?>(null) }
     val undoStack = remember { androidx.compose.runtime.mutableStateListOf<Map<Int, List<InkLayer>>>() }
     val redoStack = remember { androidx.compose.runtime.mutableStateListOf<Map<Int, List<InkLayer>>>() }
@@ -428,6 +433,98 @@ fun PdfReaderScreen(
         )
     }
 
+    /** Every stroke he has selected, wherever it sits on the page. */
+    fun selectedStrokes(): List<InkStroke> =
+        layersOf(page).flatMap { it.strokes }.filter { it.id in selection }
+
+    /** What a rectangle caught: every stroke whose own bounds it touches. */
+    fun selectIn(box: FloatArray) {
+        val caught = layersOf(page).flatMap { it.strokes }.filter { it.inside(box) }
+        selection = caught.map { it.id }.toSet()
+        selectionBox = caught.takeIf { it.isNotEmpty() }?.let { strokes ->
+            floatArrayOf(
+                strokes.minOf { it.bounds()[0] },
+                strokes.minOf { it.bounds()[1] },
+                strokes.maxOf { it.bounds()[2] },
+                strokes.maxOf { it.bounds()[3] },
+            )
+        }
+    }
+
+    fun clearSelection() {
+        selection = emptySet()
+        selectionBox = null
+        marquee = null
+    }
+
+    /** Changing the colour or the thickness of what he selected, without redrawing it. */
+    fun restyleSelection(colour: Int? = null, width: Float? = null) {
+        if (selection.isEmpty()) return
+        keepUndo()
+        withLayers(
+            page,
+            layersOf(page).map { layer ->
+                layer.copy(
+                    strokes = layer.strokes.map { stroke ->
+                        if (stroke.id in selection) stroke.with(colour = colour ?: stroke.colour, width = width ?: stroke.width)
+                        else stroke
+                    },
+                )
+            },
+        )
+    }
+
+    fun moveSelection(dx: Float, dy: Float) {
+        if (selection.isEmpty()) return
+        withLayers(
+            page,
+            layersOf(page).map { layer ->
+                layer.copy(
+                    strokes = layer.strokes.map { stroke ->
+                        if (stroke.id in selection) {
+                            stroke.copy(points = stroke.points.map { InkPoint(it.x + dx, it.y + dy) })
+                        } else {
+                            stroke
+                        }
+                    },
+                )
+            },
+        )
+        selectionBox = selectionBox?.let { floatArrayOf(it[0] + dx, it[1] + dy, it[2] + dx, it[3] + dy) }
+    }
+
+    fun deleteSelection() {
+        if (selection.isEmpty()) return
+        keepUndo()
+        withLayers(
+            page,
+            layersOf(page).map { layer ->
+                layer.copy(strokes = layer.strokes.filterNot { it.id in selection })
+            },
+        )
+        clearSelection()
+    }
+
+    fun copySelection() {
+        val caught = selectedStrokes()
+        if (caught.isEmpty()) return
+        keepUndo()
+        val copies = caught.mapIndexed { i, stroke ->
+            stroke.copy(
+                id = System.currentTimeMillis() + i,
+                points = stroke.points.map { InkPoint(it.x + 0.02f, it.y + 0.02f) },
+            )
+        }
+        withLayers(
+            page,
+            layersOf(page).map { layer ->
+                if (layer.id == layerId) layer.copy(strokes = layer.strokes + copies) else layer
+            },
+        )
+        selection = copies.map { it.id }.toSet()
+        selectionBox = selectionBox?.let { floatArrayOf(it[0] + 0.02f, it[1] + 0.02f, it[2] + 0.02f, it[3] + 0.02f) }
+    }
+
     /** The thickness a stroke is drawn at, as a share of the page's width. */
     fun strokeWidth(): Float = 0.0015f + inkSize * 0.012f
 
@@ -523,6 +620,8 @@ fun PdfReaderScreen(
             .pointerInput(pages, rtl, scrolling) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    marqueeStart = onPage(down.position)
+                    grabbingStroke = null
                     var pinching = false
                     var travelled = Offset.Zero
                     var taken = false
@@ -542,7 +641,36 @@ fun PdfReaderScreen(
                             event.changes.forEach { it.consume() }
                         } else if (!pinching) {
                             val change = pressed.first()
-                            if (editing && tool == EditTool.Text) {
+                            if (editing && tool == EditTool.Select) {
+                                val spot = onPage(change.position)
+                                if (spot != null) {
+                                    val box = selectionBox
+                                    val grabbing = box != null &&
+                                        spot.x >= box[0] && spot.x <= box[2] &&
+                                        spot.y >= box[1] && spot.y <= box[3]
+                                    val held = grabbingStroke
+                                    if (held != null) {
+                                        // He took hold of what he selected: it follows his finger.
+                                        val last = held.second
+                                        moveSelection(spot.x - last.x, spot.y - last.y)
+                                        grabbingStroke = change.position to spot
+                                    } else if (grabbing) {
+                                        // One step to undo for the whole move, not one per finger.
+                                        keepUndo()
+                                        grabbingStroke = change.position to spot
+                                    } else {
+                                        val start = marqueeStart
+                                        if (start != null) {
+                                            marquee = floatArrayOf(
+                                                minOf(start.x, spot.x), minOf(start.y, spot.y),
+                                                maxOf(start.x, spot.x), maxOf(start.y, spot.y),
+                                            )
+                                        }
+                                    }
+                                }
+                                change.consume()
+                                taken = true
+                            } else if (editing && tool == EditTool.Text) {
                                 // A tap with the text tool opens a box; nothing is drawn.
                             } else if (editing) {
                                 // A finger on the page writes; two fingers still bring it closer.
@@ -579,6 +707,17 @@ fun PdfReaderScreen(
                                 }
                             }
                         }
+                    }
+                    if (editing && tool == EditTool.Select) {
+                        val box = marquee
+                        when {
+                            grabbingStroke != null -> Unit
+                            box != null -> selectIn(box)
+                            else -> clearSelection()
+                        }
+                        marquee = null
+                        marqueeStart = null
+                        grabbingStroke = null
                     }
                     if (editing) {
                         if (tool == EditTool.Text) {
@@ -679,6 +818,35 @@ fun PdfReaderScreen(
                                 }
                             }
                             live?.let { drawInkStroke(it, size.width, size.height) }
+                            marquee?.let { box ->
+                                val x0 = box[0] * size.width
+                                val y0 = box[1] * size.height
+                                val x1 = box[2] * size.width
+                                val y1 = box[3] * size.height
+                                drawRect(
+                                    color = Color(0x33C0633C),
+                                    topLeft = Offset(x0, y0),
+                                    size = androidx.compose.ui.geometry.Size(x1 - x0, y1 - y0),
+                                )
+                                drawRect(
+                                    color = Color(0xFFC0633C),
+                                    topLeft = Offset(x0, y0),
+                                    size = androidx.compose.ui.geometry.Size(x1 - x0, y1 - y0),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f),
+                                )
+                            }
+                            selectionBox?.let { box ->
+                                val x0 = box[0] * size.width
+                                val y0 = box[1] * size.height
+                                val x1 = box[2] * size.width
+                                val y1 = box[3] * size.height
+                                drawRect(
+                                    color = Color(0xFFC0633C),
+                                    topLeft = Offset(x0, y0),
+                                    size = androidx.compose.ui.geometry.Size(x1 - x0, y1 - y0),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f),
+                                )
+                            }
                             val now = laserNow
                             laser.forEach { (at, stroke) ->
                                 val life = 1f - (now - at) / 1400f
@@ -802,12 +970,20 @@ fun PdfReaderScreen(
                         colour = inkColour,
                         onColour = { picked ->
                             inkColour = picked
-                            openText?.let { id -> changeText(id) { it.copy(colour = picked) } }
+                            if (tool == EditTool.Select) {
+                                restyleSelection(colour = picked)
+                            } else {
+                                openText?.let { id -> changeText(id) { it.copy(colour = picked) } }
+                            }
                         },
                         size = inkSize,
                         onSize = { value ->
                             inkSize = value
-                            openText?.let { id -> changeText(id) { it.copy(size = textHeight()) } }
+                            if (tool == EditTool.Select) {
+                                restyleSelection(width = 0.0015f + value * 0.012f)
+                            } else {
+                                openText?.let { id -> changeText(id) { it.copy(size = textHeight()) } }
+                            }
                         },
                         straighten = straightenOn,
                         onStraighten = { straightenOn = it },
@@ -829,6 +1005,9 @@ fun PdfReaderScreen(
                                 pagesInk = next
                             }
                         },
+                        hasSelection = selection.isNotEmpty(),
+                        onDeleteSelection = { deleteSelection() },
+                        onCopySelection = { copySelection() },
                         onLayers = { layersOpen = true },
                         onDone = {
                             editing = false

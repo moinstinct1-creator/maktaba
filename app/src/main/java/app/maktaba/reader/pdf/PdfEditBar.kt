@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.TextFields
@@ -66,6 +68,7 @@ enum class EditTool(val label: String) {
     Highlighter("مُبرِز"),
     Eraser("ممحاة"),
     Laser("مؤشر"),
+    Select("تحديد"),
 }
 
 /** How the words in a box are set: their weight, their slant, their rule and where they sit. */
@@ -115,6 +118,9 @@ fun PdfEditBar(
     onDone: () -> Unit,
     textSet: TextSet = TextSet(),
     onTextSet: (TextSet) -> Unit = {},
+    hasSelection: Boolean = false,
+    onDeleteSelection: () -> Unit = {},
+    onCopySelection: () -> Unit = {},
 ) {
     var pickingColour by remember { mutableStateOf(false) }
 
@@ -122,6 +128,7 @@ fun PdfEditBar(
         Row(
             Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -131,6 +138,7 @@ fun PdfEditBar(
             ToolButton(EditTool.Highlighter, tool == EditTool.Highlighter) { onTool(EditTool.Highlighter) }
             ToolButton(EditTool.Eraser, tool == EditTool.Eraser) { onTool(EditTool.Eraser) }
             ToolButton(EditTool.Laser, tool == EditTool.Laser) { onTool(EditTool.Laser) }
+            ToolButton(EditTool.Select, tool == EditTool.Select) { onTool(EditTool.Select) }
             Spacer(Modifier.width(4.dp))
             IconButton(onClick = onUndo, enabled = canUndo) {
                 Icon(
@@ -194,6 +202,44 @@ fun PdfEditBar(
             EditTool.Laser -> {
                 SizeRow(size, onSize)
                 ColourRow(colour, onColour) { pickingColour = true }
+            }
+            EditTool.Select -> {
+                if (hasSelection) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "حذف",
+                            fontSize = 13.sp,
+                            color = Cream,
+                            modifier = Modifier
+                                .clickable(onClick = onDeleteSelection)
+                                .background(Terracotta, RoundedCornerShape(9.dp))
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                        Text(
+                            "نسخ",
+                            fontSize = 13.sp,
+                            color = Charcoal,
+                            modifier = Modifier
+                                .clickable(onClick = onCopySelection)
+                                .background(Cream, RoundedCornerShape(9.dp))
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
+                        Text("اسحب ما حدّدته لتحريكه", fontSize = 11.sp, color = Soft)
+                    }
+                    SizeRow(size, onSize)
+                    ColourRow(colour, onColour) { pickingColour = true }
+                } else {
+                    Text(
+                        "اسحب بإصبعك حول ما تريد تحديده من كتابتك",
+                        fontSize = 12.sp,
+                        color = Soft,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
             }
             EditTool.Pen -> {
                 NibRow(nib, onNib)
@@ -283,6 +329,7 @@ private fun ToolButton(tool: EditTool, active: Boolean, onClick: () -> Unit) {
                 EditTool.Highlighter -> Icons.Filled.BorderColor
                 EditTool.Eraser -> Icons.Outlined.AutoFixNormal
                 EditTool.Laser -> Icons.Filled.PlayArrow
+                EditTool.Select -> Icons.Filled.CropFree
             },
             contentDescription = tool.label,
             tint = if (active) Cream else Charcoal,
