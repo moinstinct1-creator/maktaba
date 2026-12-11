@@ -1,0 +1,378 @@
+package app.maktaba.reader.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import app.maktaba.reader.data.Library
+import app.maktaba.reader.data.Note
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/** The colours a note can be drawn in, and the one a new note starts with. */
+val NOTE_COLOURS = listOf(
+    0xFFE8B84B.toInt() to "عنبري",
+    0xFF7FB069.toInt() to "أخضر",
+    0xFF6C9BD1.toInt() to "أزرق",
+    0xFFD98BA0.toInt() to "وردي",
+)
+
+const val NOTE_COLOUR = 0xFFE8B84B.toInt()
+
+/** A note being written: the passage it will sit on, and what he has typed so far. */
+data class Composing(
+    /** The note he is changing, or null when it is a new one. */
+    val id: String?,
+    val quote: String,
+    /** Where the passage is, as the reader itself names the place. */
+    val anchor: String,
+    val place: String,
+    val text: String,
+    val colour: Int,
+)
+
+/**
+ * His notes on one book: what he marked, what he wrote, and the copy he keeps. The screen owns the
+ * drawing — a note is drawn by the reader's own decorations — so this holds only what is stored.
+ */
+class NotesState(
+    private val library: Library,
+    private val bookId: String,
+    private val scope: CoroutineScope,
+) {
+    var notes by mutableStateOf<List<Note>>(emptyList())
+        private set
+    var composing by mutableStateOf<Composing?>(null)
+    var opened by mutableStateOf<Note?>(null)
+    var sheetOpen by mutableStateOf(false)
+    var exportNote by mutableStateOf<String?>(null)
+
+    fun load() {
+        scope.launch { notes = library.notesFor(bookId) }
+    }
+
+    /** «تظليل»: the passage kept with nothing written about it. */
+    fun highlight(anchor: String, quote: String, place: String) =
+        save(Composing(null, quote, anchor, place, "", NOTE_COLOUR))
+
+    fun startNote(anchor: String, quote: String, place: String) {
+        composing = Composing(null, quote, anchor, place, "", NOTE_COLOUR)
+    }
+
+    fun edit(note: Note) {
+        opened = null
+        composing = Composing(note.id, note.quote, note.cfi, note.place, note.note, note.colour)
+    }
+
+    /** Keeps what he typed: a new note, or the note he was changing. */
+    fun save(draft: Composing, text: String = draft.text, colour: Int = draft.colour) {
+        composing = null
+        scope.launch {
+            val existing = draft.id?.let { id -> notes.firstOrNull { it.id == id } }
+            val note = existing?.copy(note = text.trim(), colour = colour)
+                ?: Note(
+                    id = java.util.UUID.randomUUID().toString(),
+                    bookId = bookId,
+                    cfi = draft.anchor,
+                    place = draft.place,
+                    quote = draft.quote,
+                    note = text.trim(),
+                    colour = colour,
+                    createdAt = System.currentTimeMillis(),
+                )
+            library.putNote(note)
+            notes = library.notesFor(bookId)
+        }
+    }
+
+    fun remove(note: Note) {
+        opened = null
+        scope.launch {
+            library.deleteNote(note.id)
+            notes = library.notesFor(bookId)
+        }
+    }
+
+    /** The copy he keeps: the one thing that outlives the app. */
+    fun export() {
+        val kept = notes
+        scope.launch {
+            val found = library.book(bookId) ?: return@launch
+            exportNote = library.exportNotes(found, kept).fold(
+                onSuccess = { "صُدِّرت الملاحظات إلى التنزيلات." },
+                onFailure = { "تعذّر التصدير: " + (it.message ?: "سبب غير معروف") },
+            )
+        }
+    }
+}
+
+/** «تظليل» and «ملاحظة», over the page, the moment he selects a passage. */
+@Composable
+fun SelectionActions(
+    onHighlight: () -> Unit,
+    onNote: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        shadowElevation = 3.dp,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onHighlight) {
+                Text("تظليل", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+            TextButton(onClick = onNote) {
+                Text("ملاحظة", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** Every note in the book, with the way back to the words it was made on. */
+@Composable
+fun NotesSheet(
+    state: NotesState,
+    onJump: (Note) -> Unit,
+    onExport: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Column(Modifier.padding(top = 18.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "الملاحظات",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (state.notes.isNotEmpty()) {
+                    Text(
+                        "  " + arabicCount(state.notes.size),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (state.notes.isNotEmpty()) {
+                    TextButton(onClick = onExport) {
+                        Text("تصدير", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                TextButton(onClick = onClose) { Text("إغلاق") }
+            }
+            state.exportNote?.let { line ->
+                Text(
+                    line,
+                    Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (state.notes.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "لا ملاحظات في هذا الكتاب بعد",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(state.notes) { note ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clickable { onJump(note) }
+                                    .padding(vertical = 10.dp),
+                            ) {
+                                if (note.place.isNotBlank()) {
+                                    Text(
+                                        note.place,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    note.quote,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (note.note.isNotBlank()) {
+                                    Text(
+                                        note.note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { state.edit(note) }) {
+                                Icon(Icons.Filled.Edit, contentDescription = "تعديل")
+                            }
+                            IconButton(onClick = { state.remove(note) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "حذف")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Writing a note, or changing one: the passage above, his words below, and its colour. */
+@Composable
+fun ComposeNoteDialog(state: NotesState, draft: Composing, onClose: () -> Unit) {
+    var text by remember(draft) { mutableStateOf(draft.text) }
+    var colour by remember(draft) { mutableStateOf(draft.colour) }
+    Dialog(onDismissRequest = onClose) {
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    if (draft.id == null) "ملاحظة" else "تعديل الملاحظة",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "«" + draft.quote + "»",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth().height(120.dp),
+                    placeholder = { Text("اكتب ملاحظتك") },
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    NOTE_COLOURS.forEach { pair ->
+                        val value = pair.first
+                        Box(
+                            Modifier
+                                .padding(end = 8.dp)
+                                .size(28.dp)
+                                .background(Color(value), CircleShape)
+                                .border(
+                                    if (value == colour) 2.dp else 1.dp,
+                                    if (value == colour) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.outline,
+                                    CircleShape,
+                                )
+                                .clickable { colour = value },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onClose) { Text("إلغاء") }
+                    TextButton(onClick = {
+                        state.save(draft, text, colour)
+                        onClose()
+                    }) {
+                        Text("حفظ", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The note that sits on a marked passage he tapped. */
+@Composable
+fun OpenedNoteDialog(state: NotesState, note: Note, onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.padding(16.dp)) {
+                if (note.place.isNotBlank()) {
+                    Text(
+                        note.place,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                Text("«" + note.quote + "»", style = MaterialTheme.typography.bodyMedium)
+                if (note.note.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        note.note,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { state.remove(note); onClose() }) { Text("حذف") }
+                    TextButton(onClick = { state.edit(note); onClose() }) { Text("تعديل") }
+                    TextButton(onClick = onClose) { Text("إغلاق") }
+                }
+            }
+        }
+    }
+}
+
+/** A number in the digits he reads. */
+private fun arabicCount(value: Int): String {
+    val digits = "٠١٢٣٤٥٦٧٨٩"
+    return value.toString().map { digits[it - '0'] }.joinToString("")
+}

@@ -13,11 +13,23 @@
 الترحيل مكتوب بالمطابقة مع مخطط Room (يُقارن في `app/schemas/…/8.json`).
 
 ## كيف تُرسم على الصفحة
-`reader.js` يرسل كل ما يُحدَّد إلى التطبيق (`selection(text, cfi, place)`) مرة كل ٤٠٠ مللي،
-فيعرض التطبيق شريطًا فيه «تظليل» و«ملاحظة». والملاحظات تُرسل كلها إلى الصفحة
-(`window.MaktabaNotes.show`) فتُرسم بـ `view.addAnnotation` و`Overlayer.highlight` بلونها.
-ولأن طبقة كل صفحة تُبنى عند فتحها، تُعاد الملاحظات على كل فصل عند `create-overlay`، وإلا
-اختفت ملاحظة الصفحة التي انتقل عنها. والنقر على تظليل يفتح ملاحظته (`show-annotation`).
+الكتاب يُقرأ في `ReadiumReaderScreen` فوق `EpubNavigatorFragment`، وهو الذي يعرف ما اختاره
+المستخدم في نصّ الكتاب. لا يوجد في Readium نداء يُبلّغ عن تغيّر الاختيار، فيُسأل الصفحة كل
+٣٠٠ مللي ثانية (`ReadiumHandle.readSelection`) ويُحفظ الجواب حين يتغيّر فقط. فإذا كان هناك
+اختيار ظهر فوق الصفحة شريط فيه كلمتان: «تظليل» و«ملاحظة».
+
+- «تظليل» يحفظ الاقتباس بلا نص، و«ملاحظة» يفتح لوحة الكتابة. كلاهما يحفظ `Locator` الصفحة
+  نفسه بصيغة JSON في عمود `cfi`، فهو موضعٌ يعرفه القارئ لا رقم صفحة.
+- الرسم نفسه يقوم به القارئ: كل ملاحظة تصير `Decoration` بلونها
+  (`Decoration.Style.Highlight`) وتُطبَّق بمجموعة واحدة اسمها `notes`
+  (`DecorableNavigator.applyDecorations`)، فتبقى على الكلمات بعد تغيير الخط أو الحجم أو لون الورقة.
+- النقر على تظليل يصل عبر `addDecorationListener` فيُفتح نصّ الملاحظة.
+
+## ما أُزيل
+`ui/ReaderScreen.kt` و`ui/ReaderSession.kt` و`reader/ReaderBridge.kt` و`assets/reader.html`
+و`assets/reader.js` كانت طريق القراءة القديم (WebView + foliate). لم يكن `ReaderScreen`
+يُستدعى من أي موضع — كل كتاب يمرّ في `MainActivity` إلى `ReadiumReaderScreen` — فأُزيلت
+حتى لا يتبع أحد ذلك الطريق مرة أخرى. ومجلد `assets/foliate` باقٍ كما هو.
 
 ## التصدير
 ملف Markdown في «التنزيلات» باسم «ملاحظات <عنوان الكتاب>.md»: عنوان الكتاب، وتاريخ التصدير

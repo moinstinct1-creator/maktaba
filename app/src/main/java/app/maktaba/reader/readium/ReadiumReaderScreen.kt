@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -73,8 +74,16 @@ import app.maktaba.reader.R
 import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
+import app.maktaba.reader.data.Note
+import org.readium.r2.navigator.Decoration
 import org.readium.r2.navigator.preferences.Theme
+import org.readium.r2.shared.publication.Locator
 import app.maktaba.reader.ui.Accent
+import app.maktaba.reader.ui.ComposeNoteDialog
+import app.maktaba.reader.ui.NotesSheet
+import app.maktaba.reader.ui.NotesState
+import app.maktaba.reader.ui.OpenedNoteDialog
+import app.maktaba.reader.ui.SelectionActions
 import app.maktaba.reader.ui.CustomColoursScreen
 import app.maktaba.reader.ui.customPageColour
 import app.maktaba.reader.ui.MaktabaPalette
@@ -130,6 +139,14 @@ fun ReadiumReaderScreen(
     val activity = context as? FragmentActivity
     val handle = remember(bookId) { ReadiumSession.handle(bookId) }
     val scope = rememberCoroutineScope()
+    // His notes on this book, kept in the app's database and drawn on the page by the reader.
+    val notes = remember(bookId) { NotesState(library, bookId, scope) }
+    LaunchedEffect(bookId) { notes.load() }
+    LaunchedEffect(notes.notes) { handle.drawNotes(notes.notes.mapNotNull { decorationOf(it) }) }
+    DisposableEffect(handle) {
+        handle.onNoteTapped = { id -> notes.opened = notes.notes.firstOrNull { it.id == id } }
+        onDispose { handle.onNoteTapped = null }
+    }
 
     var title by remember { mutableStateOf("") }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -399,6 +416,27 @@ fun ReadiumReaderScreen(
             )
         }
 
+        // What he selects is offered here, over the page itself: keep it, or write on it.
+        handle.selection?.let { found ->
+            val quote = found.locator.text.highlight.orEmpty()
+            val anchor = runCatching { found.locator.toJSON().toString() }.getOrDefault("")
+            if (quote.isNotBlank() && anchor.isNotEmpty()) {
+                SelectionActions(
+                    onHighlight = {
+                        notes.highlight(anchor, quote, handle.chapter)
+                        handle.clearSelection()
+                    },
+                    onNote = {
+                        notes.startNote(anchor, quote, handle.chapter)
+                        handle.clearSelection()
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 96.dp),
+                )
+            }
+        }
+
         if (handle.ready && handle.barsVisible) {
             ReaderTopBar(
                 title = handle.chapter.ifBlank { title },
@@ -409,6 +447,9 @@ fun ReadiumReaderScreen(
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
                 actions = {
+                    IconButton(onClick = { notes.sheetOpen = true }) {
+                        Icon(Icons.Filled.Edit, contentDescription = "الملاحظات")
+                    }
                     IconButton(onClick = { marksOpen = true }) {
                         Icon(Icons.Filled.BookmarkBorder, contentDescription = "الإشارات المرجعية")
                     }
@@ -502,6 +543,24 @@ fun ReadiumReaderScreen(
             },
             onClose = { goToPageOpen = false },
         )
+    }
+
+    if (notes.sheetOpen) {
+        NotesSheet(
+            state = notes,
+            onJump = { note ->
+                notes.sheetOpen = false
+                handle.goToAnchor(note.cfi)
+            },
+            onExport = { notes.export() },
+            onClose = { notes.sheetOpen = false },
+        )
+    }
+    notes.composing?.let { draft ->
+        ComposeNoteDialog(notes, draft) { notes.composing = null }
+    }
+    notes.opened?.let { note ->
+        OpenedNoteDialog(notes, note) { notes.opened = null }
     }
 
     if (tocOpen) {
@@ -834,3 +893,9 @@ private fun GoToPageDialog(pages: Int, onGo: (Int) -> Unit, onClose: () -> Unit)
         }
     }
 }
+
+/** A note as the reader draws it: a highlight over the words it was made on, in its own colour. */
+private fun decorationOf(note: Note): Decoration? = runCatching {
+    val locator = Locator.fromJSON(org.json.JSONObject(note.cfi)) ?: return null
+    Decoration(note.id, locator, Decoration.Style.Highlight(note.colour, false))
+}.getOrNull()

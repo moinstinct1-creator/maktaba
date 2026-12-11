@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import org.readium.r2.navigator.DecorableNavigator
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.epub.css.FontStyle
@@ -106,7 +107,34 @@ class ReadiumReaderFragment : Fragment() {
 
         val nav = childFragmentManager.findFragmentByTag(NAVIGATOR_TAG) as? EpubNavigatorFragment ?: return
         navigator = nav
-        handle.attach(nav)
+        handle.attach(nav, viewLifecycleOwner.lifecycleScope)
+
+        // The navigator is the only thing that knows what is selected in the book's own text, and
+        // it has no change callback, so it is asked while the page is on screen. The answer is kept
+        // only when it differs, which costs the screen nothing while nothing is selected.
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    handle.readSelection()
+                    kotlinx.coroutines.delay(300)
+                }
+            }
+        }
+
+        // A tap on a passage that carries a note opens that note.
+        runCatching {
+            nav.addDecorationListener(
+                NOTES_GROUP,
+                object : DecorableNavigator.Listener {
+                    override fun onDecorationActivated(
+                        event: DecorableNavigator.OnActivatedEvent,
+                    ): Boolean {
+                        handle.onNoteTapped?.invoke(event.decoration.id)
+                        return true
+                    }
+                },
+            )
+        }
 
         // A tap anywhere on the page shows or hides the bars. The container only watches the
         // gesture; the navigator still receives every event.

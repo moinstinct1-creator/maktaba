@@ -3,6 +3,12 @@ package app.maktaba.reader.readium
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.readium.r2.navigator.DecorableNavigator
+import org.readium.r2.navigator.Decoration
+import org.readium.r2.navigator.SelectableNavigator
+import org.readium.r2.navigator.Selection
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.shared.publication.Link
@@ -77,16 +83,61 @@ class ReadiumHandle {
     var autoFellBack by mutableStateOf(false)
         private set
 
+    /**
+     * What he has selected on the page right now, or null. Read from the navigator itself, which is
+     * the only thing that knows where a finger ended up in the book's own text.
+     */
+    var selection by mutableStateOf<Selection?>(null)
+
+    /** Set by the screen: he tapped a marked passage, by the id of the note drawn on it. */
+    var onNoteTapped: ((String) -> Unit)? = null
+
     private var navigator: EpubNavigatorFragment? = null
 
-    fun attach(navigator: EpubNavigatorFragment) {
+    /** The notes last handed to us, kept so a page that arrives late still gets them. */
+    private var drawn: List<Decoration> = emptyList()
+    private var scope: CoroutineScope? = null
+
+    fun attach(navigator: EpubNavigatorFragment, scope: CoroutineScope) {
         this.navigator = navigator
+        this.scope = scope
         ready = true
+        // The notes may have been read before the page was ready to draw them.
+        if (drawn.isNotEmpty()) drawNotes(drawn)
     }
 
     fun detach() {
         navigator = null
+        scope = null
+        selection = null
         ready = false
+    }
+
+    /**
+     * Asks the navigator what is selected and keeps the answer only when it changed, so a screen
+     * watching it is not rebuilt sixty times a second by the same selection.
+     */
+    suspend fun readSelection() {
+        val nav = navigator as? SelectableNavigator ?: return
+        val found = runCatching { nav.currentSelection() }.getOrNull()
+        val before = selection
+        val sameText = found?.locator?.text?.highlight == before?.locator?.text?.highlight
+        val samePlace = found?.locator?.href?.toString() == before?.locator?.href?.toString()
+        if (sameText && samePlace) return
+        selection = found
+    }
+
+    /** Drops the selection, and the platform's own selection toolbar with it. */
+    fun clearSelection() {
+        runCatching { (navigator as? SelectableNavigator)?.clearSelection() }
+        selection = null
+    }
+
+    /** Draws every note of this book on the page, in one group the navigator keeps for us. */
+    fun drawNotes(decorations: List<Decoration>) {
+        drawn = decorations
+        val nav = navigator as? DecorableNavigator ?: return
+        scope?.launch { runCatching { nav.applyDecorations(decorations, NOTES_GROUP) } }
     }
 
     /**
@@ -100,6 +151,14 @@ class ReadiumHandle {
     fun prev(animated: Boolean = true) { navigator?.goBackward(animated) }
 
     fun goTo(entry: TocEntry) { navigator?.go(entry.link, true) }
+
+    /** Takes him back to the words a note was made on, from the place it kept. */
+    fun goToAnchor(json: String) {
+        val locator = runCatching {
+            org.readium.r2.shared.publication.Locator.fromJSON(org.json.JSONObject(json))
+        }.getOrNull() ?: return
+        navigator?.go(locator, true)
+    }
 
     /**
      * A search hit: the part of the book it is in and how far into that part. Readium 3.4.0 has no
@@ -386,3 +445,6 @@ class ReadiumHandle {
         """.trimIndent()
     }
 }
+
+/** The group the notes' decorations live in, told apart from any other the reader may draw. */
+const val NOTES_GROUP = "notes"
