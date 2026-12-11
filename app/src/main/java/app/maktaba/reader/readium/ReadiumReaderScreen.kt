@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -85,6 +87,7 @@ import app.maktaba.reader.ui.NotesState
 import app.maktaba.reader.ui.OpenedNoteDialog
 import app.maktaba.reader.ui.SelectionActions
 import app.maktaba.reader.ui.CustomColoursScreen
+import app.maktaba.reader.pdf.ColourSetsDialog
 import app.maktaba.reader.ui.customPageColour
 import app.maktaba.reader.ui.MaktabaPalette
 import app.maktaba.reader.ui.readerTheme
@@ -127,6 +130,7 @@ import java.util.Locale
  * The reader screen, on the Readium navigator. Everything outside the page is ours: the bars,
  * the table of contents, the settings. The page itself is Readium's.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReadiumReaderScreen(
     bookId: String,
@@ -139,8 +143,12 @@ fun ReadiumReaderScreen(
     val activity = context as? FragmentActivity
     val handle = remember(bookId) { ReadiumSession.handle(bookId) }
     val scope = rememberCoroutineScope()
+    // The gesture strip along the bottom edge is there whether the system bars are shown or not,
+    // so the chrome is kept clear of it by the inset the window still reports when they are hidden.
+    // (safeDrawing falls to zero once the bars hide, which is what left the ruler on the edge.)
+    val bottomGesture = WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom)
     // His notes on this book, kept in the app's database and drawn on the page by the reader.
-    val notes = remember(bookId) { NotesState(library, bookId, scope) }
+    val notes = remember(bookId) { NotesState(library, bookId, scope, prefs) }
     LaunchedEffect(bookId) { notes.load() }
     LaunchedEffect(notes.notes) { handle.drawNotes(notes.notes.mapNotNull { decorationOf(it) }) }
     DisposableEffect(handle) {
@@ -166,6 +174,7 @@ fun ReadiumReaderScreen(
     var goToPageOpen by remember { mutableStateOf(false) }
     var markNote by remember { mutableStateOf<String?>(null) }
     var coloursOpen by remember { mutableStateOf(false) }
+    var noteSetsOpen by remember { mutableStateOf(false) }
 
     // One place where a change becomes a command to the engine, whichever surface wrote the value.
     val apply: () -> Unit = { handle.applyPreferences(prefs.toEpubPreferences()) }
@@ -432,7 +441,8 @@ fun ReadiumReaderScreen(
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 96.dp),
+                        .padding(bottom = 96.dp)
+                        .windowInsetsPadding(bottomGesture),
                 )
             }
         }
@@ -495,7 +505,8 @@ fun ReadiumReaderScreen(
                 quiet = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 10.dp, end = 10.dp, bottom = RULER_HEIGHT),
+                    .padding(start = 10.dp, end = 10.dp, bottom = RULER_HEIGHT)
+                    .windowInsetsPadding(bottomGesture),
             )
         }
 
@@ -525,11 +536,9 @@ fun ReadiumReaderScreen(
                 onSeek = { handle.goToFraction(it) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom),
-                    ),
+                    .windowInsetsPadding(bottomGesture),
             )
         }
     }
@@ -721,6 +730,10 @@ fun ReadiumReaderScreen(
         }
     }
 
+    if (noteSetsOpen) {
+        ColourSetsDialog(prefs.noteSets, { prefs.chooseNoteSets(it) }) { noteSetsOpen = false }
+    }
+
     if (settingsOpen) {
         Dialog(onDismissRequest = { settingsOpen = false }) {
             Surface(shape = MaterialTheme.shapes.large) {
@@ -776,6 +789,24 @@ fun ReadiumReaderScreen(
                     ) {
                         Text(
                             "ألوان القراءة",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("‹", fontSize = 18.sp, color = Soft)
+                    }
+                    // The notes take their colours from the same sets the pen offers; here he
+                    // says which of them stand in front of him while he reads.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { noteSetsOpen = true }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "ألوان الملاحظات",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                         )

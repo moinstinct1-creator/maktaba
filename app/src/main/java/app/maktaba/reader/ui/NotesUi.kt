@@ -1,9 +1,17 @@
 package app.maktaba.reader.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,18 +49,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.data.Note
+import app.maktaba.reader.pdf.inkColoursFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/** The colours a note can be drawn in, and the one a new note starts with. */
-val NOTE_COLOURS = listOf(
-    0xFFE8B84B.toInt() to "عنبري",
-    0xFF7FB069.toInt() to "أخضر",
-    0xFF6C9BD1.toInt() to "أزرق",
-    0xFFD98BA0.toInt() to "وردي",
-)
-
-const val NOTE_COLOUR = 0xFFE8B84B.toInt()
+/** The colour a note takes when he has not picked one: the first of the colours he kept. */
+private const val FALLBACK_COLOUR = 0xFFE8B84B.toInt()
 
 /** A note being written: the passage it will sit on, and what he has typed so far. */
 data class Composing(
@@ -74,7 +76,16 @@ class NotesState(
     private val library: Library,
     private val bookId: String,
     private val scope: CoroutineScope,
+    private val prefs: ReaderPrefs,
 ) {
+    /**
+     * The colours he kept for notes: his own sets, the same ones the pen and the highlighter offer,
+     * narrowed to the sets he left ticked. One list of his colours in the app, not a second copy.
+     */
+    val colours: List<Int> get() = inkColoursFor(prefs.noteSets)
+
+    private val defaultColour: Int get() = colours.firstOrNull() ?: FALLBACK_COLOUR
+
     var notes by mutableStateOf<List<Note>>(emptyList())
         private set
     var composing by mutableStateOf<Composing?>(null)
@@ -88,10 +99,10 @@ class NotesState(
 
     /** «تظليل»: the passage kept with nothing written about it. */
     fun highlight(anchor: String, quote: String, place: String) =
-        save(Composing(null, quote, anchor, place, "", NOTE_COLOUR))
+        save(Composing(null, quote, anchor, place, "", defaultColour))
 
     fun startNote(anchor: String, quote: String, place: String) {
-        composing = Composing(null, quote, anchor, place, "", NOTE_COLOUR)
+        composing = Composing(null, quote, anchor, place, "", defaultColour)
     }
 
     fun edit(note: Note) {
@@ -169,6 +180,7 @@ fun SelectionActions(
 }
 
 /** Every note in the book, with the way back to the words it was made on. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NotesSheet(
     state: NotesState,
@@ -181,7 +193,14 @@ fun NotesSheet(
         shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        Column(Modifier.padding(top = 18.dp)) {
+        // The last note in the list, and the export line under it, stay clear of the gesture strip.
+        Column(
+            Modifier
+                .windowInsetsPadding(
+                    WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom),
+                )
+                .padding(top = 18.dp),
+        ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -302,9 +321,16 @@ fun ComposeNoteDialog(state: NotesState, draft: Composing, onClose: () -> Unit) 
                     placeholder = { Text("اكتب ملاحظتك") },
                 )
                 Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    NOTE_COLOURS.forEach { pair ->
-                        val value = pair.first
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // A note made in a colour he has since hidden keeps it, so editing never
+                    // silently repaints it; it sits first, where he can see it.
+                    val offered = state.colours.let {
+                        if (colour in it || it.isEmpty()) it else listOf(colour) + it
+                    }
+                    offered.forEach { value ->
                         Box(
                             Modifier
                                 .padding(end = 8.dp)

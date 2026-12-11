@@ -214,6 +214,18 @@ class ReaderPrefs(context: Context) {
         prefs.edit().putInt("inkSets", mask).apply()
     }
 
+    /**
+     * The sets of colours he has turned on for his notes. The sets are his own, the same ones the
+     * pen and the highlighter offer; this only says which of them he wants in front of him there,
+     * so turning a set off for notes leaves the pen as he set it.
+     */
+    var noteSets by mutableStateOf(prefs.getInt("noteSets", app.maktaba.reader.pdf.INK_SETS_DEFAULT))
+
+    fun chooseNoteSets(mask: Int) {
+        noteSets = mask
+        prefs.edit().putInt("noteSets", mask).apply()
+    }
+
     /** Keeps a colour he made, at the front of his own row, and never twice. */
     fun keepInkColour(argb: Int) {
         val next = (listOf(argb) + inkCustom.filter { it != argb }).take(INK_CUSTOM_LIMIT)
