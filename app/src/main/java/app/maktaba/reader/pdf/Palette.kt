@@ -51,20 +51,18 @@ fun inkColoursFor(mask: Int): List<Int> =
         .distinct()
 
 /**
- * The colour the page itself carries at a point. The commonest colour in a small square around it,
- * not the single pixel under the finger, so that a touch on the edge of a letter hands back the
- * colour of the letter and not a blend of the letter and the page.
+ * The colour the page itself carries at a point: the commonest colour in a small square around it,
+ * read from the page as it was rendered, before any paper colour the app lays over it.
  */
 fun colourAt(bitmap: Bitmap, x: Int, y: Int, radius: Int = 3): Int {
-    val counts = HashMap<Int, Int>()
-    for (dy in -radius..radius) {
-        for (dx in -radius..radius) {
-            val px = x + dx
-            val py = y + dy
-            if (px < 0 || py < 0 || px >= bitmap.width || py >= bitmap.height) continue
-            val value = bitmap.getPixel(px, py) or (0xFF shl 24)
-            counts[value] = (counts[value] ?: 0) + 1
-        }
-    }
-    return counts.maxByOrNull { it.value }?.key ?: 0xFFFFFFFF.toInt()
+    val left = (x - radius).coerceAtLeast(0)
+    val top = (y - radius).coerceAtLeast(0)
+    val right = (x + radius).coerceAtMost(bitmap.width - 1)
+    val bottom = (y + radius).coerceAtMost(bitmap.height - 1)
+    val width = right - left + 1
+    val height = bottom - top + 1
+    if (width <= 0 || height <= 0) return 0xFFFFFFFF.toInt()
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, left, top, width, height)
+    return commonestColour(pixels, width, height, x - left, y - top, radius)
 }

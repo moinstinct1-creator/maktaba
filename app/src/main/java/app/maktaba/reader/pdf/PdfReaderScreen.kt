@@ -568,8 +568,8 @@ fun PdfReaderScreen(
         val width = maxOf(viewWidth, 720)
         scope.launch {
             val image = draw(page, width) ?: return@launch
-            val x = (spot.x * image.width).toInt().coerceIn(0, image.width - 1)
-            val y = (spot.y * image.height).toInt().coerceIn(0, image.height - 1)
+            val x = pixelFor(spot.x, image.width)
+            val y = pixelFor(spot.y, image.height)
             val picked = colourAt(image, x, y)
             image.recycle()
             useColour(picked)
