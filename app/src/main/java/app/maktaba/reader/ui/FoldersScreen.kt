@@ -37,16 +37,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.maktaba.reader.data.Book
-import app.maktaba.reader.data.DeviceScan
 import app.maktaba.reader.data.Folder
 import app.maktaba.reader.data.Library
 import kotlinx.coroutines.launch
@@ -68,6 +62,12 @@ fun FoldersScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var open by remember { mutableStateOf<Set<String>>(emptySet()) }
     var asking by remember { mutableStateOf<Folder?>(null) }
+    var scanOpen by remember { mutableStateOf(false) }
+
+    if (scanOpen) {
+        ScanScreen(library = library, onMenu = onMenu, onBack = { scanOpen = false })
+        return
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -80,60 +80,6 @@ fun FoldersScreen(
         }
     }
 
-    val context = LocalContext.current
-    var deviceAsking by remember { mutableStateOf(false) }
-    var deviceBusy by remember { mutableStateOf(false) }
-    var deviceMessage by remember { mutableStateOf<String?>(null) }
-
-    fun startDeviceScan() {
-        if (deviceBusy) return
-        deviceBusy = true
-        deviceMessage = "يطلع على ملفات الجهاز…"
-        scope.launch {
-            deviceMessage = library.scanDevice().fold(
-                onSuccess = { scan -> scanSentence(scan.folder.name, scan.added, scan.skipped) },
-                onFailure = { "تعذّر الاطلاع على ملفات الجهاز. جرّب مرة أخرى." },
-            )
-            deviceBusy = false
-        }
-    }
-
-    val settingsLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) {
-        if (DeviceScan.allowed(context)) startDeviceScan()
-        else deviceMessage = "لم يُمنح الإذن، فلم يُقرأ شيء من ملفات الجهاز."
-    }
-
-    val readLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) startDeviceScan()
-        else deviceMessage = "لم يُمنح الإذن، فلم يُقرأ شيء من ملفات الجهاز."
-    }
-
-    /** The grant comes from the system settings, so the scan starts when he comes back with it. */
-    fun askForDevice() {
-        if (DeviceScan.allowed(context)) {
-            startDeviceScan()
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val app = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:" + context.packageName),
-            )
-            val started = runCatching { settingsLauncher.launch(app) }.isSuccess
-            if (!started) {
-                runCatching {
-                    settingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                }
-            }
-        } else {
-            readLauncher.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-    }
-
     Column(
         Modifier
             .fillMaxSize()
@@ -142,41 +88,7 @@ fun FoldersScreen(
     ) {
         TopBar(onMenu = onMenu, title = "المجلدات", onAdd = { picker.launch(null) })
 
-        DeviceScanCard(busy = deviceBusy, onTap = { deviceAsking = true })
-
-        deviceMessage?.let {
-            Text(
-                it,
-                Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-                fontSize = 13.sp,
-                color = Soft,
-            )
-        }
-
-        if (deviceAsking) {
-            AlertDialog(
-                onDismissRequest = { deviceAsking = false },
-                title = { Text("الاطلاع على ملفات الجهاز", fontSize = 17.sp, color = Charcoal) },
-                text = {
-                    Text(
-                        "يبحث التطبيق في هاتفك عمّا يستطيع قراءته من كتب ومستندات، فيضمّه إلى " +
-                            "«ملفات الجهاز» أولًا بأول. لا يمسّ ملفاتك ولا يرسل منها شيئًا، " +
-                            "ويحتاج إلى إذن من إعدادات الهاتف مرة واحدة.",
-                        fontSize = 13.sp,
-                        color = Soft,
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        deviceAsking = false
-                        askForDevice()
-                    }) { Text("متابعة", color = Charcoal) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { deviceAsking = false }) { Text("ليس الآن", color = Soft) }
-                },
-            )
-        }
+        ScanRow(onTap = { scanOpen = true })
 
         message?.let {
             Text(
@@ -390,28 +302,28 @@ private fun treeRows(root: Node, depth: Int, open: Set<String>): List<Row> {
 }
 
 /**
- * «الاطلاع على ملفات الجهاز»: the one row he taps to have the phone looked through. It says what
- * the scan does before anything is read, and it never runs on its own.
+ * «البحث عن ملفات»: the one row he taps to have his folders and the phone looked through, with the
+ * reach, the progress and the stop on its own screen.
  */
 @Composable
-private fun DeviceScanCard(busy: Boolean, onTap: () -> Unit) {
+private fun ScanRow(onTap: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .background(CreamDeep, RoundedCornerShape(14.dp))
-            .clickable(enabled = !busy) { onTap() }
+            .clickable { onTap() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Text(
-            if (busy) "يطلع على ملفات الجهاز…" else "الاطلاع على ملفات الجهاز",
+            "البحث عن ملفات",
             fontSize = 15.sp,
             color = Charcoal,
             fontWeight = FontWeight.Medium,
         )
         Spacer(Modifier.height(3.dp))
         Text(
-            "يبحث في هاتفك عن الكتب والمستندات التي يستطيع قراءتها، ويضمّها إلى «ملفات الجهاز».",
+            "يقرأ مجلداتك وملفات الجهاز، ويضيف ما يجده، ويحدّث ما أضفته من قبل.",
             fontSize = 11.sp,
             color = Soft,
         )

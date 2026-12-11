@@ -71,6 +71,7 @@ fun SettingsScreen(
     var coloursOpen by remember { mutableStateOf(false) }
     var uiColoursOpen by remember { mutableStateOf(false) }
     var storageOpen by remember { mutableStateOf(false) }
+    var scanOpen by remember { mutableStateOf(false) }
     // The total sits on the settings row itself; it is re-measured after anything is cleared.
     var storageTotal by remember { mutableStateOf<Long?>(null) }
     var storageVersion by remember { mutableStateOf(0) }
@@ -92,6 +93,11 @@ fun SettingsScreen(
             onBack = { storageOpen = false },
             onCleared = { storageVersion++ },
         )
+        return
+    }
+
+    if (scanOpen) {
+        ScanScreen(library = library, onMenu = onMenu, onBack = { scanOpen = false })
         return
     }
 
@@ -223,6 +229,33 @@ fun SettingsScreen(
                     fontSize = 13.sp,
                     color = Soft,
                 )
+                Spacer(Modifier.width(8.dp))
+                Text("‹", fontSize = 20.sp, color = Soft)
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                "المكتبة",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                color = Charcoal,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Panel, RoundedCornerShape(14.dp))
+                    .clickable { scanOpen = true }
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("البحث عن ملفات", fontSize = 17.sp, color = Charcoal)
+                    Text(
+                        "يقرأ مجلداتك وملفات الجهاز، ويضيف ما يجده من كتب.",
+                        fontSize = 12.sp,
+                        color = Soft,
+                    )
+                }
                 Spacer(Modifier.width(8.dp))
                 Text("‹", fontSize = 20.sp, color = Soft)
             }

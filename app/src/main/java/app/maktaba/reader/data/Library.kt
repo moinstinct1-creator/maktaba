@@ -9,6 +9,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import app.maktaba.reader.epub.EpubParser
 import app.maktaba.reader.plugin.PluginInstaller
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -497,6 +498,258 @@ class Library(private val context: Context) {
     /** Forgetting a folder leaves the books it brought in the library; only the root is removed. */
     suspend fun forgetFolder(folder: Folder) = withContext(Dispatchers.IO) {
         db.folders().delete(folder.id)
+    }
+
+    /**
+     * The folder the device walk fills is read by the walk itself, not by the tree reader, so a
+     * screen that lists folders to search has to tell it apart from the ones he picked.
+     */
+    fun isDeviceFolder(folder: Folder): Boolean = folder.uri == DEVICE_FOLDER_URI
+
+    /**
+     * «البحث عن ملفات»: one pass over the folders he chose and, when he chooses it, the whole phone.
+     * It says where it has reached while it runs and stops the moment he asks it to, so a card full
+     * of books never leaves the screen sitting on a still picture.
+     *
+     * Nothing is added twice: a file met twice in one pass is kept once, and a book already in the
+     * library is passed over by the place it was found in and by the file it came from.
+     */
+    data class ScanProgress(
+        val phase: Phase,
+        /** The folder being read right now, by the name he knows it by. */
+        val reading: String,
+        val foldersDone: Int,
+        val foldersTotal: Int,
+        /** Files met so far, while the search is still looking. */
+        val filesFound: Int,
+        val filesDone: Int,
+        val filesTotal: Int,
+        val added: Int,
+        val skipped: Int,
+        val failed: Int,
+    ) {
+        enum class Phase { Walking, Adding }
+    }
+
+    /** What one search did, so the screen can say it in his words instead of a bare number. */
+    data class ScanReport(
+        val added: Int,
+        val skipped: Int,
+        val failed: Int,
+        val found: Int,
+        val folders: Int,
+        val stopped: Boolean,
+    )
+
+    /** One file the search met, and the folder it was met in. */
+    private class Candidate(val uri: Uri, val folderId: String, val path: String)
+
+    /**
+     * [stopped] is asked between folders and between files: the moment it answers true the search
+     * stops looking, and what it had already found is still added rather than thrown away.
+     */
+    suspend fun scan(
+        folders: List<Folder>,
+        device: Boolean,
+        hidden: Boolean,
+        stopped: () -> Boolean = { false },
+        onProgress: (ScanProgress) -> Unit = {},
+    ): Result<ScanReport> = withContext(Dispatchers.IO) {
+        try {
+            Result.success(scanNow(folders, device, hidden, stopped, onProgress))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun scanNow(
+        folders: List<Folder>,
+        device: Boolean,
+        hidden: Boolean,
+        stopped: () -> Boolean,
+        onProgress: (ScanProgress) -> Unit,
+    ): ScanReport {
+        val targets = ArrayList<Pair<Folder, Boolean>>()
+        for (folder in folders) {
+            if (folder.uri == DEVICE_FOLDER_URI) continue
+            targets += folder to false
+        }
+        if (device) targets += deviceFolder() to true
+
+        // ---- what is there, before anything is added -------------------------
+        val candidates = ArrayList<Candidate>()
+        val seen = HashSet<String>()
+        var foldersDone = 0
+        var stoppedEarly = false
+        for ((folder, isDevice) in targets) {
+            if (stopped()) {
+                stoppedEarly = true
+                break
+            }
+            val before = candidates.size
+            val step: (Int) -> Unit = { found ->
+                onProgress(
+                    ScanProgress(
+                        phase = ScanProgress.Phase.Walking,
+                        reading = folder.name,
+                        foldersDone = foldersDone,
+                        foldersTotal = targets.size,
+                        filesFound = before + found,
+                        filesDone = 0,
+                        filesTotal = 0,
+                        added = 0,
+                        skipped = 0,
+                        failed = 0,
+                    ),
+                )
+            }
+            if (isDevice) {
+                for (root in deviceRoots()) {
+                    if (stopped()) {
+                        stoppedEarly = true
+                        break
+                    }
+                    val found = DeviceScan.walk(root, hidden, stopped) { _, files -> step(files) }
+                    for (file in found.files) {
+                        val uri = Uri.fromFile(file)
+                        if (seen.add(uri.toString())) {
+                            candidates += Candidate(uri, folder.id, file.absolutePath.trimStart('/'))
+                        }
+                    }
+                    if (found.stopped) {
+                        stoppedEarly = true
+                        break
+                    }
+                }
+            } else {
+                val found = ArrayList<Pair<Uri, String>>()
+                runCatching {
+                    walkTree(Uri.parse(folder.uri), null, "", found, 0, hidden, stopped, step)
+                }
+                for ((uri, path) in found) {
+                    if (seen.add(uri.toString())) candidates += Candidate(uri, folder.id, path)
+                }
+            }
+            foldersDone++
+        }
+
+        // ---- what is not in the library yet ----------------------------------
+        val knownUri = HashSet<String>()
+        val knownPath = HashSet<String>()
+        for (book in db.books().every()) {
+            book.sourceUri?.let { knownUri += it }
+            val id = book.folderId
+            val path = book.relativePath
+            if (id != null && path != null) knownPath += "$id\u0000$path"
+        }
+        var added = 0
+        var skipped = 0
+        var failed = 0
+        var stamp = System.currentTimeMillis() + candidates.size
+        for (index in candidates.indices) {
+            // A stop while looking keeps what was found; a stop while adding ends it there.
+            if (!stoppedEarly && stopped()) {
+                stoppedEarly = true
+                break
+            }
+            val candidate = candidates[index]
+            val key = "${candidate.folderId}\u0000${candidate.path}"
+            if (candidate.uri.toString() in knownUri || key in knownPath) {
+                skipped++
+            } else {
+                record(candidate, stamp).fold(
+                    onSuccess = {
+                        added++
+                        knownUri += candidate.uri.toString()
+                        knownPath += key
+                    },
+                    onFailure = { failed++ },
+                )
+                stamp--
+            }
+            onProgress(
+                ScanProgress(
+                    phase = ScanProgress.Phase.Adding,
+                    reading = "",
+                    foldersDone = targets.size,
+                    foldersTotal = targets.size,
+                    filesFound = candidates.size,
+                    filesDone = index + 1,
+                    filesTotal = candidates.size,
+                    added = added,
+                    skipped = skipped,
+                    failed = failed,
+                ),
+            )
+        }
+        return ScanReport(
+            added = added,
+            skipped = skipped,
+            failed = failed,
+            found = candidates.size,
+            folders = targets.size,
+            stopped = stoppedEarly || stopped(),
+        )
+    }
+
+    /** The one place a file becomes a book, whichever way it was found. */
+    private suspend fun record(candidate: Candidate, addedAt: Long): Result<Book> {
+        val ext = candidate.path.substringAfterLast('.', "").lowercase()
+        return when {
+            ext in UNREADABLE -> recordUnsupported(candidate.uri, candidate.folderId, candidate.path)
+            ext == "epub" || ext == "pdf" ->
+                recordInPlace(candidate.uri, candidate.folderId, candidate.path, addedAt)
+            ext in CONVERTED ->
+                recordConverted(candidate.uri, candidate.folderId, candidate.path, addedAt)
+            else -> importFile(candidate.uri, candidate.folderId, candidate.path)
+        }
+    }
+
+    /** The same tree the folder screen reads, told how far it has got and when to stop. */
+    private fun walkTree(
+        treeUri: Uri,
+        parentId: String?,
+        prefix: String,
+        out: MutableList<Pair<Uri, String>>,
+        depth: Int,
+        hidden: Boolean,
+        stopped: () -> Boolean,
+        onStep: (found: Int) -> Unit,
+    ) {
+        if (depth > MAX_DEPTH || out.size >= MAX_FILES || stopped()) return
+        val parent = parentId ?: DocumentsContract.getTreeDocumentId(treeUri)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parent)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        runCatching {
+            context.contentResolver.query(children, projection, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext() && out.size < MAX_FILES) {
+                    if (stopped()) return
+                    val id = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1) ?: continue
+                    if (!hidden && name.startsWith(".")) continue
+                    val mime = cursor.getString(2)
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        walkTree(treeUri, id, "$prefix$name/", out, depth + 1, hidden, stopped, onStep)
+                    } else if (readableName(name)) {
+                        out += DocumentsContract.buildDocumentUriUsingTree(treeUri, id) to "$prefix$name"
+                    }
+                }
+            }
+        }
+        onStep(out.size)
+    }
+
+    /** Whether the library can do anything with a file of this name, readable or only listed. */
+    private fun readableName(name: String): Boolean {
+        val lower = name.lowercase()
+        val ext = lower.substringAfterLast('.', "")
+        return ext in DeviceScan.READABLE || UNREADABLE.any { lower.endsWith(".$it") }
     }
 
     private suspend fun scanFolder(folder: Folder): FolderScan {

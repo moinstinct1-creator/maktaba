@@ -12,7 +12,9 @@ import java.io.File
  *
  * Nothing here touches his files: a book that can be read where it lies stays where it lies, and
  * only the formats that have to be turned into another one are copied. The walk is bounded, so a
- * phone with tens of thousands of files is walked once and stops rather than running away.
+ * phone with tens of thousands of files is walked once and stops rather than running away. It also
+ * reports as it goes and stops the moment it is asked to, so the screen never sits on a card that
+ * has gone quiet.
  */
 object DeviceScan {
 
@@ -32,7 +34,7 @@ object DeviceScan {
         val files: List<File>,
         /** How many folders were opened. */
         val folders: Int,
-        /** True when a limit stopped the walk before the phone ran out. */
+        /** True when a limit or his own stop cut the walk before the phone ran out. */
         val stopped: Boolean,
     )
 
@@ -40,25 +42,43 @@ object DeviceScan {
      * Walks [root] folder by folder, shallow before deep, so the nearest files are found first and
      * a limit cuts off the far end rather than the whole search. Each folder is read in name order,
      * so the same phone gives the same order twice.
+     *
+     * [hidden] takes in what starts with a dot as well. [stopped] is asked before every folder, so
+     * a walk over a full card ends the moment he presses «إيقاف». [onStep] is told how many folders
+     * have been opened and how many files found, once per folder, so the screen can say where the
+     * search has reached.
      */
-    fun walk(root: File): Found {
+    fun walk(
+        root: File,
+        hidden: Boolean = false,
+        stopped: () -> Boolean = { false },
+        onStep: (folders: Int, files: Int) -> Unit = { _, _ -> },
+    ): Found {
         val files = ArrayList<File>()
         var folders = 0
-        var stopped = false
+        var stoppedEarly = false
         val queue = ArrayDeque<Pair<File, Int>>()
         queue.add(root to 0)
         while (queue.isNotEmpty()) {
+            if (stopped()) {
+                stoppedEarly = true
+                break
+            }
             val (folder, depth) = queue.removeFirst()
             folders++
             if (folders > MAX_FOLDERS) {
-                stopped = true
+                stoppedEarly = true
                 break
             }
-            val children = runCatching { folder.listFiles() }.getOrNull() ?: continue
+            val children = runCatching { folder.listFiles() }.getOrNull()
+            if (children == null) {
+                onStep(folders, files.size)
+                continue
+            }
             for (child in children.sortedBy { it.name.lowercase() }) {
+                if (!hidden && child.name.startsWith(".")) continue
                 if (child.isDirectory) {
                     if (depth >= MAX_DEPTH) continue
-                    if (child.name.startsWith(".")) continue
                     if (child.name in PASSED_OVER) continue
                     queue.add(child to depth + 1)
                 } else {
@@ -67,13 +87,13 @@ object DeviceScan {
                     if (child.length() <= 0L) continue
                     files.add(child)
                     if (files.size >= MAX_FILES) {
-                        stopped = true
                         return Found(files, folders, true)
                     }
                 }
             }
+            onStep(folders, files.size)
         }
-        return Found(files, folders, stopped)
+        return Found(files, folders, stoppedEarly)
     }
 
     /**
