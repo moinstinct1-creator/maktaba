@@ -13,6 +13,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -938,7 +943,16 @@ fun PdfReaderScreen(
             ReaderTopBar(
                 title = loaded.title,
                 onBack = onClose,
-                modifier = Modifier.align(Alignment.TopCenter),
+                // The bar keeps clear of the status bar and of the cutout in either way he holds
+                // the phone: upright, or lying sideways with the cutout at one end. The lock sits
+                // first among the options, so a narrow bar never drops it off the end.
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                        ),
+                    ),
                 actions = {
                     if (lockX || PdfPlacement.holds(zoom)) {
                         Row(
