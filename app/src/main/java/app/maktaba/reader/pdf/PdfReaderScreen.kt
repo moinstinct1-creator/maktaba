@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
@@ -197,12 +198,23 @@ fun PdfReaderScreen(
     // The eyedropper, waiting for him to touch the page.
     var dropping by remember { mutableStateOf(false) }
     var openText by remember { mutableStateOf<Long?>(null) }
+    // «وضع التعديل» turned off while a page is open ends the editing there and then, so no tool
+    // is left standing over a document he has made read-only.
+    LaunchedEffect(prefs.pdfEditing) {
+        if (!prefs.pdfEditing) {
+            editing = false
+            openText = null
+        }
+    }
+
     var laser by remember { mutableStateOf<List<Pair<Long, InkStroke>>>(emptyList()) }
     var laserNow by remember { mutableStateOf(0L) }
     var marquee by remember { mutableStateOf<FloatArray?>(null) }
     var marqueeStart by remember { mutableStateOf<InkPoint?>(null) }
     /** The last place his finger was while he drew a selection, which the magnifier enlarges. */
     var selectAt by remember { mutableStateOf<InkPoint?>(null) }
+    /** Where the eraser stood at the previous touch, so the ground between two touches is swept too. */
+    var eraseFrom by remember { mutableStateOf<InkPoint?>(null) }
     /** The loop his finger draws in «تحديد حر». */
     var loop by remember { mutableStateOf<List<InkPoint>>(emptyList()) }
     var grabbingStroke by remember { mutableStateOf<Pair<Offset, InkPoint>?>(null) }
@@ -491,6 +503,8 @@ fun PdfReaderScreen(
             face = textSet.face,
             spacing = textSet.spacing,
             boxStyle = textSet.boxStyle,
+            wide = 0.86f,
+            high = 0f,
         )
         val target = layersOf(page).firstOrNull { it.id == layerId }?.id
             ?: layersOf(page).firstOrNull()?.id
@@ -690,16 +704,44 @@ fun PdfReaderScreen(
         // The eraser is as wide as the pen is thick; the area eraser takes a wider bite than the
         // stroke eraser, which lifts one line at a time.
         val radius = strokeWidth() * (if (strokeEraser) 1.6f else 3.4f)
+        val from = eraseFrom ?: point
+        // His finger can travel further between two touch events than the eraser is wide. Without
+        // the steps in between, everything it passed over is never tested, and the marks it jumped
+        // over stay on the page as dots that a second quick pass jumps over again.
+        val far = kotlin.math.hypot(point.x - from.x, point.y - from.y)
+        val steps = if (radius <= 0f) 1 else (far / (radius * 0.4f)).toInt().coerceIn(1, 96)
+        var layers = layersOf(page)
         var changed = false
-        // «مسح قلم التحديد فقط»: the band goes and the ink under it stays.
-        val onlyBands = prefs.eraseHighlightOnly
-        val layers = layersOf(page).map { layer ->
-            val kept = layer.strokes.filterNot {
-                (!onlyBands || it.highlighter) && it.touchedBy(point.x, point.y, radius)
+        for (step in 1..steps) {
+            val cx = from.x + (point.x - from.x) * step / steps
+            val cy = from.y + (point.y - from.y) * step / steps
+            layers = layers.map { layer ->
+                val kept = ArrayList<InkStroke>(layer.strokes.size)
+                layer.strokes.forEach { stroke ->
+                    if (prefs.eraseHighlightOnly && !stroke.highlighter) {
+                        kept.add(stroke)
+                        return@forEach
+                    }
+                    if (strokeEraser) {
+                        // The line eraser: the whole stroke it touches goes, ends and all.
+                        if (stroke.touchedBy(cx, cy, radius)) changed = true else kept.add(stroke)
+                    } else {
+                        // The area eraser: only what falls inside its circle goes. A stroke that runs
+                        // into the circle and out again comes back as the parts outside it, so the
+                        // far ends of a line he only clipped stay where they were.
+                        val parts = stroke.splitOutside(cx, cy, radius)
+                        if (parts.size == 1 && parts[0].size == stroke.points.size) {
+                            kept.add(stroke)
+                        } else {
+                            changed = true
+                            parts.forEach { run -> kept.add(stroke.copy(id = strokeSeq++, points = run)) }
+                        }
+                    }
+                }
+                layer.copy(strokes = kept)
             }
-            if (kept.size != layer.strokes.size) changed = true
-            layer.copy(strokes = kept)
         }
+        eraseFrom = point
         if (changed) {
             keepUndo()
             withLayers(page, layers)
@@ -917,6 +959,7 @@ fun PdfReaderScreen(
                             }
                         }
                     }
+                    if (tool == EditTool.Eraser) eraseFrom = null
                     if (editing && tool == EditTool.Select) {
                         val box = marquee
                         when {
@@ -1027,6 +1070,9 @@ fun PdfReaderScreen(
                             openText = openText,
                         ),
                         onText = textEdited,
+                        onBox = { id, wide, high ->
+                            changeText(id) { it.copy(wide = wide, high = high) }
+                        },
                     )
                 } else {
                     Text("يُصوَّر…", color = Soft, fontSize = 13.sp)
@@ -1097,16 +1143,18 @@ fun PdfReaderScreen(
                         }
                         Spacer(Modifier.size(4.dp))
                     }
-                    IconButton(onClick = {
-                        if (!editing && scrolling) prefs.choosePdfViewMode("pages")
-                        editing = !editing
-                        bars.reveal()
-                    }) {
-                        Icon(
-                            if (editing) Icons.Filled.Check else Icons.Filled.Create,
-                            contentDescription = if (editing) "إنهاء الكتابة" else "الكتابة على الصفحة",
-                            tint = if (editing) Accent else Charcoal,
-                        )
+                    if (prefs.pdfEditing) {
+                        IconButton(onClick = {
+                            if (!editing && scrolling) prefs.choosePdfViewMode("pages")
+                            editing = !editing
+                            bars.reveal()
+                        }) {
+                            Icon(
+                                if (editing) Icons.Filled.Check else Icons.Filled.Create,
+                                contentDescription = if (editing) "إنهاء الكتابة" else "الكتابة على الصفحة",
+                                tint = if (editing) Accent else Charcoal,
+                            )
+                        }
                     }
                     IconButton(onClick = { saveNote = null; saveOpen = true }) {
                         Icon(
@@ -1130,6 +1178,7 @@ fun PdfReaderScreen(
                     Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
+                        .imePadding()
                         .onGloballyPositioned { barTop = it.positionInParent().y },
                 ) {
                     if (tool == EditTool.Text) {
@@ -1440,6 +1489,14 @@ fun PdfReaderScreen(
                         subtitle = "أطفئه لتبقى للصفحة حدودها",
                         checked = prefs.paperFollowsScreen,
                     ) { prefs.choosePaperFollowsScreen(it) }
+                    Spacer(Modifier.height(6.dp))
+                    // His way out: with this off the document is a document to read, and the pen
+                    // has no entry anywhere.
+                    PageSettingRow(
+                        title = "وضع التعديل",
+                        subtitle = "أطفئه فيصير المستند للقراءة وحدها",
+                        checked = prefs.pdfEditing,
+                    ) { prefs.choosePdfEditing(it) }
                     Spacer(Modifier.height(10.dp))
                     Text("المظهر", fontSize = 14.sp, color = Soft)
                     ThemeControl(prefs) { }
@@ -1524,6 +1581,7 @@ private fun ScrolledPage(
                             pageHeight = shown.height.toFloat(),
                             open = false,
                             onText = {},
+                            onBox = { _, _, _ -> },
                         )
                     }
                 }

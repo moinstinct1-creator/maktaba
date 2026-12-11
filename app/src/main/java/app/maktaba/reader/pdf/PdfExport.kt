@@ -131,6 +131,20 @@ object PdfExport {
             return
         }
 
+        if (stroke.highlighter) {
+            // The band he sees on the screen, written as one path: one even width, round ends, and
+            // the transparency applied once, so the file does not carry the joins as darker patches.
+            val band = Path()
+            band.moveTo(points[0].x * pageWidth, points[0].y * pageHeight)
+            for (i in 1 until points.size) {
+                band.lineTo(points[i].x * pageWidth, points[i].y * pageHeight)
+            }
+            paint.strokeWidth = base.coerceAtLeast(0.8f)
+            paint.strokeCap = Paint.Cap.ROUND
+            canvas.drawPath(band, paint)
+            return
+        }
+
         for (i in 1 until points.size) {
             val ax = points[i - 1].x * pageWidth
             val ay = points[i - 1].y * pageHeight
@@ -174,28 +188,29 @@ object PdfExport {
         val lines = box.text.split('\n')
         val step = paint.textSize * 1.35f * box.spacing.coerceIn(0.7f, 2.4f)
         val x = box.x * pageWidth
+        // The box is the one shape he set with the corners on the page, so the file keeps it whole
+        // round the words rather than one strip per line.
+        val frameWide = box.wide.coerceIn(0.12f, 1f) * pageWidth
+        val top = box.y * pageHeight
+        val wordsHigh = paint.textSize + (lines.size - 1) * step
+        val frameHigh = if (box.high > 0f) box.high * pageHeight else wordsHigh + paint.textSize * 0.5f
+        val pad = if (box.boxStyle != 0) paint.textSize * 0.15f else 0f
+        if (box.boxStyle != 0) {
+            // «نمط الصندوق»: a line round the words or a wash behind them, written into the file as
+            // well, so the page keeps what he saw on the screen.
+            val frame = Paint(paint)
+            frame.style = if (box.boxStyle == 1) Paint.Style.STROKE else Paint.Style.FILL
+            frame.strokeWidth = (paint.textSize * 0.06f).coerceAtLeast(0.6f)
+            frame.alpha = if (box.boxStyle == 1) 180 else 26
+            canvas.drawRect(x, top, x + frameWide, top + frameHigh, frame)
+        }
         lines.forEachIndexed { row, line ->
-            val baseline = box.y * pageHeight + paint.textSize + row * step
+            val baseline = top + paint.textSize + row * step
+            val lineWide = paint.measureText(line)
             val start = when (box.align) {
-                1 -> x - paint.measureText(line) / 2f
-                2 -> x - paint.measureText(line)
-                else -> x
-            }
-            if (box.boxStyle != 0) {
-                // «نمط الصندوق»: a line round the words or a wash behind them, written into the file
-                // as well, so the page keeps what he saw on the screen.
-                val wide = paint.measureText(line)
-                val box_ = Paint(paint)
-                box_.style = if (box.boxStyle == 1) Paint.Style.STROKE else Paint.Style.FILL
-                box_.strokeWidth = (paint.textSize * 0.06f).coerceAtLeast(0.6f)
-                box_.alpha = if (box.boxStyle == 1) 180 else 26
-                canvas.drawRect(
-                    start - paint.textSize * 0.12f,
-                    baseline - paint.textSize * 0.92f,
-                    start + wide + paint.textSize * 0.12f,
-                    baseline + paint.textSize * 0.22f,
-                    box_,
-                )
+                1 -> x + (frameWide - lineWide) / 2f
+                2 -> x + frameWide - lineWide - pad
+                else -> x + pad
             }
             canvas.drawText(line, start, baseline, paint)
             if (box.underline) {

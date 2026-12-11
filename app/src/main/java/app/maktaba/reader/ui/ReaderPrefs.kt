@@ -130,6 +130,18 @@ class ReaderPrefs(context: Context) {
         prefs.edit().putBoolean("paperFollowsScreen", value).apply()
     }
 
+    /**
+     * Whether a document may be written on at all. He asked for a switch to turn the whole editing
+     * mode off: with it off the app is a reader, the pen has no entry and the tools never appear.
+     * On by default, so nothing changes until he asks for it.
+     */
+    var pdfEditing by mutableStateOf(prefs.getBoolean("pdfEditing", true))
+
+    fun choosePdfEditing(value: Boolean) {
+        pdfEditing = value
+        prefs.edit().putBoolean("pdfEditing", value).apply()
+    }
+
     /** «مسح قلم التحديد فقط»: the eraser lifts the highlighter's bands and leaves the ink. */
     var eraseHighlightOnly by mutableStateOf(prefs.getBoolean("eraseHighlightOnly", false))
 

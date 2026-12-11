@@ -3,8 +3,11 @@ package app.maktaba.reader.pdf
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -97,6 +100,30 @@ data class InkStroke(
 
     fun with(colour: Int = this.colour, width: Float = this.width): InkStroke =
         copy(colour = colour, width = width)
+
+    /**
+     * What an area eraser leaves of this stroke: the parts that lie outside its circle, each part
+     * its own stroke. A stroke that runs into the eraser and out again comes back as two, which is
+     * what «ممحاة المنطقة» means — the eraser takes a bite out of the line, not the whole line.
+     */
+    fun splitOutside(cx: Float, cy: Float, radius: Float): List<List<InkPoint>> {
+        if (points.isEmpty()) return emptyList()
+        val reach = radius + width / 2f
+        val runs = ArrayList<List<InkPoint>>()
+        var run = ArrayList<InkPoint>()
+        points.forEach { p ->
+            if (hypot(p.x - cx, p.y - cy) <= reach) {
+                if (run.size > 2) runs.add(run)
+                run = ArrayList()
+            } else {
+                run.add(p)
+            }
+        }
+        // Two points left at the end of a line are a dot on the page, not a piece of the line: it
+        // goes with the rest of what the eraser took.
+        if (run.size > 2 || (points.size == 1 && run.size == 1)) runs.add(run)
+        return runs
+    }
 }
 
 /** Whether a point sits inside the loop a free selection drew, by counting the crossings of a ray. */
@@ -144,6 +171,9 @@ data class InkText(
     val spacing: Float = 1f,
     /** 0 no frame, 1 a line round the words, 2 a wash behind them. */
     val boxStyle: Int = 0,
+    /** How wide the box is, as a share of the page's width; and how tall, 0 being as tall as the words. */
+    val wide: Float = 0.86f,
+    val high: Float = 0f,
 )
 
 data class InkLayer(
@@ -181,6 +211,30 @@ fun DrawScope.drawInkStroke(stroke: InkStroke, pageWidth: Float, pageHeight: Flo
 
     if (points.size == 1) {
         drawCircle(colour, radius = base / 2f, center = at(points[0]))
+        return
+    }
+
+    if (stroke.highlighter) {
+        // A highlighter is not a pen: it lays one band of even width, and the band is drawn once so
+        // the overlaps at every joint do not darken it into a smear. A soft edge under it, a touch
+        // wider and fainter, is what makes it read as a marker rather than a strip of paint.
+        val band = Path()
+        band.moveTo(at(points[0]).x, at(points[0]).y)
+        for (i in 1 until points.size) {
+            val p = at(points[i])
+            band.lineTo(p.x, p.y)
+        }
+        val wide = base.coerceAtLeast(1.5f)
+        drawPath(
+            band,
+            colour.copy(alpha = colour.alpha * 0.35f),
+            style = Stroke(width = wide * 1.18f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawPath(
+            band,
+            colour,
+            style = Stroke(width = wide, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
         return
     }
 
@@ -357,6 +411,8 @@ class InkStore(context: Context) {
                         direction = text.optInt("direction"),
                         spacing = text.optDouble("spacing", 1.0).toFloat(),
                         boxStyle = text.optInt("boxStyle"),
+                        wide = text.optDouble("wide", 0.86).toFloat(),
+                        high = text.optDouble("high", 0.0).toFloat(),
                     ),
                 )
             }
@@ -413,7 +469,9 @@ class InkStore(context: Context) {
                         .put("list", text.list)
                         .put("direction", text.direction)
                         .put("spacing", text.spacing.toDouble())
-                        .put("boxStyle", text.boxStyle),
+                        .put("boxStyle", text.boxStyle)
+                        .put("wide", text.wide.toDouble())
+                        .put("high", text.high.toDouble()),
                 )
             }
             out.put(

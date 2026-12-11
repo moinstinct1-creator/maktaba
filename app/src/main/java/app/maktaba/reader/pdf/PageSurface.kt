@@ -2,6 +2,14 @@ package app.maktaba.reader.pdf
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -80,7 +89,11 @@ data class PageSurfaceState(
  * mark can never drift away from the line it was drawn on.
  */
 @Composable
-fun PageSurface(state: PageSurfaceState, onText: (Long, String) -> Unit) {
+fun PageSurface(
+    state: PageSurfaceState,
+    onText: (Long, String) -> Unit,
+    onBox: (Long, Float, Float) -> Unit,
+) {
     val shown = state.bitmap ?: return
     if (state.fittedX <= 0f) return
     val density = LocalDensity.current
@@ -164,11 +177,39 @@ fun PageSurface(state: PageSurfaceState, onText: (Long, String) -> Unit) {
                         pageHeight = state.fittedY,
                         open = box.id == state.openText,
                         onText = { typed -> onText(box.id, typed) },
+                        onBox = onBox,
                     )
                 }
             }
         }
     }
+}
+
+/** One corner of the frame he is writing in: pull it, and the box takes the size he gives it. */
+@Composable
+private fun BoxScope.Corner(
+    where: Alignment,
+    sx: Float,
+    sy: Float,
+    onPull: (Float, Float) -> Unit,
+) {
+    Box(
+        Modifier
+            .align(where)
+            .offset(
+                x = if (sx < 0f) (-7).dp else 7.dp,
+                y = if (sy < 0f) (-7).dp else 7.dp,
+            )
+            .size(14.dp)
+            .background(Color.White, RoundedCornerShape(3.dp))
+            .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(3.dp))
+            .pointerInput(Unit) {
+                detectDragGestures { change, drag ->
+                    change.consume()
+                    onPull(sx * drag.x, sy * drag.y)
+                }
+            },
+    )
 }
 
 /** The face the app writes in unless he chooses another: it carries Arabic and its marks. */
@@ -207,6 +248,7 @@ internal fun TextOnPage(
     pageHeight: Float,
     open: Boolean,
     onText: (String) -> Unit,
+    onBox: (Long, Float, Float) -> Unit,
 ) {
     if (pageWidth <= 0f || pageHeight <= 0f) return
     val density = LocalDensity.current
@@ -245,19 +287,26 @@ internal fun TextOnPage(
     }
     val x = with(density) { (box.x * pageWidth).toDp() }
     val y = with(density) { (box.y * pageHeight).toDp() }
-    val wide = with(density) { (pageWidth * 0.86f).toDp() }
+    // The width he set for the box, and its height if he set one; otherwise as wide as a box opens
+    // and as tall as the words make it.
+    val wide = with(density) { (pageWidth * box.wide.coerceIn(0.12f, 1f)).toDp() }
+    var autoHigh by remember(box.id) { mutableStateOf(0f) }
+    val high = if (box.high > 0f) with(density) { (box.high * pageHeight).toDp() } else null
     val focus = remember { FocusRequester() }
     LaunchedEffect(open) {
         if (open) runCatching { focus.requestFocus() }
     }
     if (open) {
+        // The frame he writes in, and the corners he pulls to set its size. Both only while the box
+        // is his: once he leaves it the frame goes and the words stay on the page as part of it.
         Box(
             Modifier
                 .offset(x = x, y = y)
                 .width(wide)
+                .let { base -> if (high != null) base.height(high) else base }
+                .onSizeChanged { autoHigh = it.height.toFloat() }
                 .background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
-                .border(1.dp, Color(0x66C0633C), RoundedCornerShape(3.dp))
-                .padding(horizontal = 4.dp, vertical = 3.dp),
+                .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(4.dp)),
         ) {
             BasicTextField(
                 value = shown,
@@ -271,9 +320,24 @@ internal fun TextOnPage(
                 cursorBrush = SolidColor(Color(box.colour)),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .let { base -> if (high != null) base.height(high) else base }
                     .defaultMinSize(minHeight = with(density) { (sizePx * 1.3f).toDp() })
-                    .focusRequester(focus),
+                    .focusRequester(focus)
+                    .padding(horizontal = 4.dp, vertical = 3.dp),
             )
+            val pull: (Float, Float) -> Unit = { dx, dy ->
+                val baseHigh = if (box.high > 0f) box.high
+                else (autoHigh / pageHeight).coerceAtLeast(0.02f)
+                onBox(
+                    box.id,
+                    (box.wide + dx / pageWidth).coerceIn(0.12f, 1f),
+                    (baseHigh + dy / pageHeight).coerceIn(0.02f, 1f),
+                )
+            }
+            Corner(Alignment.TopStart, -1f, -1f, pull)
+            Corner(Alignment.TopEnd, 1f, -1f, pull)
+            Corner(Alignment.BottomStart, -1f, 1f, pull)
+            Corner(Alignment.BottomEnd, 1f, 1f, pull)
         }
     } else if (box.text.isNotEmpty()) {
         // «نمط الصندوق»: the words can stand alone, sit inside a line, or lie on a wash. Nothing is
