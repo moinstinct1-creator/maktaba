@@ -190,6 +190,8 @@ private class BarCalls(
     val onTextWeightOn: (Boolean) -> Unit,
     val onLaserShape: (Int) -> Unit,
     val onLaserRainbow: (Boolean) -> Unit,
+    val onSelectFree: (Boolean) -> Unit,
+    val onSelectPartial: (Boolean) -> Unit,
     val onDeleteSelection: () -> Unit,
     val onCopySelection: () -> Unit,
     val canUndo: Boolean,
@@ -254,6 +256,11 @@ fun PdfEditBar(
     onLaserShape: (Int) -> Unit = {},
     laserRainbow: Boolean = false,
     onLaserRainbow: (Boolean) -> Unit = {},
+    /** «تحديد حر» or «مستطيل», and whether a mark the loop only clips comes with it. */
+    selectFree: Boolean = false,
+    onSelectFree: (Boolean) -> Unit = {},
+    selectPartial: Boolean = true,
+    onSelectPartial: (Boolean) -> Unit = {},
     /** «مسح كل الكتابة بخط اليد»: every mark on this page goes, in one step to undo. */
     onEraseAll: () -> Unit = {},
 ) {
@@ -279,6 +286,7 @@ fun PdfEditBar(
             onEyedropper = onEyedropper, onDeleteSelection = onDeleteSelection,
             onOpacity = onOpacity, onTextWeight = onTextWeight, onTextWeightOn = onTextWeightOn,
             onLaserShape = onLaserShape, onLaserRainbow = onLaserRainbow,
+            onSelectFree = onSelectFree, onSelectPartial = onSelectPartial,
             onCopySelection = onCopySelection, canUndo = canUndo, canRedo = canRedo,
             onEraseAll = onEraseAll,
         ),
@@ -314,6 +322,8 @@ fun PdfEditBar(
     val pickTextWeightOn: (Boolean) -> Unit = remember { { value -> current.onTextWeightOn(value) } }
     val pickLaserShape: (Int) -> Unit = remember { { value -> current.onLaserShape(value) } }
     val pickLaserRainbow: (Boolean) -> Unit = remember { { value -> current.onLaserRainbow(value) } }
+    val pickSelectFree: (Boolean) -> Unit = remember { { value -> current.onSelectFree(value) } }
+    val pickSelectPartial: (Boolean) -> Unit = remember { { value -> current.onSelectPartial(value) } }
 
     Column(Modifier.fillMaxWidth().background(CreamDeep)) {
         hint?.let { name ->
@@ -386,7 +396,11 @@ fun PdfEditBar(
                             )
                         }
                         Spacer(Modifier.weight(1f))
-                        Text(cardTitle(tool), fontSize = 15.sp, color = CardInk)
+                        Text(
+                            if (tool == EditTool.Select && hasSelection) "تغيير الأسلوب" else cardTitle(tool),
+                            fontSize = 15.sp,
+                            color = CardInk,
+                        )
                         Spacer(Modifier.weight(1f))
                         Spacer(Modifier.size(34.dp))
                     }
@@ -420,6 +434,10 @@ fun PdfEditBar(
                 onTextWeightOn = pickTextWeightOn,
                 onLaserShape = pickLaserShape,
                 onLaserRainbow = pickLaserRainbow,
+                selectFree = selectFree,
+                selectPartial = selectPartial,
+                onSelectFree = pickSelectFree,
+                onSelectPartial = pickSelectPartial,
                 onNewColour = openColourPicker,
                 onSets = openSets,
                         onDeleteSelection = deleteNow,
@@ -770,6 +788,10 @@ private fun EditPanel(
     onTextWeightOn: (Boolean) -> Unit,
     onLaserShape: (Int) -> Unit,
     onLaserRainbow: (Boolean) -> Unit,
+    selectFree: Boolean,
+    selectPartial: Boolean,
+    onSelectFree: (Boolean) -> Unit,
+    onSelectPartial: (Boolean) -> Unit,
     onNewColour: () -> Unit,
     onSets: () -> Unit,
     onDeleteSelection: () -> Unit,
@@ -818,6 +840,9 @@ when (tool) {
                 )
         }
         EditTool.Select -> {
+            // His picture: the two ways of drawing a selection, then whether a clipped mark counts.
+            SelectGlyphRow(selectFree, onSelectFree)
+            SwitchRow("تضمين العناصر المحددة بصورة جزئية", "تأتي معه العلامة التي يمسّها التحديد ولو بعضها", selectPartial, onSelectPartial)
             if (hasSelection) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
@@ -844,7 +869,9 @@ when (tool) {
                     )
                     Text("اسحب ما حدّدته لتحريكه", fontSize = 11.sp, color = CardSoft)
                 }
-                SizeRow(size, onSize)
+                // «تغيير الأسلوب»: the thickness of what he selected, the value on the knob as his
+                // picture has it, then its colour.
+                ValueSlider(size, onSize, tint = Color(colour))
                 ColourRow(
                     colour = colour,
                     palette = palette,
@@ -1627,6 +1654,13 @@ private fun MarkerCard(
             )
         }
     }
+}
+
+/** The two ways of drawing a selection: a free loop and a box, each drawn dotted as his picture has them. */
+@Composable
+private fun SelectGlyphRow(free: Boolean, onFree: (Boolean) -> Unit) {
+    ChoiceRow("تحديد حر", selected = free) { onFree(true) }
+    ChoiceRow("مستطيل", selected = !free) { onFree(false) }
 }
 
 /** «ضبط سمك النص»: three thicknesses, written as the letter they make thicker. */

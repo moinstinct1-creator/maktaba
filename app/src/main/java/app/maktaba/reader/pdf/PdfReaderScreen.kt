@@ -201,6 +201,8 @@ fun PdfReaderScreen(
     var laserNow by remember { mutableStateOf(0L) }
     var marquee by remember { mutableStateOf<FloatArray?>(null) }
     var marqueeStart by remember { mutableStateOf<InkPoint?>(null) }
+    /** The loop his finger draws in «تحديد حر». */
+    var loop by remember { mutableStateOf<List<InkPoint>>(emptyList()) }
     var grabbingStroke by remember { mutableStateOf<Pair<Offset, InkPoint>?>(null) }
     var selection by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var selectionBox by remember { mutableStateOf<FloatArray?>(null) }
@@ -519,9 +521,25 @@ fun PdfReaderScreen(
     fun selectedStrokes(): List<InkStroke> =
         layersOf(page).flatMap { it.strokes }.filter { it.id in selection }
 
-    /** What a rectangle caught: every stroke whose own bounds it touches. */
+    /** What a rectangle caught: every stroke whose own bounds it touches, or lies wholly in it. */
     fun selectIn(box: FloatArray) {
-        val caught = layersOf(page).flatMap { it.strokes }.filter { it.inside(box) }
+        val caught = layersOf(page).flatMap { it.strokes }
+            .filter { if (prefs.selectionPartial) it.inside(box) else it.whollyInside(box) }
+        selection = caught.map { it.id }.toSet()
+        selectionBox = caught.takeIf { it.isNotEmpty() }?.let { strokes ->
+            floatArrayOf(
+                strokes.minOf { it.bounds()[0] },
+                strokes.minOf { it.bounds()[1] },
+                strokes.maxOf { it.bounds()[2] },
+                strokes.maxOf { it.bounds()[3] },
+            )
+        }
+    }
+
+    /** What a free loop caught, by the same rule as the box. */
+    fun selectInLoop(drawn: List<InkPoint>) {
+        val caught = layersOf(page).flatMap { it.strokes }
+            .filter { if (prefs.selectionPartial) it.anyInsideLoop(drawn) else it.allInsideLoop(drawn) }
         selection = caught.map { it.id }.toSet()
         selectionBox = caught.takeIf { it.isNotEmpty() }?.let { strokes ->
             floatArrayOf(
@@ -537,6 +555,7 @@ fun PdfReaderScreen(
         selection = emptySet()
         selectionBox = null
         marquee = null
+        loop = emptyList()
     }
 
     /** Changing the colour or the thickness of what he selected, without redrawing it. */
@@ -789,6 +808,15 @@ fun PdfReaderScreen(
                                                 minOf(start.x, spot.x), minOf(start.y, spot.y),
                                                 maxOf(start.x, spot.x), maxOf(start.y, spot.y),
                                             )
+                                            if (prefs.selectionFree) {
+                                                val last = loop.lastOrNull()
+                                                if (last == null ||
+                                                    abs(last.x - spot.x) > 0.004f ||
+                                                    abs(last.y - spot.y) > 0.004f
+                                                ) {
+                                                    loop = loop + spot
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -861,11 +889,13 @@ fun PdfReaderScreen(
                         val box = marquee
                         when {
                             grabbingStroke != null -> Unit
+                            prefs.selectionFree && loop.size > 2 -> selectInLoop(loop)
                             box != null -> selectIn(box)
                             else -> clearSelection()
                         }
                         marquee = null
                         marqueeStart = null
+                        loop = emptyList()
                         grabbingStroke = null
                     }
                     if (editing && tool != EditTool.Pan) {
@@ -1097,6 +1127,10 @@ fun PdfReaderScreen(
                         onLaserShape = { prefs.chooseLaserShape(it) },
                         laserRainbow = prefs.laserRainbow,
                         onLaserRainbow = { prefs.chooseLaserRainbow(it) },
+                        selectFree = prefs.selectionFree,
+                        onSelectFree = { prefs.chooseSelectionFree(it) },
+                        selectPartial = prefs.selectionPartial,
+                        onSelectPartial = { prefs.chooseSelectionPartial(it) },
                         onEraseAll = {
                             // Every mark on this page, in one step that «تراجع» puts back.
                             keepUndo()

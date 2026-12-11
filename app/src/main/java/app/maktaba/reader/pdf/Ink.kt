@@ -77,6 +77,19 @@ data class InkStroke(
         return false
     }
 
+    /** Whether the whole stroke lies within the box, not merely some of it. */
+    fun whollyInside(box: FloatArray): Boolean {
+        val b = bounds()
+        return b[0] >= box[0] && b[1] >= box[1] && b[2] <= box[2] && b[3] <= box[3]
+    }
+
+    /** Whether any point of the stroke falls inside the loop he drew with «تحديد حر». */
+    fun anyInsideLoop(loop: List<InkPoint>): Boolean = points.any { insideLoop(it, loop) }
+
+    /** Whether every point of the stroke falls inside that loop. */
+    fun allInsideLoop(loop: List<InkPoint>): Boolean =
+        points.isNotEmpty() && points.all { insideLoop(it, loop) }
+
     fun inside(box: FloatArray): Boolean {
         val b = bounds()
         return b[2] >= box[0] && b[0] <= box[2] && b[3] >= box[1] && b[1] <= box[3]
@@ -84,6 +97,24 @@ data class InkStroke(
 
     fun with(colour: Int = this.colour, width: Float = this.width): InkStroke =
         copy(colour = colour, width = width)
+}
+
+/** Whether a point sits inside the loop a free selection drew, by counting the crossings of a ray. */
+private fun insideLoop(p: InkPoint, loop: List<InkPoint>): Boolean {
+    if (loop.size < 3) return false
+    var inside = false
+    var j = loop.size - 1
+    for (i in loop.indices) {
+        val a = loop[i]
+        val b = loop[j]
+        if ((a.y > p.y) != (b.y > p.y) &&
+            p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
+        ) {
+            inside = !inside
+        }
+        j = i
+    }
+    return inside
 }
 
 /** Typed words on the page: a box he placed, with the size, colour and alignment he chose. */

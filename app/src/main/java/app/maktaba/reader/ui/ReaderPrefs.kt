@@ -130,6 +130,22 @@ class ReaderPrefs(context: Context) {
         prefs.edit().putBoolean("paperFollowsScreen", value).apply()
     }
 
+    /** «تحديد حر» draws a loop; «مستطيل» draws a box. */
+    var selectionFree by mutableStateOf(prefs.getBoolean("selectionFree", false))
+
+    fun chooseSelectionFree(value: Boolean) {
+        selectionFree = value
+        prefs.edit().putBoolean("selectionFree", value).apply()
+    }
+
+    /** «تضمين العناصر المحددة بصورة جزئية»: whether a mark the loop only clips comes with it. */
+    var selectionPartial by mutableStateOf(prefs.getBoolean("selectionPartial", true))
+
+    fun chooseSelectionPartial(value: Boolean) {
+        selectionPartial = value
+        prefs.edit().putBoolean("selectionPartial", value).apply()
+    }
+
     /** How much of the page under a highlight stays visible, 0.15 dark to 1 solid. */
     var highAlpha by mutableStateOf(prefs.getFloat("highAlpha", 0.32f))
 
