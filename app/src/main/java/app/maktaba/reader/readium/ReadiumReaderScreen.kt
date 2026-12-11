@@ -566,19 +566,20 @@ fun ReadiumReaderScreen(
             }
         }
 
-        // The progress ruler he asked for: a thin line along the bottom edge of the page, with
-        // small marks along it and a bead at the place he has reached. It is drawn over the page
-        // and never changes its size.
-        if (handle.ready) {
+        // The progress ruler he asked for, now at the top: it hangs under the top bar and leaves
+        // with it, so the bottom of the screen is the page and nothing else. It is drawn over the
+        // page and never changes its size.
+        if (handle.ready && handle.barsVisible) {
             ProgressRuler(
                 fraction = handle.fraction,
-                big = handle.barsVisible,
+                big = true,
                 onSeek = { handle.goToFraction(it) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(bottomGesture),
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = RULER_TOP_GAP),
             )
         }
     }
@@ -893,6 +894,9 @@ private fun android.content.Context.findActivity(): android.app.Activity? {
     }
     return null
 }
+
+/** The height the top bar takes, so the ruler hangs directly under it. */
+private val RULER_TOP_GAP = 56.dp
 
 private const val BARS_VISIBLE_MS = 4_000L
 private const val MARK_NOTE_MS = 2_000L
