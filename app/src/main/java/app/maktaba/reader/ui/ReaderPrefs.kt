@@ -130,6 +130,46 @@ class ReaderPrefs(context: Context) {
         prefs.edit().putBoolean("paperFollowsScreen", value).apply()
     }
 
+    /** How much of the page under a highlight stays visible, 0.15 dark to 1 solid. */
+    var highAlpha by mutableStateOf(prefs.getFloat("highAlpha", 0.32f))
+
+    fun chooseHighAlpha(value: Float) {
+        highAlpha = value.coerceIn(0.15f, 1f)
+        prefs.edit().putFloat("highAlpha", highAlpha).apply()
+    }
+
+    /** «ضبط سمك النص»: whether the highlighter takes the thickness he chose, and which one. */
+    var textWeightOn by mutableStateOf(prefs.getBoolean("textWeightOn", true))
+
+    fun chooseTextWeightOn(value: Boolean) {
+        textWeightOn = value
+        prefs.edit().putBoolean("textWeightOn", value).apply()
+    }
+
+    /** 0 fine, 1 medium, 2 broad. */
+    var textWeight by mutableStateOf(prefs.getInt("textWeight", 1))
+
+    fun chooseTextWeight(value: Int) {
+        textWeight = value.coerceIn(0, 2)
+        prefs.edit().putInt("textWeight", textWeight).apply()
+    }
+
+    /** The laser's shape: 0 a point, 1 a short line, 2 a long line. */
+    var laserShape by mutableStateOf(prefs.getInt("laserShape", 0))
+
+    fun chooseLaserShape(value: Int) {
+        laserShape = value.coerceIn(0, 2)
+        prefs.edit().putInt("laserShape", laserShape).apply()
+    }
+
+    /** Whether the laser runs through the hues («قوس قزح») or keeps one colour. */
+    var laserRainbow by mutableStateOf(prefs.getBoolean("laserRainbow", false))
+
+    fun chooseLaserRainbow(value: Boolean) {
+        laserRainbow = value
+        prefs.edit().putBoolean("laserRainbow", value).apply()
+    }
+
     /** The colours he made himself, newest first, kept on the phone between one page and the next. */
     var inkCustom by mutableStateOf(storedInkCustom())
 

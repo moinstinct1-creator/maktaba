@@ -5,11 +5,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,8 +52,13 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
@@ -94,6 +101,9 @@ import app.maktaba.reader.ui.Soft
 import app.maktaba.reader.ui.Terracotta
 import app.maktaba.reader.ui.maktabaSliderColors
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** The tools a page of a document carries. A note app's text tools have no place on a page that is
  *  a picture: there is no text layer here to align, indent or re-font. */
@@ -175,6 +185,11 @@ private class BarCalls(
     val onLayers: () -> Unit,
     val onDone: () -> Unit,
     val onEyedropper: () -> Unit,
+    val onOpacity: (Float) -> Unit,
+    val onTextWeight: (Int) -> Unit,
+    val onTextWeightOn: (Boolean) -> Unit,
+    val onLaserShape: (Int) -> Unit,
+    val onLaserRainbow: (Boolean) -> Unit,
     val onDeleteSelection: () -> Unit,
     val onCopySelection: () -> Unit,
     val canUndo: Boolean,
@@ -226,6 +241,19 @@ fun PdfEditBar(
     /** The eyedropper is waiting for a touch on the page. */
     dropping: Boolean = false,
     onEyedropper: () -> Unit = {},
+    /** How much of the page under a highlight stays visible. */
+    opacity: Float = HIGHLIGHT_ALPHA,
+    onOpacity: (Float) -> Unit = {},
+    /** «ضبط سمك النص»: the thickness he picked, and whether the highlighter takes it. */
+    textWeight: Int = 1,
+    onTextWeight: (Int) -> Unit = {},
+    textWeightOn: Boolean = true,
+    onTextWeightOn: (Boolean) -> Unit = {},
+    /** The laser's shape, and whether it walks through the hues instead of keeping one colour. */
+    laserShape: Int = 0,
+    onLaserShape: (Int) -> Unit = {},
+    laserRainbow: Boolean = false,
+    onLaserRainbow: (Boolean) -> Unit = {},
     /** «مسح كل الكتابة بخط اليد»: every mark on this page goes, in one step to undo. */
     onEraseAll: () -> Unit = {},
 ) {
@@ -249,6 +277,8 @@ fun PdfEditBar(
             onStraighten = onStraighten, onStrokeEraser = onStrokeEraser, onTextSet = onTextSet,
             onUndo = onUndo, onRedo = onRedo, onLayers = onLayers, onDone = onDone,
             onEyedropper = onEyedropper, onDeleteSelection = onDeleteSelection,
+            onOpacity = onOpacity, onTextWeight = onTextWeight, onTextWeightOn = onTextWeightOn,
+            onLaserShape = onLaserShape, onLaserRainbow = onLaserRainbow,
             onCopySelection = onCopySelection, canUndo = canUndo, canRedo = canRedo,
             onEraseAll = onEraseAll,
         ),
@@ -279,6 +309,11 @@ fun PdfEditBar(
     val deleteNow: () -> Unit = remember { { current.onDeleteSelection() } }
     val copyNow: () -> Unit = remember { { current.onCopySelection() } }
     val eraseAllNow: () -> Unit = remember { { current.onEraseAll() } }
+    val pickOpacity: (Float) -> Unit = remember { { value -> current.onOpacity(value) } }
+    val pickTextWeight: (Int) -> Unit = remember { { value -> current.onTextWeight(value) } }
+    val pickTextWeightOn: (Boolean) -> Unit = remember { { value -> current.onTextWeightOn(value) } }
+    val pickLaserShape: (Int) -> Unit = remember { { value -> current.onLaserShape(value) } }
+    val pickLaserRainbow: (Boolean) -> Unit = remember { { value -> current.onLaserRainbow(value) } }
 
     Column(Modifier.fillMaxWidth().background(CreamDeep)) {
         hint?.let { name ->
@@ -375,6 +410,16 @@ fun PdfEditBar(
                 onStraighten = pickStraighten,
                 onStrokeEraser = pickStrokeEraser,
                 onEyedropper = askEyedropper,
+                opacity = opacity,
+                textWeight = textWeight,
+                textWeightOn = textWeightOn,
+                laserShape = laserShape,
+                laserRainbow = laserRainbow,
+                onOpacity = pickOpacity,
+                onTextWeight = pickTextWeight,
+                onTextWeightOn = pickTextWeightOn,
+                onLaserShape = pickLaserShape,
+                onLaserRainbow = pickLaserRainbow,
                 onNewColour = openColourPicker,
                 onSets = openSets,
                         onDeleteSelection = deleteNow,
@@ -715,6 +760,16 @@ private fun EditPanel(
     onStraighten: (Boolean) -> Unit,
     onStrokeEraser: (Boolean) -> Unit,
     onEyedropper: () -> Unit,
+    opacity: Float,
+    textWeight: Int,
+    textWeightOn: Boolean,
+    laserShape: Int,
+    laserRainbow: Boolean,
+    onOpacity: (Float) -> Unit,
+    onTextWeight: (Int) -> Unit,
+    onTextWeightOn: (Boolean) -> Unit,
+    onLaserShape: (Int) -> Unit,
+    onLaserRainbow: (Boolean) -> Unit,
     onNewColour: () -> Unit,
     onSets: () -> Unit,
     onDeleteSelection: () -> Unit,
@@ -746,8 +801,11 @@ when (tool) {
                 )
         }
         EditTool.Laser -> {
-            SizeRow(size, onSize)
-            ColourRow(
+            // His picture: the three shapes the pointer can take, then one colour or the rainbow.
+            LaserShapes(laserShape, onLaserShape, Color(colour))
+            ChoiceRow("قوس قزح", selected = laserRainbow) { onLaserRainbow(true) }
+            ChoiceRow("لون واحد", selected = !laserRainbow) { onLaserRainbow(false) }
+            if (!laserRainbow) ColourRow(
                     colour = colour,
                     palette = palette,
                     kept = kept,
@@ -824,7 +882,14 @@ when (tool) {
             SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
         }
         EditTool.Highlighter -> {
-            SizeRow(size, onSize)
+            // His picture: the two tips, the thickness, how much shows through, the straightening
+            // hand, and the thickness of the text the highlighter is laid over.
+            HighlighterNibs(nib, onNib, Color(colour))
+            ValueSlider(size, onSize, tint = Color(colour))
+            ValueSlider(opacity, onOpacity, chequer = true, tint = Color(colour))
+            SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
+            SwitchRow("ضبط سمك النص", "يجعل عرض التظليل على سمك الكتابة", textWeightOn, onTextWeightOn)
+            TextWeightButtons(textWeight, onTextWeight)
             ColourRow(
                     colour = colour,
                     palette = palette,
@@ -1390,4 +1455,258 @@ fun fromHsv(hue: Float, saturation: Float, brightness: Float): Int {
     }
     fun channel(v: Float) = ((v + m) * 255f).toInt().coerceIn(0, 255)
     return (0xFF shl 24) or (channel(r) shl 16) or (channel(g) shl 8) or channel(b)
+}
+
+/** Where a touch on a slider falls, as a share from its start. The bar reads right to left, so the
+ *  start of the track is its right edge. */
+private fun sliderShare(px: Float, width: Float, pad: Float, rtl: Boolean): Float {
+    val a = if (rtl) width - pad else pad
+    val b = if (rtl) pad else width - pad
+    if (abs(b - a) < 1f) return 0f
+    return ((px - a) / (b - a)).coerceIn(0f, 1f)
+}
+
+/**
+ * A slider of his pictures: the number rides on the knob, and the track under it is either a line of
+ * dots — thickness — or a chequerboard that lets the colour's own transparency show, which is how
+ * much of the page under a highlight stays visible.
+ */
+@Composable
+private fun ValueSlider(
+    value: Float,
+    onChange: (Float) -> Unit,
+    chequer: Boolean = false,
+    tint: Color = Color(0xFF4CD964),
+) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val pad = with(LocalDensity.current) { 15.dp.toPx() }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .height(40.dp),
+    ) {
+        val knob = 30.dp
+        val span = (maxWidth - knob).coerceAtLeast(1.dp)
+        val f = value.coerceIn(0f, 1f)
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(rtl, pad) {
+                    detectDragGestures(
+                        onDragStart = { at -> onChange(sliderShare(at.x, size.width.toFloat(), pad, rtl)) },
+                    ) { change, _ ->
+                        onChange(sliderShare(change.position.x, size.width.toFloat(), pad, rtl))
+                    }
+                }
+                .pointerInput(rtl, pad) {
+                    detectTapGestures { at ->
+                        onChange(sliderShare(at.x, size.width.toFloat(), pad, rtl))
+                    }
+                },
+        ) {
+            val cy = size.height / 2f
+            val a = if (rtl) size.width - pad else pad
+            val b = if (rtl) pad else size.width - pad
+            val x = a + (b - a) * f
+            val from = min(a, b)
+            val to = max(a, b)
+            if (chequer) {
+                // The chequerboard is the page showing through: the ink over it is the alpha itself.
+                val cell = 4.dp.toPx()
+                val top = cy - 5.dp.toPx()
+                var column = 0
+                var cx = from
+                while (cx < to) {
+                    var row = 0
+                    var cyy = top
+                    while (cyy < top + 10.dp.toPx()) {
+                        drawRect(
+                            if ((column + row) % 2 == 0) Color(0xFF4A4A4E) else Color(0xFF6E6E73),
+                            topLeft = Offset(cx, cyy),
+                            size = androidx.compose.ui.geometry.Size(cell, cell),
+                        )
+                        cyy += cell
+                        row++
+                    }
+                    cx += cell
+                    column++
+                }
+            } else {
+                val dots = 20
+                for (i in 0..dots) {
+                    drawCircle(
+                        Color(0xFF6E6E73),
+                        radius = 2.dp.toPx(),
+                        center = Offset(from + (to - from) * i / dots, cy),
+                    )
+                }
+            }
+            val live = if (chequer) tint.copy(alpha = f.coerceIn(0.18f, 1f)) else tint
+            drawLine(live, Offset(a, cy), Offset(x, cy), strokeWidth = 9.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(live, 13.dp.toPx(), Offset(x, cy))
+            drawCircle(Color(0xFF3A3A3E), 13.dp.toPx(), Offset(x, cy), style = Stroke(1.5.dp.toPx()))
+        }
+        Box(
+            Modifier
+                .offset(x = span * f)
+                .size(knob)
+                .align(Alignment.CenterStart)
+                .background(if (chequer) Color(0xFF3A3A3E) else tint, CircleShape)
+                .border(1.5.dp, tint, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("${(f * 100).roundToInt()}", fontSize = 10.sp, color = Color.White)
+        }
+    }
+}
+
+/** The two highlighter tips of his picture: the broad one and the fine one, the one in his hand ringed. */
+@Composable
+private fun HighlighterNibs(nib: Nib, onNib: (Nib) -> Unit, tint: Color) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        MarkerCard(true, nib != Nib.Pencil, tint, Modifier.weight(1f)) { onNib(Nib.Brush) }
+        MarkerCard(false, nib == Nib.Pencil, tint, Modifier.weight(1f)) { onNib(Nib.Pencil) }
+    }
+}
+
+/** One highlighter drawn as the pen itself, with the stroke it lays down above its tip. */
+@Composable
+private fun MarkerCard(
+    broad: Boolean,
+    selected: Boolean,
+    tint: Color,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .height(92.dp)
+            .background(if (selected) CardChip else Color.Transparent, RoundedCornerShape(14.dp))
+            .border(1.5.dp, if (selected) tint else Color.Transparent, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val bodyW = if (broad) w * 0.19f else w * 0.14f
+            val cx = w / 2f
+            val bodyTop = h * 0.46f
+            drawRoundRect(
+                Color(0xFF4A4A4E),
+                topLeft = Offset(cx - bodyW / 2f, bodyTop),
+                size = androidx.compose.ui.geometry.Size(bodyW, h * 0.46f),
+                cornerRadius = CornerRadius(bodyW * 0.35f),
+            )
+            drawRect(
+                Color(0xFF6E6E73),
+                topLeft = Offset(cx - bodyW / 2f, bodyTop + h * 0.11f),
+                size = androidx.compose.ui.geometry.Size(bodyW, h * 0.045f),
+            )
+            // The chisel: broad or fine, and always the colour in his hand.
+            val tip = Path().apply {
+                moveTo(cx - bodyW / 2f, bodyTop)
+                lineTo(cx - bodyW / 2f - (if (broad) bodyW * 0.30f else bodyW * 0.12f), bodyTop - h * 0.15f)
+                lineTo(cx + bodyW * 0.80f, bodyTop - h * 0.15f)
+                lineTo(cx + bodyW / 2f, bodyTop)
+                close()
+            }
+            drawPath(tip, tint)
+            drawLine(
+                tint,
+                Offset(cx - w * 0.30f, h * 0.20f),
+                Offset(cx + w * 0.12f, h * 0.20f),
+                strokeWidth = if (broad) h * 0.075f else h * 0.032f,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
+/** «ضبط سمك النص»: three thicknesses, written as the letter they make thicker. */
+@Composable
+private fun TextWeightButtons(weight: Int, onWeight: (Int) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(2, 1, 0).forEach { level ->
+            val active = weight == level
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .background(if (active) CardChip else Color.Transparent, RoundedCornerShape(12.dp))
+                    .border(
+                        1.5.dp,
+                        if (active) Color(0xFF4C8DFF) else Color(0xFF3A3A3E),
+                        RoundedCornerShape(12.dp),
+                    )
+                    .clickable { onWeight(level) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "T",
+                    fontSize = 18.sp,
+                    color = CardInk,
+                    fontWeight = when (level) {
+                        2 -> FontWeight.Bold
+                        1 -> FontWeight.Normal
+                        else -> FontWeight.Light
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** The laser's three shapes, drawn as what they leave on the page. */
+@Composable
+private fun LaserShapes(shape: Int, onShape: (Int) -> Unit, tint: Color) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(0, 1, 2).forEach { index ->
+            val active = shape == index
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .background(if (active) CardChip else Color.Transparent, RoundedCornerShape(12.dp))
+                    .clickable { onShape(index) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(46.dp)) {
+                    when (index) {
+                        0 -> drawCircle(tint, 5.dp.toPx(), center = center)
+                        1 -> drawLine(
+                            tint,
+                            Offset(size.width * 0.24f, size.height / 2f),
+                            Offset(size.width * 0.76f, size.height / 2f),
+                            strokeWidth = 2.5.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                        else -> drawLine(
+                            tint,
+                            Offset(size.width * 0.14f, size.height / 2f),
+                            Offset(size.width * 0.86f, size.height / 2f),
+                            strokeWidth = 7.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

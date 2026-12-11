@@ -808,13 +808,22 @@ fun PdfReaderScreen(
                                                 // He has started marking the page: the settings
                                                 // layer goes, and the page has the room.
                                                 panelOpen = false
+                                                val thick = when {
+                                                    tool == EditTool.Laser ->
+                                                        LASER_WIDTHS[prefs.laserShape.coerceIn(0, 2)]
+                                                    tool == EditTool.Highlighter && prefs.textWeightOn ->
+                                                        TEXT_WEIGHTS[prefs.textWeight.coerceIn(0, 2)]
+                                                    else -> 1f
+                                                }
                                                 live = InkStroke(
                                                     id = strokeSeq,
                                                     nib = nib,
                                                     colour = inkColour,
-                                                    width = strokeWidth(),
+                                                    width = strokeWidth() * thick,
                                                     points = listOf(spot),
                                                     highlighter = tool == EditTool.Highlighter,
+                                                    alpha = prefs.highAlpha,
+                                                    rainbow = tool == EditTool.Laser && prefs.laserRainbow,
                                                 )
                                             } else {
                                                 addPoint(spot)
@@ -1078,6 +1087,16 @@ fun PdfReaderScreen(
                         onSets = { prefs.chooseInkSets(it) },
                         dropping = dropping,
                         onEyedropper = { dropping = !dropping },
+                        opacity = prefs.highAlpha,
+                        onOpacity = { prefs.chooseHighAlpha(it) },
+                        textWeight = prefs.textWeight,
+                        onTextWeight = { prefs.chooseTextWeight(it) },
+                        textWeightOn = prefs.textWeightOn,
+                        onTextWeightOn = { prefs.chooseTextWeightOn(it) },
+                        laserShape = prefs.laserShape,
+                        onLaserShape = { prefs.chooseLaserShape(it) },
+                        laserRainbow = prefs.laserRainbow,
+                        onLaserRainbow = { prefs.chooseLaserRainbow(it) },
                         onEraseAll = {
                             // Every mark on this page, in one step that «تراجع» puts back.
                             keepUndo()

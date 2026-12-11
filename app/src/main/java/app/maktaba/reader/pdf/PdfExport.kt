@@ -120,7 +120,7 @@ object PdfExport {
         if (stroke.highlighter) {
             // The same transparency he sees on the page, and a multiply so the words under the
             // mark stay words: this is what makes the mark translucent in another program.
-            paint.alpha = (HIGHLIGHT_ALPHA * 255).toInt().coerceIn(0, 255)
+            paint.alpha = (stroke.alpha * 255).toInt().coerceIn(0, 255)
             paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
         }
 

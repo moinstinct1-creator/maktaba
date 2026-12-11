@@ -31,6 +31,12 @@ enum class Nib(val label: String, val weight: Float) {
 /** How much of what lies under a highlighter stays visible: on screen and in the written file alike. */
 const val HIGHLIGHT_ALPHA = 0.32f
 
+/** «ضبط سمك النص»: the three thicknesses his picture offers, as a share of the highlighter's width. */
+val TEXT_WEIGHTS = floatArrayOf(0.7f, 1f, 1.35f)
+
+/** The three shapes of the laser: a point, a short line, a long line. */
+val LASER_WIDTHS = floatArrayOf(1.1f, 0.7f, 1.9f)
+
 data class InkPoint(val x: Float, val y: Float)
 
 data class InkStroke(
@@ -41,6 +47,10 @@ data class InkStroke(
     val width: Float,
     val points: List<InkPoint>,
     val highlighter: Boolean = false,
+    /** How much of the page under a highlight stays visible. A pen's ink is opaque. */
+    val alpha: Float = HIGHLIGHT_ALPHA,
+    /** A laser in «قوس قزح»: the colour walks along the stroke instead of staying one colour. */
+    val rainbow: Boolean = false,
 ) {
     fun bounds(): FloatArray {
         var minX = 1f
@@ -129,7 +139,7 @@ fun DrawScope.drawInkStroke(stroke: InkStroke, pageWidth: Float, pageHeight: Flo
     val base = stroke.width * pageWidth
     val ink = Color(stroke.colour)
     // The very alpha the written file carries, so the mark on screen is the mark he gets.
-    val colour = ink.copy(alpha = if (stroke.highlighter) HIGHLIGHT_ALPHA else ink.alpha)
+    val colour = ink.copy(alpha = if (stroke.highlighter) stroke.alpha else ink.alpha)
     fun at(p: InkPoint) = Offset(p.x * pageWidth, p.y * pageHeight)
 
     if (points.size == 1) {
@@ -154,8 +164,12 @@ fun DrawScope.drawInkStroke(stroke: InkStroke, pageWidth: Float, pageHeight: Flo
             }
         }
         val cap = if (stroke.highlighter) StrokeCap.Square else StrokeCap.Round
+        // A rainbow laser steps through the hues as the finger travels; one colour stays one colour.
+        val seg = if (stroke.rainbow) {
+            Color.hsv((i * 24f) % 360f, 0.85f, 1f).copy(alpha = ink.alpha)
+        } else colour
         drawLine(
-            color = colour,
+            color = seg,
             start = a,
             end = b,
             strokeWidth = w.coerceAtLeast(0.8f),
@@ -279,6 +293,7 @@ class InkStore(context: Context) {
                         width = stroke.optDouble("width", 0.004).toFloat(),
                         points = points,
                         highlighter = stroke.optBoolean("highlighter"),
+                        alpha = stroke.optDouble("alpha", HIGHLIGHT_ALPHA.toDouble()).toFloat(),
                     ),
                 )
             }
@@ -335,6 +350,7 @@ class InkStore(context: Context) {
                         .put("colour", stroke.colour)
                         .put("width", stroke.width.toDouble())
                         .put("highlighter", stroke.highlighter)
+                        .put("alpha", stroke.alpha.toDouble())
                         .put("points", pointsJson),
                 )
             }
