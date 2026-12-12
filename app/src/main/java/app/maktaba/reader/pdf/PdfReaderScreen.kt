@@ -1562,6 +1562,9 @@ fun PdfReaderScreen(
                             selected = if (index == page) pick else null,
                             reading = reading,
                             onPick = { range ->
+                                if (range != null && pick == null) {
+                                    OcrLog.append(context, "تحديد: بدأ في التمرير — الصفحة $index")
+                                }
                                 pick = range
                                 if (range == null) openMark = null
                             },
@@ -2633,7 +2636,7 @@ private fun ScrolledPage(
                     words = words,
                     marks = pageMarks,
                     selected = selected,
-                    enabled = !reading,
+                    enabled = true,
                     viewWidth = boxSize.width,
                     viewHeight = boxSize.height,
                     fitted = Offset(boxSize.width.toFloat(), boxSize.height.toFloat()),
