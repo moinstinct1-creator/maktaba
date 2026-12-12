@@ -186,7 +186,12 @@ private const val CLOSE_UP_PIXELS = 6_000_000
  * A picture of part of a page: the bitmap, and the slice of the page it stands for as fractions
  * (left, top, right, bottom). A whole sheet is 0, 0, 1, 1.
  */
-private class PagePicture(val bitmap: Bitmap, val crop: FloatArray)
+private class PagePicture(
+    val bitmap: Bitmap,
+    val crop: FloatArray,
+    val pageWidth: Int = 0,
+    val pageHeight: Int = 0,
+)
 
 /**
  * Reading a PDF. A page of a document is a fixed picture, so nothing here reflows it: the page is
@@ -346,6 +351,7 @@ fun PdfReaderScreen(
         sharp: Float = 1f,
         cap: Int = MAX_PAGE_PIXELS,
         crop: FloatArray? = null,
+        print: Boolean = false,
     ): PagePicture? = renderLock.withLock {
         val engine = renderer ?: return@withLock null
         withContext(Dispatchers.IO) {
@@ -377,14 +383,14 @@ fun PdfReaderScreen(
                     // Close up, the page is drawn for paper rather than for a screen: that is the
                     // sharper of the two, and it is what he is looking at when the words fill the
                     // display.
-                    val mode = if (scale > resting * 1.05f) {
+                    val mode = if (print || scale > resting * 1.05f) {
                         PdfRenderer.Page.RENDER_MODE_FOR_PRINT
                     } else {
                         PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
                     }
                     if (whole) {
                         pdfPage.render(image, null, null, mode)
-                        PagePicture(image, floatArrayOf(0f, 0f, 1f, 1f))
+                        PagePicture(image, floatArrayOf(0f, 0f, 1f, 1f), pdfPage.width, pdfPage.height)
                     } else {
                         // Only the slice: the page is asked for that rectangle of itself, at the
                         // size it fills the screen.
@@ -395,7 +401,7 @@ fun PdfReaderScreen(
                             -crop[1] * pdfPage.height * scale,
                         )
                         pdfPage.render(image, null, matrix, mode)
-                        PagePicture(image, crop)
+                        PagePicture(image, crop, pdfPage.width, pdfPage.height)
                     }
                 }
             }.getOrNull()
@@ -1293,7 +1299,11 @@ fun PdfReaderScreen(
                         return@LaunchedEffect
                     }
                     val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
-                    val picture = withContext(Dispatchers.IO) { draw(page, OCR_WIDTH, 1f, OCR_CAP, null) }
+                    // Read from a print render, not the screen's: the page is being scanned, so it
+                    // is drawn the way paper is drawn.
+                    val picture = withContext(Dispatchers.IO) {
+                        draw(page, OCR_WIDTH, 1f, OCR_CAP, null, print = true)
+                    }
                     if (picture == null) {
                         reading = false
                         readNote = "تعذّر تجهيز صورة الصفحة للقراءة"
@@ -1302,37 +1312,43 @@ fun PdfReaderScreen(
                     }
                     val outcome = TextReader.read(context, picture.bitmap, language)
                     reading = false
-                    val stamp = "${picture.bitmap.width}×${picture.bitmap.height}"
+                    val where = "صفحة المستند: ${picture.pageWidth}×${picture.pageHeight} نقطة، " +
+                        "صُيّرت ${picture.bitmap.width}×${picture.bitmap.height}"
+                    fun note(cause: String, detail: String? = null) {
+                        val lines = ArrayList<String>()
+                        lines += "الصفحة $page — $cause"
+                        lines += where
+                        if (detail != null) lines += detail
+                        OcrLog.write(context, lines.joinToString("\n"))
+                    }
                     when (outcome) {
                         is TextReader.Outcome.Read -> {
                             OcrText.save(context, loaded.id, page, outcome.words)
                             words = words + (page to outcome.words)
                             readNote = null
-                            OcrLog.write(
-                                context,
-                                "الصفحة $page — قُرئت: ${outcome.words.size} كلمة، ${outcome.language}، " +
-                                    "${outcome.pass}، $stamp، ${outcome.millis} م.ث",
+                            note(
+                                "قُرئت: ${outcome.words.size} كلمة في ${outcome.millis} م.ث",
+                                TextReader.describe(outcome.diagnosis),
                             )
                         }
                         is TextReader.Outcome.Empty -> {
                             readNote = "عجزت عن التعرف على النص"
-                            OcrLog.write(
-                                context,
-                                "الصفحة $page — المحرك رجع فارغًا: ${outcome.language}، $stamp، " +
-                                    "ثلاث محاولات، ${outcome.millis} م.ث",
+                            note(
+                                "المحرك رجع فارغًا في ${outcome.millis} م.ث",
+                                TextReader.describe(outcome.diagnosis),
                             )
                         }
                         is TextReader.Outcome.NoModel -> {
                             readNote = "لا نموذج للقراءة على الجهاز. تجده في الإعدادات › النصّاص."
-                            OcrLog.write(context, "الصفحة $page — لا نموذج مثبَّت")
+                            note("لا نموذج مثبَّت")
                         }
                         is TextReader.Outcome.NotLoaded -> {
                             readNote = "النموذج على الجهاز لكن لم يُقرأ. أعد تثبيته من الإعدادات › النصّاص."
-                            OcrLog.write(context, "الصفحة $page — لم يُحمَّل النموذج من ${outcome.path}")
+                            note("لم يُحمَّل النموذج من ${outcome.path}")
                         }
                         is TextReader.Outcome.Failed -> {
                             readNote = "عجزت عن التعرف على النص"
-                            OcrLog.write(context, "الصفحة $page — خطأ من المحرك: ${outcome.reason}")
+                            note("خطأ من المحرك: ${outcome.reason}")
                         }
                     }
                 }
