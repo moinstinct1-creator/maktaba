@@ -303,8 +303,13 @@ private fun lineBands(boxes: List<FloatArray>): List<FloatArray> {
     }
 }
 
-/** The word nearest a point of the page, so a finger between two words still selects one. */
+/**
+ * The word under the finger. The page is taken line by line — the same lines the highlight is drawn
+ * in — and the word is the one the finger is over, or the nearest one on that line. That way a drag
+ * moves a word at a time and never jumps a passage at once.
+ */
 private fun indexAt(words: List<OcrText.Word>, point: Offset): Int? {
+    if (words.isEmpty()) return null
     words.forEachIndexed { index, word ->
         if (point.x >= word.left && point.x <= word.right &&
             point.y >= word.top && point.y <= word.bottom
@@ -312,21 +317,41 @@ private fun indexAt(words: List<OcrText.Word>, point: Offset): Int? {
             return index
         }
     }
-    var best: Int? = null
-    var bestDistance = Float.MAX_VALUE
+    // The line the finger is nearest to: its own height decides, not the whole page.
+    val lines = LinkedHashMap<Int, MutableList<Int>>()
     words.forEachIndexed { index, word ->
-        val middle = (word.top + word.bottom) / 2f
-        val distance = if (point.y >= word.top && point.y <= word.bottom) {
-            abs(point.x - ((word.left + word.right) / 2f))
-        } else {
-            abs(middle - point.y) * 4f + abs(point.x - ((word.left + word.right) / 2f))
-        }
+        val band = (word.top * 100f).toInt()
+        val key = lines.keys.firstOrNull { existing ->
+            val sample = words[lines.getValue(existing).first()]
+            val middle = (sample.top + sample.bottom) / 2f
+            abs(middle - ((word.top + word.bottom) / 2f)) < (sample.bottom - sample.top).coerceAtLeast(0.004f)
+        } ?: band
+        lines.getOrPut(key) { ArrayList() }.add(index)
+    }
+    var bestLine: List<Int>? = null
+    var bestDistance = Float.MAX_VALUE
+    for (line in lines.values) {
+        val first = words[line.first()]
+        val last = words[line.last()]
+        val middle = (first.top + last.bottom) / 2f
+        val distance = when {
+            point.y < first.top -> first.top - point.y
+            point.y > last.bottom -> point.y - last.bottom
+            else -> 0f
+        } + abs(middle - point.y) * 0.001f
         if (distance < bestDistance) {
             bestDistance = distance
-            best = index
+            bestLine = line
         }
     }
-    return best
+    val line = bestLine ?: return null
+    return line.minByOrNull { index ->
+        val word = words[index]
+        val inside = if (point.x >= word.left && point.x <= word.right) 0f else {
+            minOf(abs(point.x - word.left), abs(point.x - word.right))
+        }
+        inside
+    }
 }
 
 /** The words a stored mark covers, so a tap on a highlight opens the selection it was made on. */

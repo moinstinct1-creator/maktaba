@@ -197,26 +197,37 @@ private fun PickedBars(
             shape = RoundedCornerShape(14.dp),
             modifier = modifier,
         ) {
-            Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+            Column(
+                Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // The buttons first and always in sight: a panel of colours that pushes «حذف» off
+                // the edge is a panel with no way out.
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onDelete) {
+                        Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = onEraseHighlight) {
+                        Text("مسح التظليل", color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(onClick = onClose) { Text("إلغاء") }
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     // Its colour can be changed without making it again.
                     colours.forEach { value ->
                         Box(
                             Modifier
                                 .padding(end = 6.dp)
-                                .size(24.dp)
+                                .size(26.dp)
                                 .background(Color(value), CircleShape)
                                 .border(1.dp, Soft, CircleShape)
                                 .clickable { onColour(value) },
                         )
                     }
-                    TextButton(onClick = onEraseHighlight) {
-                        Text("مسح التظليل", color = MaterialTheme.colorScheme.error)
-                    }
-                    TextButton(onClick = onDelete) {
-                        Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                    }
-                    TextButton(onClick = onClose) { Text("إلغاء") }
                 }
             }
         }
@@ -1335,6 +1346,11 @@ fun PdfReaderScreen(
             .pointerInput(pages, rtl, scrolling) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // A bar is open: the page stands still under it, so a finger that slides along
+                    // a row of colours does not drag the page along with it.
+                    if (pick != null || openMark != null || noteOpen || meaningOpen || testOpen) {
+                        return@awaitEachGesture
+                    }
                     val slack = 2.dp.toPx()
                     if (down.position.y >= barTop - slack || down.position.y <= topBarBottom + slack) {
                         // On the bar, or on the title bar: it is theirs, and the page keeps out.
