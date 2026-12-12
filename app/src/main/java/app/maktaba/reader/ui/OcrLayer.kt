@@ -54,6 +54,10 @@ fun OcrOverlay(
     if (words == null && marks.isEmpty()) return
     var anchor by remember { mutableStateOf<Int?>(null) }
     var stretching by remember { mutableStateOf(0) }
+    // What the finger is taking, kept here while it moves. The page behind is told once, when the
+    // finger is lifted: telling it on every movement rebuilt the whole screen and is what made the
+    // drag heavy.
+    var live by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     // The gestures are keyed on the words alone. Keyed on the selection too, every word the finger
     // crossed would restart the gesture and the drag would die after the first word.
     val liveSelection by rememberUpdatedState(selected)
@@ -74,7 +78,7 @@ fun OcrOverlay(
                     )
                 }
             }
-            val range = selected
+            val range = live ?: selected
             if (range != null && words != null && words.isNotEmpty()) {
                 val from = range.first.coerceIn(0, words.lastIndex)
                 val to = range.second.coerceIn(0, words.lastIndex)
@@ -133,6 +137,7 @@ fun OcrOverlay(
                             )
                             if (!onFirst && !onLast) return@awaitEachGesture
                             down.consume()
+                            live = liveSelection
                             val side = if (onFirst) -1 else 1
                             drag(down.id) { change ->
                                 // A finger held at the edge of the screen keeps the page moving, so a
@@ -144,16 +149,16 @@ fun OcrOverlay(
                                     change.position, viewWidth, viewHeight, fitted, zoom, pan,
                                 ) ?: return@drag
                                 val index = indexAt(words, point) ?: return@drag
-                                val current = liveSelection ?: return@drag
-                                onPick(
-                                    if (side < 0) {
-                                        minOf(index, current.second) to current.second
-                                    } else {
-                                        current.first to maxOf(index, current.first)
-                                    },
-                                )
+                                val current = live ?: liveSelection ?: return@drag
+                                live = if (side < 0) {
+                                    minOf(index, current.second) to current.second
+                                } else {
+                                    current.first to maxOf(index, current.first)
+                                }
                                 change.consume()
                             }
+                            live?.let { onPick(it) }
+                            live = null
                         }
                     }
                     // A long press starts a selection of its own, and the same finger keeps taking
@@ -165,7 +170,7 @@ fun OcrOverlay(
                                 val index = point?.let { indexAt(words, it) }
                                 anchor = index
                                 stretching = 0
-                                if (index != null) onPick(index to index)
+                                live = index?.let { it to it }
                             },
                             onDrag = { change, _ ->
                                 val edge = viewHeight * 0.12f
@@ -176,10 +181,17 @@ fun OcrOverlay(
                                 ) ?: return@detectDragGesturesAfterLongPress
                                 val index = indexAt(words, point) ?: return@detectDragGesturesAfterLongPress
                                 val start = anchor ?: return@detectDragGesturesAfterLongPress
-                                onPick(minOf(start, index) to maxOf(start, index))
+                                live = minOf(start, index) to maxOf(start, index)
                             },
-                            onDragEnd = { anchor = null },
-                            onDragCancel = { anchor = null },
+                            onDragEnd = {
+                                anchor = null
+                                live?.let { onPick(it) }
+                                live = null
+                            },
+                            onDragCancel = {
+                                anchor = null
+                                live = null
+                            },
                         )
                     }
                     // A tap on a mark opens it; a tap anywhere else lets the selection go.

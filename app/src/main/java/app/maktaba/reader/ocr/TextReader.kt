@@ -89,86 +89,105 @@ object TextReader {
 
     suspend fun read(context: Context, bitmap: Bitmap, language: String): Outcome =
         withContext(Dispatchers.Default) {
-            val started = System.currentTimeMillis()
-            if (language.isBlank()) return@withContext Outcome.NoModel(language)
             val base = TessBaseAPI()
             try {
-                // Tesseract looks for <path>/tessdata/<language>.traineddata, and OcrModels keeps
-                // the files exactly there.
-                val path = OcrModels.folder(context).absolutePath
-                if (!base.init(path, language)) {
-                    return@withContext if (OcrModels.installedLanguages(context).isBlank()) {
-                        Outcome.NoModel(language)
-                    } else {
-                        Outcome.NotLoaded(language, path)
-                    }
-                }
-                val initLanguages = runCatching { base.getInitLanguagesAsString() }.getOrNull().orEmpty()
-                base.setVariable("preserve_interword_spaces", "1")
-                // A rendered page carries no resolution of its own; without this the engine assumes
-                // a screen's, and treats the page as far smaller than it is.
-                base.setVariable("user_defined_dpi", "288")
-                // The engine reads ARGB_8888; anything else is copied once rather than handed over.
-                val ready = if (bitmap.config == Bitmap.Config.ARGB_8888) {
-                    bitmap
-                } else {
-                    bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: bitmap
-                }
-                val (samples, dark) = ink(ready)
-                val probes = ArrayList<Probe>(PASSES.size)
-                var found: Pair<List<OcrText.Word>, String>? = null
-                var thresholded = "لا شيء"
-                for ((psm, name) in PASSES) {
-                    val began = System.currentTimeMillis()
-                    base.pageSegMode = psm
-                    base.setImage(ready)
-                    val text = runCatching { base.getUTF8Text() }.getOrNull().orEmpty()
-                    val confidence = runCatching { base.meanConfidence() }.getOrDefault(-1)
-                    val words = collect(base, ready)
-                    probes += Probe(name, psm, text.length, words.size, confidence, System.currentTimeMillis() - began)
-                    if (thresholded == "لا شيء") {
-                        thresholded = runCatching {
-                            val pix = base.getThresholdedImage()
-                            if (pix == null) {
-                                "لا شيء"
-                            } else {
-                                val size = "${pix.width}×${pix.height}"
-                                pix.recycle()
-                                size
-                            }
-                        }.getOrDefault("لا شيء")
-                    }
-                    if (found == null && words.isNotEmpty()) found = words to name
-                    // Once a page has read, the other ways of reading it are not tried: they were
-                    // there to name a failure, not to cost him three passes for every page.
-                    if (found != null) break
-                }
-                val diagnosis = Diagnosis(
-                    path = path,
-                    language = language,
-                    initLanguages = initLanguages,
-                    width = ready.width,
-                    height = ready.height,
-                    samples = samples,
-                    dark = dark,
-                    thresholded = thresholded,
-                    probes = probes,
-                )
-                val read = found
-                if (read != null) {
-                    Outcome.Read(read.first, System.currentTimeMillis() - started, language, read.second, diagnosis)
-                } else {
-                    Outcome.Empty(System.currentTimeMillis() - started, language, diagnosis)
-                }
-            } catch (error: Throwable) {
-                Outcome.Failed(
-                    reason = error.message ?: error.javaClass.simpleName,
-                    millis = System.currentTimeMillis() - started,
-                )
+                prepare(context, base, language)?.let { return@withContext it }
+                readOn(context, base, bitmap, language)
             } finally {
                 runCatching { base.recycle() }
             }
         }
+
+    /**
+     * Loads the model into [base] once. Null when it is ready, and the failure said plainly when it
+     * is not — so a book can keep one engine and pay this cost once, not once for every page.
+     */
+    fun prepare(context: Context, base: TessBaseAPI, language: String): Outcome? {
+        if (language.isBlank()) return Outcome.NoModel(language)
+        // Tesseract looks for <path>/tessdata/<language>.traineddata, and OcrModels keeps the files
+        // exactly there.
+        val path = OcrModels.folder(context).absolutePath
+        if (base.init(path, language)) return null
+        return if (OcrModels.installedLanguages(context).isBlank()) {
+            Outcome.NoModel(language)
+        } else {
+            Outcome.NotLoaded(language, path)
+        }
+    }
+
+    /** Reads a page with an engine that is already loaded. */
+    fun readOn(
+        context: Context,
+        base: TessBaseAPI,
+        bitmap: Bitmap,
+        language: String,
+    ): Outcome {
+        val started = System.currentTimeMillis()
+        return try {
+            val path = OcrModels.folder(context).absolutePath
+            val initLanguages = runCatching { base.getInitLanguagesAsString() }.getOrNull().orEmpty()
+            base.setVariable("preserve_interword_spaces", "1")
+            // A rendered page carries no resolution of its own; without this the engine assumes a
+            // screen's, and treats the page as far smaller than it is.
+            base.setVariable("user_defined_dpi", "288")
+            // The engine reads ARGB_8888; anything else is copied once rather than handed over.
+            val ready = if (bitmap.config == Bitmap.Config.ARGB_8888) {
+                bitmap
+            } else {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: bitmap
+            }
+            val (samples, dark) = ink(ready)
+            val probes = ArrayList<Probe>(PASSES.size)
+            var found: Pair<List<OcrText.Word>, String>? = null
+            var thresholded = "لا شيء"
+            for ((psm, name) in PASSES) {
+                val began = System.currentTimeMillis()
+                base.pageSegMode = psm
+                base.setImage(ready)
+                val text = runCatching { base.getUTF8Text() }.getOrNull().orEmpty()
+                val confidence = runCatching { base.meanConfidence() }.getOrDefault(-1)
+                val words = collect(base, ready)
+                probes += Probe(name, psm, text.length, words.size, confidence, System.currentTimeMillis() - began)
+                if (thresholded == "لا شيء") {
+                    thresholded = runCatching {
+                        val pix = base.getThresholdedImage()
+                        if (pix == null) {
+                            "لا شيء"
+                        } else {
+                            val size = "${pix.width}×${pix.height}"
+                            pix.recycle()
+                            size
+                        }
+                    }.getOrDefault("لا شيء")
+                }
+                if (found == null && words.isNotEmpty()) found = words to name
+                // Once a page has read, the other ways of reading it are not tried.
+                if (found != null) break
+            }
+            val diagnosis = Diagnosis(
+                path = path,
+                language = language,
+                initLanguages = initLanguages,
+                width = ready.width,
+                height = ready.height,
+                samples = samples,
+                dark = dark,
+                thresholded = thresholded,
+                probes = probes,
+            )
+            val read = found
+            if (read != null) {
+                Outcome.Read(read.first, System.currentTimeMillis() - started, language, read.second, diagnosis)
+            } else {
+                Outcome.Empty(System.currentTimeMillis() - started, language, diagnosis)
+            }
+        } catch (error: Throwable) {
+            Outcome.Failed(
+                reason = error.message ?: error.javaClass.simpleName,
+                millis = System.currentTimeMillis() - started,
+            )
+        }
+    }
 
     /** The diagnosis as lines he can read on the phone, or send on. */
     fun describe(diagnosis: Diagnosis): String = buildString {

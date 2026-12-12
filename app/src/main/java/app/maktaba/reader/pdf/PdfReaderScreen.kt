@@ -38,10 +38,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Edit
+import app.maktaba.reader.data.Bookmark
+import app.maktaba.reader.data.Bookmarks
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Create
@@ -69,6 +74,7 @@ import app.maktaba.reader.data.OcrLog
 import app.maktaba.reader.data.OcrModels
 import app.maktaba.reader.data.OcrText
 import app.maktaba.reader.data.PdfMarks
+import app.maktaba.reader.ocr.OcrEngine
 import app.maktaba.reader.ocr.TextReader
 import app.maktaba.reader.ui.NotesState
 import app.maktaba.reader.ui.NotesSheet
@@ -605,8 +611,12 @@ fun PdfReaderScreen(
         onDispose { ReadingKeys.turn = null }
     }
 
+    // One engine for the book: the model is loaded once, and every page after it pays for the
+    // reading alone.
+    val engine = remember(loaded.id) { OcrEngine(context) }
     DisposableEffect(loaded.id) {
         onDispose {
+            engine.close()
             runCatching { renderer?.close() }
             runCatching { descriptor?.close() }
             renderer = null
@@ -722,6 +732,10 @@ fun PdfReaderScreen(
     var testOpen by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testReport by remember { mutableStateOf("") }
+    // The places he marked in this file: the same record a book keeps, with the page for a place.
+    val bookmarks = remember(loaded.id) { Bookmarks(context) }
+    var bookmarkList by remember(loaded.id) { mutableStateOf<List<Bookmark>>(emptyList()) }
+    var marksOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(loaded.id) {
         // Marks written by an earlier build live in a file of their own: they are carried into the
@@ -747,46 +761,52 @@ fun PdfReaderScreen(
             PdfMarks.markMigrated(context, loaded.id)
         }
         notes.load()
+        bookmarkList = bookmarks.list(loaded.id)
     }
 
-    // «تمرير»: the page on the screen is read the same way a page is read when it stands alone —
-    // whole, with the same render and the same engine, and kept per page. No strips, no waiting on
-    // the list's layout: the page that leads the column is the page that is read, and the page is
-    // already followed by the column itself (page follows firstVisibleItemIndex).
+    // «تمرير»: three pages are read — the one in the middle of the screen, and the one before it
+    // and the one after. The middle first, one page at a time, and a page already kept costs
+    // nothing: the column is never held up by a reading it did not ask for.
     LaunchedEffect(scrolling, page, loaded.id) {
         if (!scrolling) return@LaunchedEffect
-        if (words.containsKey(page) || reading) return@LaunchedEffect
         delay(400)
-        val index = page
-        val kept = withContext(Dispatchers.IO) { OcrText.words(context, loaded.id, index) }
-        if (!kept.isNullOrEmpty()) {
-            words = words + (index to kept)
-            return@LaunchedEffect
-        }
-        val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
-        if (language.isEmpty()) return@LaunchedEffect
-        reading = true
-        try {
-            OcrLog.append(context, "التمرير: قراءة الصفحة $index")
+        val info = listState.layoutInfo
+        val middle = info.viewportStartOffset +
+            (info.viewportEndOffset - info.viewportStartOffset) / 2
+        val centre = info.visibleItemsInfo.firstOrNull { item ->
+            middle >= item.offset && middle < item.offset + item.size
+        }?.index ?: page
+        val wanted = listOf(centre, centre - 1, centre + 1)
+            .filter { it in 0 until pages }
+            .distinct()
+        for (index in wanted) {
+            if (words.containsKey(index)) continue
+            val kept = withContext(Dispatchers.IO) { OcrText.words(context, loaded.id, index) }
+            if (!kept.isNullOrEmpty()) {
+                words = words + (index to kept)
+                continue
+            }
+            val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
+            if (language.isEmpty()) return@LaunchedEffect
             val picture = withContext(Dispatchers.IO) {
                 draw(index, OCR_WIDTH, 1f, OCR_CAP, null, screen = true)
-            } ?: return@LaunchedEffect
-            val outcome = TextReader.read(context, picture.bitmap, language)
+            } ?: continue
+            OcrLog.append(context, "التمرير: قراءة الصفحة $index")
+            val outcome = engine.read(picture.bitmap, language)
             if (outcome is TextReader.Outcome.Read) {
                 withContext(Dispatchers.IO) { OcrText.save(context, loaded.id, index, outcome.words) }
                 words = words + (index to outcome.words)
                 OcrLog.append(context, "التمرير: قُرئت الصفحة $index — ${outcome.words.size} كلمة")
             } else if (outcome is TextReader.Outcome.Empty && outcome.diagnosis.dark == 0) {
-                // The picture came back blank: nothing is kept, so the page is read again when he
-                // comes back to it rather than being remembered as unreadable for ever.
                 OcrLog.append(context, "التمرير: التصيير رجع فاضي للصفحة $index")
             } else {
                 OcrLog.append(context, "التمرير: تعذّرت قراءة الصفحة $index")
             }
-        } finally {
-            reading = false
+            // The screen breathes between two pages, so a reading never stands in the way of a drag.
+            delay(60)
         }
     }
+
                 LaunchedEffect(meaningAsk) {
                     val word = meaningAsk?.trim().orEmpty()
                     if (word.isEmpty()) return@LaunchedEffect
@@ -833,7 +853,7 @@ fun PdfReaderScreen(
                 lines += "التصيير: فشل" + (renderError?.let { " — $it" } ?: "")
             } else {
                 lines += "التصيير: نجح — ${picture.bitmap.width}×${picture.bitmap.height}"
-                val outcome = TextReader.read(context, picture.bitmap, language)
+                val outcome = engine.read(picture.bitmap, language)
                 when (outcome) {
                     is TextReader.Outcome.Read -> {
                         lines += "الحبر في الصورة: ${outcome.diagnosis.dark} من ${outcome.diagnosis.samples} عيّنة"
@@ -1410,7 +1430,7 @@ fun PdfReaderScreen(
                     // A bar is open: the page stands still under it, so a finger that slides along
                     // a row of colours does not drag the page along with it.
                     if (pick != null || openMark != null || notes.composing != null ||
-                        notes.opened != null || notes.sheetOpen || meaningOpen || testOpen
+                        notes.opened != null || notes.sheetOpen || marksOpen || meaningOpen || testOpen
                     ) {
                         return@awaitEachGesture
                     }
@@ -1816,7 +1836,7 @@ fun PdfReaderScreen(
                         }
                         if (again != null) {
                             drawn = again
-                            outcome = TextReader.read(context, again.bitmap, language)
+                            outcome = engine.read(again.bitmap, language)
                         }
                     }
                     reading = false
@@ -2046,6 +2066,84 @@ fun PdfReaderScreen(
                         },
                     )
                 }
+        if (marksOpen) {
+            Dialog(onDismissRequest = { marksOpen = false }) {
+                Surface(shape = MaterialTheme.shapes.large) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text("الإشارات المرجعية", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(onClick = {
+                            val mark = Bookmark(
+                                href = "pdf:$page",
+                                progression = if (pages > 1) page.toDouble() / (pages - 1) else 0.0,
+                                title = "الصفحة ${page + 1}",
+                                at = System.currentTimeMillis(),
+                            )
+                            bookmarks.add(loaded.id, mark)
+                            bookmarkList = bookmarks.list(loaded.id)
+                        }) {
+                            Text("إضافة علامة هنا", color = MaterialTheme.colorScheme.primary)
+                        }
+                        if (bookmarkList.isEmpty()) {
+                            Text("لا إشارات في هذا الملف.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                            items(bookmarkList) { mark ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(
+                                        Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                val at = mark.href.removePrefix("pdf:")
+                                                    .toIntOrNull()
+                                                if (at != null) {
+                                                    page = at.coerceIn(0, (pages - 1).coerceAtLeast(0))
+                                                    if (scrolling) {
+                                                        scope.launch { listState.animateScrollToItem(at) }
+                                                    }
+                                                }
+                                                marksOpen = false
+                                            },
+                                    ) {
+                                        Text(
+                                            mark.title.ifBlank { "موضع" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            "${(mark.progression * 100).toInt()}٪",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(
+                                        text = "حذف",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier
+                                            .clickable {
+                                                bookmarks.remove(loaded.id, mark.at)
+                                                bookmarkList = bookmarks.list(loaded.id)
+                                            }
+                                            .padding(8.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Text(
+                                text = "تم",
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.clickable { marksOpen = false }.padding(8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (notes.sheetOpen) {
             NotesSheet(
                 state = notes,
@@ -2170,6 +2268,13 @@ fun PdfReaderScreen(
                                 tint = if (editing) Accent else Charcoal,
                             )
                         }
+                    }
+                    IconButton(onClick = { marksOpen = true; bars.reveal() }) {
+                        Icon(
+                            Icons.Filled.BookmarkBorder,
+                            contentDescription = "الإشارات المرجعية",
+                            tint = Charcoal,
+                        )
                     }
                     IconButton(onClick = { saveNote = null; saveOpen = true }) {
                         Icon(
