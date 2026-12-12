@@ -57,6 +57,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import app.maktaba.reader.data.Dictionaries
+import app.maktaba.reader.data.OcrModels
+import app.maktaba.reader.data.OcrText
+import app.maktaba.reader.data.PdfMarks
+import app.maktaba.reader.ocr.TextReader
+import app.maktaba.reader.ui.OcrOverlay
+import app.maktaba.reader.ui.SelectionActions
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -119,6 +129,32 @@ import kotlin.math.roundToInt
 
 /** The most pixels one page may be drawn at: past this the picture costs more than the phone has. */
 private const val MAX_PAGE_PIXELS = 8_000_000
+
+/** The width the page is read at: about three hundred pixels to the inch, where letters are clear. */
+private const val OCR_WIDTH = 2480
+
+/** The memory a page may cost while it is being read, which is more than it costs to be shown. */
+private const val OCR_CAP = 12_000_000
+
+/** The colours of what he marks: a wash he can read through, and a fainter one for a note. */
+private const val HIGHLIGHT_COLOUR = 0x66F2C94C.toInt()
+private const val NOTE_COLOUR = 0x333F6E9B
+
+/** The boxes of the words he picked, as fractions of the page, ready to be kept with the mark. */
+private fun pickedBoxes(
+    words: List<OcrText.Word>?,
+    range: Pair<Int, Int>?,
+): List<FloatArray> {
+    if (words.isNullOrEmpty() || range == null) return emptyList()
+    val from = range.first.coerceIn(0, words.lastIndex)
+    val to = range.second.coerceIn(0, words.lastIndex)
+    val out = ArrayList<FloatArray>(to - from + 1)
+    for (index in from..to) {
+        val word = words[index]
+        out += floatArrayOf(word.left, word.top, word.right, word.bottom)
+    }
+    return out
+}
 
 /** A page in the column is one of several on the screen at once, so each one gets a smaller share. */
 private const val COLUMN_PAGE_PIXELS = 3_000_000
@@ -1220,6 +1256,219 @@ fun PdfReaderScreen(
                     )
                 } else {
                     Text("يُصوَّر…", color = Soft, fontSize = 13.sp)
+                }
+
+                // «النصّاص»: the page stays the picture it was, drawn exactly as before. The moment
+                // he asks to write on it, its words are found in the background and kept beside the
+                // book, so the page answers to selection the way a page of an EPUB does. A page read
+                // once costs nothing the second time.
+                var words by remember(loaded.id) { mutableStateOf<Map<Int, List<OcrText.Word>>>(emptyMap()) }
+                var reading by remember { mutableStateOf(false) }
+                var readNote by remember { mutableStateOf<String?>(null) }
+                var pick by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+                var marks by remember(loaded.id) { mutableStateOf<List<PdfMarks.Mark>>(emptyList()) }
+                var noteOpen by remember { mutableStateOf(false) }
+                var noteDraft by remember { mutableStateOf("") }
+                var meaning by remember { mutableStateOf<Dictionaries.Meaning?>(null) }
+                var meaningNote by remember { mutableStateOf<String?>(null) }
+                var meaningAsk by remember { mutableStateOf<String?>(null) }
+
+                LaunchedEffect(loaded.id) {
+                    marks = withContext(Dispatchers.IO) { PdfMarks.all(context, loaded.id) }
+                }
+
+                LaunchedEffect(editing, page) {
+                    if (!editing) {
+                        pick = null
+                        return@LaunchedEffect
+                    }
+                    if (words.containsKey(page) || reading) return@LaunchedEffect
+                    reading = true
+                    readNote = null
+                    val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
+                    if (language.isEmpty()) {
+                        reading = false
+                        readNote = "لا نموذج للقراءة على الجهاز. تجده في الإعدادات › النصّاص."
+                        return@LaunchedEffect
+                    }
+                    val outcome = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val kept = OcrText.words(context, loaded.id, page)
+                            if (kept != null && kept.isNotEmpty()) return@runCatching kept
+                            val picture = draw(page, OCR_WIDTH, 1f, OCR_CAP, null)
+                                ?: return@runCatching emptyList<OcrText.Word>()
+                            val read = TextReader.read(context, picture.bitmap, language).getOrThrow()
+                            OcrText.save(context, loaded.id, page, read.words)
+                            read.words
+                        }
+                    }
+                    reading = false
+                    outcome.fold(
+                        onSuccess = { found ->
+                            if (found.isEmpty()) {
+                                readNote = "عجزت عن التعرف على النص"
+                            } else {
+                                words = words + (page to found)
+                                readNote = null
+                                pick = null
+                            }
+                        },
+                        onFailure = { readNote = "عجزت عن التعرف على النص" },
+                    )
+                }
+
+                LaunchedEffect(meaningAsk) {
+                    val word = meaningAsk ?: return@LaunchedEffect
+                    val pack = Dictionaries.GCIDE
+                    val found = withContext(Dispatchers.IO) {
+                        if (Dictionaries.installed(context, pack)) {
+                            Dictionaries.lookup(context, pack, word)
+                        } else {
+                            null
+                        }
+                    }
+                    meaningAsk = null
+                    if (found != null) {
+                        meaning = found
+                        meaningNote = null
+                    } else {
+                        meaning = null
+                        meaningNote = if (Dictionaries.installed(context, pack)) {
+                            "لم يُعثر على «$word» في القاموس."
+                        } else {
+                            "لم يُنزَّل قاموس بعد. تجده في الإعدادات › القواميس، وحجمه يُعرض قبل التنزيل."
+                        }
+                    }
+                }
+
+                val pageWords = words[page]
+                val picked = remember(pick, pageWords) {
+                    val range = pick
+                    if (range == null || pageWords.isNullOrEmpty()) {
+                        ""
+                    } else {
+                        val from = range.first.coerceIn(0, pageWords.lastIndex)
+                        val to = range.second.coerceIn(0, pageWords.lastIndex)
+                        pageWords.subList(from, to + 1).joinToString(" ") { it.text }
+                    }
+                }
+
+                if (sheet != null && fitted.x > 0f) {
+                    OcrOverlay(
+                        words = pageWords,
+                        marks = marks.filter { it.page == page },
+                        selected = pick,
+                        enabled = editing && !reading,
+                        fitted = fitted,
+                        zoom = zoom,
+                        pan = pan,
+                        onPick = { pick = it },
+                    )
+                }
+
+                if (reading || readNote != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        shape = RoundedCornerShape(12.dp),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 12.dp),
+                    ) {
+                        Text(
+                            if (reading) "يُقرأ النصّ…" else readNote.orEmpty(),
+                            fontSize = 12.sp,
+                            color = Charcoal,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+
+                if (picked.isNotBlank() && !reading) {
+                    SelectionActions(
+                        onHighlight = {
+                            val mark = PdfMarks.Mark(
+                                id = PdfMarks.newId(),
+                                page = page,
+                                boxes = pickedBoxes(pageWords, pick),
+                                quote = picked,
+                                note = "",
+                                colour = HIGHLIGHT_COLOUR,
+                                createdAt = System.currentTimeMillis(),
+                            )
+                            marks = marks + mark
+                            scope.launch {
+                                withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, mark) }
+                            }
+                            pick = null
+                        },
+                        onNote = {
+                            noteDraft = ""
+                            noteOpen = true
+                        },
+                        onMeaning = {
+                            meaning = null
+                            meaningNote = null
+                            meaningAsk = picked
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 96.dp),
+                    )
+                }
+
+                if (noteOpen) {
+                    AlertDialog(
+                        onDismissRequest = { noteOpen = false },
+                        title = { Text("ملاحظة", fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column {
+                                Text(picked, fontSize = 13.sp, color = Soft)
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = noteDraft,
+                                    onValueChange = { noteDraft = it },
+                                    minLines = 3,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val mark = PdfMarks.Mark(
+                                    id = PdfMarks.newId(),
+                                    page = page,
+                                    boxes = pickedBoxes(pageWords, pick),
+                                    quote = picked,
+                                    note = noteDraft.trim(),
+                                    colour = NOTE_COLOUR,
+                                    createdAt = System.currentTimeMillis(),
+                                )
+                                marks = marks + mark
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, mark) }
+                                }
+                                noteOpen = false
+                                pick = null
+                            }) {
+                                Text("حفظ")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { noteOpen = false }) { Text("إلغاء") }
+                        },
+                    )
+                }
+
+                if (meaning != null || meaningNote != null) {
+                    AlertDialog(
+                        onDismissRequest = { meaning = null; meaningNote = null },
+                        title = { Text(meaning?.head ?: "معنى", fontWeight = FontWeight.Bold) },
+                        text = { Text(meaning?.text ?: meaningNote.orEmpty(), fontSize = 13.sp) },
+                        confirmButton = {
+                            TextButton(onClick = { meaning = null; meaningNote = null }) { Text("رجوع") }
+                        },
+                    )
                 }
             }
         }
