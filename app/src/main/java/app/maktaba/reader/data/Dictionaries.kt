@@ -19,6 +19,9 @@ object Dictionaries {
 
     const val GCIDE = "gcide"
     const val LISAN = "lisan"
+    const val QAMUS = "qamus"
+    const val TAJ = "taj"
+    const val ASAS = "asas"
 
     /** A pack the app can offer: what it is, what it costs to fetch, and where it comes from. */
     data class Offer(
@@ -50,6 +53,30 @@ object Dictionaries {
             bytes = 8_610_000L,
             licence = "CC BY-NC-SA 4.0 · OpenITI",
             // Not published anywhere: the pack comes to him as a file and installs from it.
+            url = "",
+        ),
+        Offer(
+            id = QAMUS,
+            name = "القاموس المحيط",
+            language = "العربية",
+            bytes = 1_800_000L,
+            licence = "CC BY-NC-SA 4.0 · OpenITI",
+            url = "",
+        ),
+        Offer(
+            id = TAJ,
+            name = "تاج العروس",
+            language = "العربية",
+            bytes = 11_900_000L,
+            licence = "CC BY-NC-SA 4.0 · OpenITI",
+            url = "",
+        ),
+        Offer(
+            id = ASAS,
+            name = "أساس البلاغة",
+            language = "العربية",
+            bytes = 900_000L,
+            licence = "CC BY-NC-SA 4.0 · OpenITI",
             url = "",
         ),
         Offer(
@@ -231,22 +258,30 @@ object Dictionaries {
         }
         if (base.endsWith("ly") && base.length > 4) out += base.dropLast(2)
 
-        // Arabic: «وكتبها» has to reach «كتب». The article and the one-letter prefixes come off
-        // first, then the endings a word takes when it is written into a sentence.
+        // Arabic: «وكتبها» has to reach «كتب», and «الكتاب» has to reach «كتاب» rather than «تاب».
+        // The order is the whole of it: the word as it stands, then with its article off, then with
+        // a one-letter prefix off, then the endings — and the endings are tried on every form
+        // reached so far, not only on the article-stripped one.
         val arabic = base.any { it in '\u0600'..'\u06FF' }
         if (arabic) {
-            var stem = base
-            if (stem.startsWith("ال") && stem.length > 3) stem = stem.drop(2)
-            for (prefix in listOf("و", "ف", "ب", "ك", "ل")) {
-                if (stem.length > 3 && stem.startsWith(prefix)) out += stem.drop(1)
-            }
-            val trimmed = if (stem.startsWith("ال") && stem.length > 3) stem.drop(2) else stem
-            out += trimmed
-            for (suffix in listOf("ها", "هما", "هم", "هن", "كم", "كن", "نا", "ات", "ون", "ين", "ان", "ي", "ا", "ه")) {
-                if (trimmed.length > suffix.length + 1 && trimmed.endsWith(suffix)) {
-                    out += trimmed.dropLast(suffix.length)
+            val forms = LinkedHashSet<String>()
+            forms += base
+            if (base.startsWith("ال") && base.length > 3) forms += base.drop(2)
+            for (form in forms.toList()) {
+                for (prefix in listOf("و", "ف", "ب", "ك", "ل")) {
+                    if (form.length > 3 && form.startsWith(prefix)) forms += form.drop(1)
                 }
             }
+            for (form in forms.toList()) {
+                for (suffix in listOf(
+                    "ها", "هما", "هم", "هن", "كم", "كن", "نا", "ات", "ون", "ين", "ان", "ي", "ا", "ه",
+                )) {
+                    if (form.length > suffix.length + 1 && form.endsWith(suffix)) {
+                        forms += form.dropLast(suffix.length)
+                    }
+                }
+            }
+            out += forms
         }
         return out.toList()
     }
