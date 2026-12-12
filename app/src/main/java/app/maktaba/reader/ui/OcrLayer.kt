@@ -54,6 +54,7 @@ fun OcrOverlay(
     // crossed would restart the gesture and the drag would die after the first word — which is
     // exactly a selection that never grows past one word.
     val liveSelection by rememberUpdatedState(selected)
+    val handleReach = with(LocalDensity.current) { HANDLE_REACH_DP.dp.toPx() }
 
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
@@ -122,9 +123,9 @@ fun OcrOverlay(
                                 val firstWord = range?.let { words.getOrNull(it.first) }
                                 val lastWord = range?.let { words.getOrNull(it.second) }
                                 val onFirst = firstWord != null &&
-                                    withinHandle(at, firstWord, viewWidth, viewHeight, fitted, zoom, pan)
+                                    withinHandle(at, firstWord, viewWidth, viewHeight, fitted, zoom, pan, handleReach)
                                 val onLast = lastWord != null &&
-                                    withinHandle(at, lastWord, viewWidth, viewHeight, fitted, zoom, pan)
+                                    withinHandle(at, lastWord, viewWidth, viewHeight, fitted, zoom, pan, handleReach)
                                 when {
                                     // A finger on a handle stretches the selection it belongs to.
                                     onFirst -> stretching = -1
@@ -232,13 +233,13 @@ private fun withinHandle(
     fitted: Offset,
     zoom: Float,
     pan: Offset,
+    reach: Float,
 ): Boolean {
     val page = pageRect(viewWidth, viewHeight, fitted, zoom, pan)
     val middle = (word.top + word.bottom) / 2f
     val left = page.left + word.left * page.width
     val right = page.left + word.right * page.width
     val y = page.top + middle * page.height
-    val reach = with(LocalDensity.current) { HANDLE_REACH_DP.dp.toPx() }
     return abs(at.x - left) <= reach && abs(at.y - y) <= reach ||
         abs(at.x - right) <= reach && abs(at.y - y) <= reach
 }
