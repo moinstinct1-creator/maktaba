@@ -66,7 +66,8 @@ fun OcrOverlay(
             for (mark in marks) {
                 for (band in lineBands(mark.boxes)) {
                     drawRect(
-                        color = Color(mark.colour),
+                        // A wash, not a cover: the words beneath a highlight stay readable.
+                        color = Color(mark.colour).copy(alpha = HIGHLIGHT_ALPHA),
                         topLeft = page.topLeft + Offset(band[0] * page.width, band[1] * page.height),
                         size = Size((band[2] - band[0]) * page.width, (band[3] - band[1]) * page.height),
                     )
@@ -89,15 +90,18 @@ fun OcrOverlay(
                 }
                 // The two handles, at the first word and the last, drawn after everything so they
                 // are never hidden by a highlight.
-                val first = words[from]
-                val last = words[to]
+                // The handles sit on the two ends of the very band that was drawn, so a handle and
+                // the light it belongs to can never stand apart.
+                val bands = lineBands(boxes)
+                val firstBand = bands.firstOrNull()
+                val lastBand = bands.lastOrNull()
                 val start = page.topLeft + Offset(
-                    first.left * page.width,
-                    ((first.top + first.bottom) / 2f) * page.height,
+                    (firstBand?.get(0) ?: words[from].left) * page.width,
+                    ((firstBand?.let { (it[1] + it[3]) / 2f } ?: words[from].top)) * page.height,
                 )
                 val end = page.topLeft + Offset(
-                    last.right * page.width,
-                    ((last.top + last.bottom) / 2f) * page.height,
+                    (lastBand?.get(2) ?: words[to].right) * page.width,
+                    ((lastBand?.let { (it[1] + it[3]) / 2f } ?: words[to].bottom)) * page.height,
                 )
                 // A reader's handle: a teardrop, its stem on the line it holds, a white ring round
                 // it so it reads on any paper, and a size that stays the same on the screen however
@@ -334,6 +338,8 @@ fun rangeOfBoxes(words: List<OcrText.Word>, boxes: List<FloatArray>): Pair<Int, 
     if (indices.isEmpty()) return null
     return indices.min() to indices.max()
 }
+
+private const val HIGHLIGHT_ALPHA = 0.34f
 
 private val SELECTION = Color(0x553F6E9B)
 private val HANDLE = Color(0xFF128C8C)

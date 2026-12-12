@@ -1095,5 +1095,8 @@ private fun GoToPageDialog(pages: Int, onGo: (Int) -> Unit, onClose: () -> Unit)
 /** A note as the reader draws it: a highlight over the words it was made on, in its own colour. */
 private fun decorationOf(note: Note): Decoration? = runCatching {
     val locator = Locator.fromJSON(org.json.JSONObject(note.cfi)) ?: return null
-    Decoration(note.id, locator, Decoration.Style.Highlight(note.colour, false))
+    // The same wash the pages of a document take: the colour at a third, so the words under the
+    // highlight stay readable — one rule for a book and for a page.
+    val wash = (note.colour and 0x00FFFFFF) or (0x57 shl 24)
+    Decoration(note.id, locator, Decoration.Style.Highlight(wash, false))
 }.getOrNull()

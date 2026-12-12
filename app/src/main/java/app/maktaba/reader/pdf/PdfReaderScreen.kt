@@ -184,6 +184,7 @@ private fun PickedBars(
     onNote: () -> Unit,
     onMeaning: () -> Unit,
     onDelete: () -> Unit,
+    onEraseHighlight: () -> Unit = {},
     onClose: () -> Unit,
     colours: List<Int> = emptyList(),
     onColour: (Int) -> Unit = {},
@@ -208,6 +209,9 @@ private fun PickedBars(
                                 .border(1.dp, Soft, CircleShape)
                                 .clickable { onColour(value) },
                         )
+                    }
+                    TextButton(onClick = onEraseHighlight) {
+                        Text("مسح التظليل", color = MaterialTheme.colorScheme.error)
                     }
                     TextButton(onClick = onDelete) {
                         Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
@@ -1517,27 +1521,28 @@ fun PdfReaderScreen(
             // The whole document in one column: it moves as one long page, and a page is drawn only
             // when it comes into view. Brought closer, the column keeps its scrolling and the finger
             // moves it sideways; the top of the page stays where the eye left it.
-            // Brought closer, the column is laid out wider and moved sideways inside a horizontal
-            // scroll: the pages keep their full width, nothing is cut at their edges, and the finger
-            // carries them left and right the way it carries them up and down.
-            val sideways = rememberScrollState()
-            val columnWidth = with(LocalDensity.current) {
-                (viewWidth * zoom).toDp()
-            }
-            Box(Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize().horizontalScroll(sideways, enabled = pick == null)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = zoom,
+                        scaleY = zoom,
+                        translationX = pan.x,
+                        transformOrigin = TransformOrigin(0.5f, 0f),
+                    ),
+            ) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier
-                        .width(columnWidth)
-                        .fillMaxHeight(),
+                    modifier = Modifier.fillMaxSize(),
+                    // While he is picking words out of a page the column holds still: the finger
+                    // belongs to the selection then, not to the scroll.
                     userScrollEnabled = pick == null,
                     contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
                 ) {
                     items(count = pages) { index ->
                         ScrolledPage(
                             index = index,
-                            width = (viewWidth * zoom).toInt(),
+                            width = viewWidth,
                             paper = ground,
                             filter = filter,
                             marks = Marks(layersOf(index)),
@@ -1573,7 +1578,6 @@ fun PdfReaderScreen(
                             },
                         )
                     }
-                }
                 }
                 // The same words, the same bars: what he picks out in the column is marked the way
                 // it is marked on a single page.
@@ -1619,6 +1623,28 @@ fun PdfReaderScreen(
                             }
                         }
                     },
+                    onEraseHighlight = {
+                        val id = openMark
+                        val mark = marks.firstOrNull { it.id == id }
+                        if (id != null && mark != null) {
+                            if (mark.note.isBlank()) {
+                                // A highlight with nothing written on it has nothing left once the
+                                // light is gone: it goes with it.
+                                marks = marks.filterNot { it.id == id }
+                                openMark = null
+                                pick = null
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { PdfMarks.remove(context, loaded.id, id) }
+                                }
+                            } else {
+                                val plain = mark.copy(colour = 0)
+                                marks = marks.map { if (it.id == id) plain else it }
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, plain) }
+                                }
+                            }
+                        }
+                    },
                     colours = noteColours,
                     onColour = { colour ->
                         val id = openMark
@@ -1658,7 +1684,9 @@ fun PdfReaderScreen(
                             panY = pan.y,
                             fittedX = fitted.x,
                             fittedY = fitted.y,
-                            edge = sheetEdge,
+                            // No line round a page that stands alone: the edge is for telling one
+                            // sheet from the next in the column, and here there is nothing to tell.
+                            edge = Color.Transparent,
                             layers = layersOf(page),
                             live = live,
                             marquee = marquee,
@@ -1870,6 +1898,28 @@ fun PdfReaderScreen(
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     PdfMarks.remove(context, loaded.id, id)
+                                }
+                            }
+                        }
+                    },
+                    onEraseHighlight = {
+                        val id = openMark
+                        val mark = marks.firstOrNull { it.id == id }
+                        if (id != null && mark != null) {
+                            if (mark.note.isBlank()) {
+                                // A highlight with nothing written on it has nothing left once the
+                                // light is gone: it goes with it.
+                                marks = marks.filterNot { it.id == id }
+                                openMark = null
+                                pick = null
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { PdfMarks.remove(context, loaded.id, id) }
+                                }
+                            } else {
+                                val plain = mark.copy(colour = 0)
+                                marks = marks.map { if (it.id == id) plain else it }
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, plain) }
                                 }
                             }
                         }
