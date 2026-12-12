@@ -102,6 +102,9 @@ class ReadiumHandle {
 
     private var navigator: EpubNavigatorFragment? = null
 
+    /** How long a selection may go quiet before it counts as gone. */
+    private val QUIET_BEFORE_CLEAR = 400L
+
     /** The notes last handed to us, kept so a page that arrives late still gets them. */
     private var drawn: List<Decoration> = emptyList()
     private var scope: CoroutineScope? = null
@@ -125,12 +128,32 @@ class ReadiumHandle {
      * Asks the navigator what is selected and keeps the answer only when it changed, so a screen
      * watching it is not rebuilt sixty times a second by the same selection.
      */
+    /** When the page last answered that nothing is selected, so a drag is not read as a clear. */
+    private var emptySince = 0L
+
     suspend fun readSelection() {
         val nav = navigator as? SelectableNavigator ?: return
         val found = runCatching { nav.currentSelection() }.getOrNull()
+        if (found == null) {
+            // Between two positions of a handle being dragged, the page answers nothing. Taking
+            // that for a cleared selection is what made the menu vanish and come back under his
+            // finger, so a selection is only given up after it has stayed quiet for a while.
+            if (selection != null) {
+                val now = System.currentTimeMillis()
+                if (emptySince == 0L) {
+                    emptySince = now
+                    return
+                }
+                if (now - emptySince < QUIET_BEFORE_CLEAR) return
+            }
+            emptySince = 0L
+            selection = null
+            return
+        }
+        emptySince = 0L
         val before = selection
-        val sameText = found?.locator?.text?.highlight == before?.locator?.text?.highlight
-        val samePlace = found?.locator?.href?.toString() == before?.locator?.href?.toString()
+        val sameText = found.locator.text.highlight == before?.locator.text.highlight
+        val samePlace = found.locator.href?.toString() == before?.locator.href?.toString()
         if (sameText && samePlace) return
         selection = found
     }
@@ -138,6 +161,7 @@ class ReadiumHandle {
     /** Drops the selection, and the platform's own selection toolbar with it. */
     fun clearSelection() {
         runCatching { (navigator as? SelectableNavigator)?.clearSelection() }
+        emptySince = 0L
         selection = null
     }
 

@@ -224,6 +224,18 @@ class ReaderPrefs(context: Context) {
     /** «وضع الشاشة الدائمة»: while a book is open the screen does not go dark on its own. */
     var keepAwake by mutableStateOf(prefs.getBoolean("keepAwake", false))
 
+    /**
+     * «زمن ظهور قائمة الملاحظات»: how long the reader waits between two looks at what is selected.
+     * This is our own timer, not the platform's long press: nought asks as fast as the page can
+     * answer, five hundred is the lazy end.
+     */
+    var selectionDelay by mutableStateOf(prefs.getInt("selectionDelay", 100))
+
+    fun chooseSelectionDelay(value: Int) {
+        selectionDelay = value.coerceIn(0, 500)
+        prefs.edit().putInt("selectionDelay", selectionDelay).apply()
+    }
+
     fun chooseKeepAwake(value: Boolean) {
         keepAwake = value
         prefs.edit().putBoolean("keepAwake", value).apply()

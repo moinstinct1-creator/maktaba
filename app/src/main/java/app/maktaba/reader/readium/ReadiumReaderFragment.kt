@@ -131,11 +131,15 @@ class ReadiumReaderFragment : Fragment() {
         // The navigator is the only thing that knows what is selected in the book's own text, and
         // it has no change callback, so it is asked while the page is on screen. The answer is kept
         // only when it differs, which costs the screen nothing while nothing is selected.
+        val prefs = app.maktaba.reader.ui.ReaderPrefs(requireContext())
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
                     handle.readSelection()
-                    kotlinx.coroutines.delay(100)
+                    // His own setting, read every time round so the slider takes effect at once.
+                    // Nought still leaves one frame between looks rather than a hot loop.
+                    val wait = prefs.selectionDelay.toLong()
+                    kotlinx.coroutines.delay(if (wait <= 0L) 16L else wait)
                 }
             }
         }

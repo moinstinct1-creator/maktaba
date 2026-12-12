@@ -67,6 +67,23 @@ fun FontSizeControl(prefs: ReaderPrefs, appliedPercent: Int?, onChange: () -> Un
     }
 }
 
+/**
+ * «زمن ظهور قائمة الملاحظات»: the wait before the reader looks again at what he has selected. It is
+ * the part of the delay that is ours; the platform's own long press is not ours to move.
+ */
+@Composable
+fun SelectionDelayControl(prefs: ReaderPrefs) {
+    Text("زمن ظهور قائمة الملاحظات", style = MaterialTheme.typography.bodyMedium)
+    Slider(
+        colors = maktabaSliderColors(),
+        value = prefs.selectionDelay.toFloat(),
+        onValueChange = { prefs.chooseSelectionDelay(it.toInt()) },
+        valueRange = 0f..500f,
+        steps = 9,
+    )
+    Text("${prefs.selectionDelay} مللي ثانية", style = MaterialTheme.typography.bodySmall)
+}
+
 @Composable
 fun LineSpacingControl(prefs: ReaderPrefs, onChange: () -> Unit) {
     Text("تباعد الأسطر", style = MaterialTheme.typography.bodyMedium)

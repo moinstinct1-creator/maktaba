@@ -107,6 +107,7 @@ import app.maktaba.reader.ui.FontSizeControl
 import app.maktaba.reader.ui.FontWeightControl
 import app.maktaba.reader.ui.LineSpacingControl
 import app.maktaba.reader.ui.ReaderGroup
+import app.maktaba.reader.ui.SelectionDelayControl
 import app.maktaba.reader.ui.ReaderPrefs
 import app.maktaba.reader.ui.ReaderBottomBar
 import app.maktaba.reader.ui.ReaderTopBar
@@ -891,6 +892,8 @@ fun ReadiumReaderScreen(
                     FontSizeControl(prefs, (handle.appliedFontSize?.times(100))?.toInt(), apply)
                     FontWeightControl(prefs, apply)
                     FontFamilyControl(prefs, apply)
+                    ReaderGroup("التحديد")
+                    SelectionDelayControl(prefs)
                     ReaderGroup("الصفحة")
                     LineSpacingControl(prefs, apply)
                     LayoutModeControl(prefs, apply)
