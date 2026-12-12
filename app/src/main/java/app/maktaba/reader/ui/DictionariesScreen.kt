@@ -1,5 +1,8 @@
 package app.maktaba.reader.ui
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -228,15 +231,42 @@ fun DictionariesScreen(
                         }
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        "الترخيص: ${offer.licence}",
-                        fontSize = 11.sp,
-                        color = Soft,
-                        modifier = Modifier.clickable {
-                            val text = Dictionaries.licenceText(context, offer.id)
-                            if (text != null) licence = offer.name to text
-                        },
-                    )
+                    if (installed) {
+                        // The pack's own record of where its text came from, under what licence:
+                        // the name, the licence and the source, with both reachable in one line.
+                        val source = remember(tick, offer.id) {
+                            Dictionaries.sourceUrl(context, offer.id)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${offer.name} · ${offer.licence}",
+                                fontSize = 11.sp,
+                                color = Soft,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        val text = Dictionaries.licenceText(context, offer.id)
+                                        if (text != null) licence = offer.name to text
+                                    },
+                            )
+                            if (source != null) {
+                                Text(
+                                    "المصدر ↗",
+                                    fontSize = 11.sp,
+                                    color = Accent,
+                                    modifier = Modifier
+                                        .clickable { openUrl(context, source) }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            "الترخيص: ${offer.licence}",
+                            fontSize = 11.sp,
+                            color = Soft,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
             }
@@ -310,3 +340,12 @@ fun DictionariesScreen(
 /** The size he is about to spend data on, said plainly before he taps anything. */
 private fun size(bytes: Long): String =
     String.format(Locale.US, "%.1f م.ب", bytes / 1048576.0)
+
+/** The source of a pack, opened in whatever the phone reads pages with. */
+private fun openUrl(context: Context, url: String) {
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}

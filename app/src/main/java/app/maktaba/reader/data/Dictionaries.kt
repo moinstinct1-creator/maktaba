@@ -104,6 +104,30 @@ object Dictionaries {
     fun sourceText(context: Context, id: String): String? =
         runCatching { File(folder(context, id), "SOURCE.txt").readText() }.getOrNull()
 
+    /**
+     * Where the text in an installed pack came from, as the pack itself records it: the manifest
+     * first, then SOURCE.txt, then the offer's own address. The licence obliges us to show the
+     * source, so it is read from the pack that is on the phone rather than from a table that could
+     * drift from what was installed.
+     */
+    fun sourceUrl(context: Context, id: String): String? {
+        val dir = folder(context, id)
+        val fromManifest = runCatching {
+            JSONObject(File(dir, "manifest.json").readText(Charsets.UTF_8))
+                .optString("source")
+                .trim()
+        }.getOrDefault("")
+        if (fromManifest.isNotEmpty()) return fromManifest
+        val fromSource = sourceText(context, id)
+            ?.lineSequence()
+            ?.firstOrNull { it.startsWith("Source:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+            .orEmpty()
+        if (fromSource.isNotEmpty()) return fromSource
+        return OFFERS.firstOrNull { it.id == id }?.url?.takeIf { it.isNotBlank() }
+    }
+
     fun remove(context: Context, id: String): Boolean = folder(context, id).deleteRecursively()
 
     // ---- reading a pack -------------------------------------------------------
