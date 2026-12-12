@@ -139,6 +139,9 @@ object TextReader {
                         }.getOrDefault("لا شيء")
                     }
                     if (found == null && words.isNotEmpty()) found = words to name
+                    // Once a page has read, the other ways of reading it are not tried: they were
+                    // there to name a failure, not to cost him three passes for every page.
+                    if (found != null) break
                 }
                 val diagnosis = Diagnosis(
                     path = path,

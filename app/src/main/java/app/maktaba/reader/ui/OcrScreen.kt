@@ -70,14 +70,14 @@ fun OcrScreen(onMenu: () -> Unit, onBack: () -> Unit) {
             )
             Spacer(Modifier.height(10.dp))
 
-            // The last page that was read, or the reason it was not, written by the reader itself.
+            // What the reader did, newest first: the last page it read, and the first that stopped.
             val last = remember(tick, busy) { OcrLog.last(context) }
-            if (last != null) {
-                Text(
-                    "آخر محاولة قراءة: $last",
-                    fontSize = 12.sp,
-                    color = Charcoal,
-                )
+            if (last.isNotEmpty()) {
+                Text("آخر ما فعله القارئ", fontSize = 13.sp, color = Charcoal, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                last.take(12).forEach { line ->
+                    Text(line, fontSize = 11.sp, color = Soft)
+                }
                 Spacer(Modifier.height(10.dp))
             }
 

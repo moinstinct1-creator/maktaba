@@ -31,38 +31,79 @@ object OcrText {
     fun words(context: Context, bookId: String, page: Int): List<Word>? {
         val file = file(context, bookId, page)
         if (!file.isFile) return null
-        return runCatching {
-            val array = JSONObject(file.readText()).optJSONArray("words") ?: JSONArray()
-            val out = ArrayList<Word>(array.length())
-            for (i in 0 until array.length()) {
-                val item = array.getJSONObject(i)
-                out += Word(
-                    text = item.optString("t"),
-                    left = item.optDouble("l").toFloat(),
-                    top = item.optDouble("t0").toFloat(),
-                    right = item.optDouble("r").toFloat(),
-                    bottom = item.optDouble("b").toFloat(),
-                )
-            }
-            out
-        }.getOrNull()
+        return read(file)
     }
 
     fun save(context: Context, bookId: String, page: Int, words: List<Word>) {
-        runCatching {
-            val array = JSONArray()
-            for (word in words) {
-                array.put(
-                    JSONObject()
-                        .put("t", word.text)
-                        .put("l", word.left.toDouble())
-                        .put("t0", word.top.toDouble())
-                        .put("r", word.right.toDouble())
-                        .put("b", word.bottom.toDouble()),
-                )
+        runCatching { file(context, bookId, page).writeText(json(words)) }
+    }
+
+    /**
+     * A part of the page, in «تمرير»: the strip that was on the screen is read on its own and kept
+     * on its own, so scrolling reads each strip once and never again. [band] is its number, and the
+     * strip itself is a quarter of the page with a tenth of a page of overlap on either side.
+     */
+    fun bandWords(context: Context, bookId: String, page: Int, band: Int): List<Word>? {
+        val file = File(folder(context, bookId), "$page.$band.json")
+        if (!file.isFile) return null
+        return read(file)
+    }
+
+    fun saveBand(context: Context, bookId: String, page: Int, band: Int, words: List<Word>) {
+        runCatching { File(folder(context, bookId), "$page.$band.json").writeText(json(words)) }
+    }
+
+    /** Every strip of the page that has been read, merged, with the overlaps taken out once. */
+    fun everyWord(context: Context, bookId: String, page: Int): List<Word> {
+        val whole = words(context, bookId, page)
+        if (whole != null && whole.isNotEmpty()) return whole
+        val folder = folder(context, bookId)
+        val strips = folder.listFiles()
+            ?.filter { it.name.startsWith("$page.") && it.name.endsWith(".json") }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        if (strips.isEmpty()) return emptyList()
+        val seen = HashSet<String>()
+        val out = ArrayList<Word>()
+        for (strip in strips) {
+            for (word in read(strip).orEmpty()) {
+                // The strips overlap by a tenth of the page: a word in the seam is kept once.
+                val key = word.text + "|" + (word.left * 500).toInt() + "|" + (word.top * 500).toInt()
+                if (seen.add(key)) out.add(word)
             }
-            file(context, bookId, page).writeText(JSONObject().put("words", array).toString())
         }
+        return out.sortedWith(compareBy({ it.top }, { it.left }))
+    }
+
+    private fun read(file: File): List<Word>? = runCatching {
+        val array = JSONObject(file.readText()).optJSONArray("words") ?: JSONArray()
+        val out = ArrayList<Word>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.getJSONObject(i)
+            out += Word(
+                text = item.optString("t"),
+                left = item.optDouble("l").toFloat(),
+                top = item.optDouble("t0").toFloat(),
+                right = item.optDouble("r").toFloat(),
+                bottom = item.optDouble("b").toFloat(),
+            )
+        }
+        out
+    }.getOrNull()
+
+    private fun json(words: List<Word>): String {
+        val array = JSONArray()
+        for (word in words) {
+            array.put(
+                JSONObject()
+                    .put("t", word.text)
+                    .put("l", word.left.toDouble())
+                    .put("t0", word.top.toDouble())
+                    .put("r", word.right.toDouble())
+                    .put("b", word.bottom.toDouble()),
+            )
+        }
+        return JSONObject().put("words", array).toString()
     }
 
     /** The page as one line of text, in the order it was read. */

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -67,6 +68,7 @@ import app.maktaba.reader.data.OcrText
 import app.maktaba.reader.data.PdfMarks
 import app.maktaba.reader.ocr.TextReader
 import app.maktaba.reader.ui.OcrOverlay
+import app.maktaba.reader.ui.rangeOfBoxes
 import app.maktaba.reader.ui.SelectionActions
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -85,6 +87,8 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
@@ -140,6 +144,87 @@ private const val OCR_CAP = 12_000_000
 /** The colours of what he marks: a wash he can read through, and a fainter one for a note. */
 private const val HIGHLIGHT_COLOUR = 0x66F2C94C.toInt()
 private const val NOTE_COLOUR = 0x333F6E9B
+
+/**
+ * The word he asked about, from the first installed pack that knows it: the Arabic dictionaries
+ * first, because that is what he reads, then the English one. Null when no pack is installed.
+ */
+private fun lookUp(
+    context: android.content.Context,
+    word: String,
+): Pair<Dictionaries.Meaning?, List<Dictionaries.Meaning>>? {
+    val order = listOf(
+        Dictionaries.LISAN,
+        Dictionaries.QAMUS,
+        Dictionaries.TAJ,
+        Dictionaries.ASAS,
+        Dictionaries.GCIDE,
+    )
+    val installed = order.filter { Dictionaries.installed(context, it) }
+    if (installed.isEmpty()) return null
+    var first: Dictionaries.Meaning? = null
+    val hits = ArrayList<Dictionaries.Meaning>()
+    for (id in installed) {
+        if (first == null) first = Dictionaries.lookup(context, id, word)
+        hits += Dictionaries.search(context, id, word, 12)
+        if (hits.size >= 12) break
+    }
+    return first to hits.take(12)
+}
+
+/** «معنى» و«تظليل» و«ملاحظة» over the passage he picked out, and «حذف» when he opens a mark. */
+@Composable
+private fun PickedBars(
+    picked: String,
+    open: Boolean,
+    onHighlight: () -> Unit,
+    onNote: () -> Unit,
+    onMeaning: () -> Unit,
+    onDelete: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (open) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+            shadowElevation = 3.dp,
+            shape = RoundedCornerShape(14.dp),
+            modifier = modifier,
+        ) {
+            Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
+                TextButton(onClick = onDelete) {
+                    Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = onClose) { Text("رجوع") }
+            }
+        }
+    } else if (picked.isNotBlank()) {
+        SelectionActions(
+            onHighlight = onHighlight,
+            onNote = onNote,
+            onMeaning = onMeaning,
+            modifier = modifier,
+        )
+    }
+}
+
+/** A page in «تمرير» is read in four strips, each overlapping its neighbour by a twentieth. */
+private const val BAND_COUNT = 4
+
+/** Where one strip of the page begins and ends, as fractions of it. */
+private fun bandSpan(band: Int): Pair<Float, Float> {
+    val step = 1f / BAND_COUNT
+    val from = (band * step - step * 0.2f).coerceIn(0f, 1f)
+    val to = ((band + 1) * step + step * 0.2f).coerceIn(0f, 1f)
+    return from to to
+}
+
+/** The strips a piece of the page falls in. */
+private fun bandsFor(from: Float, to: Float): List<Int> =
+    (0 until BAND_COUNT).filter { band ->
+        val (start, end) = bandSpan(band)
+        start < to && from < end
+    }
 
 /** The boxes of the words he picked, as fractions of the page, ready to be kept with the mark. */
 private fun pickedBoxes(
@@ -555,6 +640,150 @@ fun PdfReaderScreen(
     val lightPaper = android.graphics.Color.luminance(paperPage) > 0.5f
     val sheetEdge = if (lightPaper) Color(0x33000000) else Color(0x40FFFFFF)
 
+    // «النصّاص»: the words of the page on the screen, what he has marked on it, and the passage he
+    // has picked out. It lives here, above both ways of moving, because reading works in both.
+    var words by remember(loaded.id) { mutableStateOf<Map<Int, List<OcrText.Word>>>(emptyMap()) }
+    var reading by remember { mutableStateOf(false) }
+    var readNote by remember { mutableStateOf<String?>(null) }
+    var pick by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var marks by remember(loaded.id) { mutableStateOf<List<PdfMarks.Mark>>(emptyList()) }
+    var openMark by remember { mutableStateOf<String?>(null) }
+    var noteOpen by remember { mutableStateOf(false) }
+    var noteDraft by remember { mutableStateOf("") }
+    var noteQuote by remember { mutableStateOf("") }
+    var meaning by remember { mutableStateOf<Dictionaries.Meaning?>(null) }
+    var meaningHits by remember { mutableStateOf<List<Dictionaries.Meaning>>(emptyList()) }
+    var meaningNote by remember { mutableStateOf<String?>(null) }
+    var meaningAsk by remember { mutableStateOf<String?>(null) }
+    var meaningOpen by remember { mutableStateOf(false) }
+    var meaningTyped by remember { mutableStateOf("") }
+    /** The strips of the page read in «تمرير», by page. */
+    var bandWords by remember(loaded.id) { mutableStateOf<Map<Int, List<OcrText.Word>>>(emptyMap()) }
+
+    LaunchedEffect(loaded.id) {
+        marks = withContext(Dispatchers.IO) { PdfMarks.all(context, loaded.id) }
+    }
+
+    // «تمرير»: the strip of the page that is on the screen is read, and the strip that comes into
+    // view after it. Each strip is kept on its own, so going back over a page costs nothing, and a
+    // finger still moving is not read: a short rest comes first.
+    LaunchedEffect(scrolling, loaded.id) {
+        if (!scrolling) return@LaunchedEffect
+        if (bandWords.containsKey(page)) return@LaunchedEffect
+        val kept = withContext(Dispatchers.IO) { OcrText.everyWord(context, loaded.id, page) }
+        if (kept.isNotEmpty()) bandWords = bandWords + (page to kept)
+    }
+
+    LaunchedEffect(scrolling, loaded.id) {
+        if (!scrolling) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull()
+            if (item == null) null else Triple(item.index, item.offset, item.size)
+        }.collectLatest { visible ->
+            if (visible == null) return@collectLatest
+            val (index, offset, size) = visible
+            if (size <= 0) return@collectLatest
+            delay(450)
+            val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
+            if (language.isEmpty()) return@collectLatest
+            val info = listState.layoutInfo
+            val shown = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
+            val from = ((-offset).coerceAtLeast(0)).toFloat() / size.toFloat()
+            val to = ((shown - offset).coerceAtMost(size.toFloat())) / size.toFloat()
+            if (to <= from) return@collectLatest
+            for (band in bandsFor(from, to)) {
+                if (withContext(Dispatchers.IO) {
+                        OcrText.bandWords(context, loaded.id, index, band)
+                    } != null
+                ) {
+                    continue
+                }
+                val (top, bottom) = bandSpan(band)
+                val picture = withContext(Dispatchers.IO) {
+                    draw(index, OCR_WIDTH, 1f, OCR_CAP, floatArrayOf(0f, top, 1f, bottom))
+                } ?: break
+                val outcome = TextReader.read(context, picture.bitmap, language)
+                if (outcome is TextReader.Outcome.Read) {
+                    // The boxes come as fractions of the strip; they are moved into the page's own.
+                    val moved = outcome.words.map { word ->
+                        OcrText.Word(
+                            text = word.text,
+                            left = word.left,
+                            top = top + word.top * (bottom - top),
+                            right = word.right,
+                            bottom = top + word.bottom * (bottom - top),
+                        )
+                    }
+                    withContext(Dispatchers.IO) {
+                        OcrText.saveBand(context, loaded.id, index, band, moved)
+                    }
+                    bandWords = bandWords + (index to (bandWords[index].orEmpty() + moved))
+                }
+                // One strip at a time: the next rest reads the next strip.
+                break
+            }
+        }
+    }
+                LaunchedEffect(meaningAsk) {
+                    val word = meaningAsk?.trim().orEmpty()
+                    if (word.isEmpty()) return@LaunchedEffect
+                    val answer = withContext(Dispatchers.IO) { lookUp(context, word) }
+                    meaningAsk = null
+                    if (answer == null) {
+                        meaning = null
+                        meaningHits = emptyList()
+                        meaningNote = "لم يُنزَّل قاموس بعد. تجده في الإعدادات › القواميس، وحجمه يُعرض قبل التنزيل."
+                    } else {
+                        meaning = answer.first
+                        meaningHits = answer.second
+                        meaningNote = if (answer.first == null && answer.second.isEmpty()) {
+                            "لم يُعثر على «$word» في القواميس المثبَّتة."
+                        } else {
+                            null
+                        }
+                    }
+                }
+
+
+    /** The words of a page, whole if it was read whole, strip by strip if it was read scrolling. */
+    fun wordsOf(index: Int): List<OcrText.Word>? = words[index] ?: bandWords[index]
+
+    fun markRange(id: String): Pair<Int, Int>? {
+        val mark = marks.firstOrNull { it.id == id } ?: return null
+        return rangeOfBoxes(wordsOf(mark.page).orEmpty(), mark.boxes)
+    }
+
+    /** A mark from the passage he has picked out: a highlight, or a note with its words. */
+    fun saveMark(text: String, colour: Int) {
+        val range = pick ?: return
+        val pageWordsNow = wordsOf(page).orEmpty()
+        if (pageWordsNow.isEmpty()) return
+        val from = range.first.coerceIn(0, pageWordsNow.lastIndex)
+        val to = range.second.coerceIn(0, pageWordsNow.lastIndex)
+        val quote = pageWordsNow.subList(from, to + 1).joinToString(" ") { it.text }
+        if (quote.isBlank()) return
+        val replacing = openMark
+        val mark = PdfMarks.Mark(
+            id = PdfMarks.newId(),
+            page = page,
+            boxes = pickedBoxes(pageWordsNow, range),
+            quote = quote,
+            note = text,
+            colour = colour,
+            createdAt = System.currentTimeMillis(),
+        )
+        marks = marks.filterNot { it.id == replacing } + mark
+        openMark = null
+        pick = null
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                if (replacing != null) PdfMarks.remove(context, loaded.id, replacing)
+                PdfMarks.add(context, loaded.id, mark)
+            }
+        }
+    }
+
     // The sheet as a whole, at the size it rests at: it keeps the page complete while the sharp
     // slice over it is being drawn again, so moving about never shows a blank edge.
     val sheet = if (!scrolling) {
@@ -567,11 +796,21 @@ fun PdfReaderScreen(
         val bitmap = sheet?.bitmap ?: return@LaunchedEffect
         if (bitmap.height > 0) pageAspect = bitmap.width.toFloat() / bitmap.height
     }
-    val fitted = remember(pageAspect, viewWidth, viewHeight) {
+    // The two strips stand over the page rather than beside it. A sheet fitted to the whole screen
+    // therefore loses its title under the top one and its last lines under the bottom one; it is
+    // fitted to what is left between them, so the page he sees is the page in the file, whole.
+    val chromeTop = if (topBarBottom > 0f) topBarBottom else 0f
+    val chromeBottom = if (barTop < Float.MAX_VALUE && barTop > 0f) {
+        (viewHeight - barTop).coerceAtLeast(0f)
+    } else {
+        0f
+    }
+    val fitted = remember(pageAspect, viewWidth, viewHeight, chromeTop, chromeBottom) {
         if (pageAspect <= 0f || viewWidth == 0 || viewHeight == 0) {
             Offset.Zero
         } else {
-            val wide = min(viewWidth.toFloat(), viewHeight * pageAspect)
+            val usable = (viewHeight - chromeTop - chromeBottom).coerceAtLeast(viewHeight * 0.45f)
+            val wide = min(viewWidth.toFloat(), usable * pageAspect)
             Offset(wide, wide / pageAspect)
         }
     }
@@ -1217,6 +1456,18 @@ fun PdfReaderScreen(
                             marks = Marks(layersOf(index)),
                             edge = sheetEdge,
                             sharp = renderZoom,
+                            words = wordsOf(index),
+                            pageMarks = marks.filter { it.page == index },
+                            selected = if (index == page) pick else null,
+                            reading = reading,
+                            onPick = { range ->
+                                pick = range
+                                if (range == null) openMark = null
+                            },
+                            onTapMark = { id ->
+                                openMark = id
+                                pick = markRange(id)
+                            },
                             draw = {
                                 draw(
                                     index,
@@ -1229,6 +1480,57 @@ fun PdfReaderScreen(
                         )
                     }
                 }
+                // The same words, the same bars: what he picks out in the column is marked the way
+                // it is marked on a single page.
+                val scrollWords = wordsOf(page)
+                val scrollRange = pick
+                val pickedScroll = remember(scrollRange, scrollWords) {
+                    if (scrollRange == null || scrollWords.isNullOrEmpty()) {
+                        ""
+                    } else {
+                        val from = scrollRange.first.coerceIn(0, scrollWords.lastIndex)
+                        val to = scrollRange.second.coerceIn(0, scrollWords.lastIndex)
+                        scrollWords.subList(from, to + 1).joinToString(" ") { it.text }
+                    }
+                }
+                PickedBars(
+                    picked = pickedScroll,
+                    open = openMark != null,
+                    onHighlight = { saveMark("", HIGHLIGHT_COLOUR) },
+                    onNote = {
+                        noteDraft = ""
+                        noteQuote = pickedScroll
+                        noteOpen = true
+                    },
+                    onMeaning = {
+                        meaningTyped = pickedScroll
+                        meaningHits = emptyList()
+                        meaning = null
+                        meaningNote = null
+                        meaningOpen = true
+                        meaningAsk = pickedScroll
+                    },
+                    onDelete = {
+                        val id = openMark
+                        openMark = null
+                        pick = null
+                        if (id != null) {
+                            marks = marks.filterNot { it.id == id }
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    PdfMarks.remove(context, loaded.id, id)
+                                }
+                            }
+                        }
+                    },
+                    onClose = {
+                        openMark = null
+                        pick = null
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 96.dp),
+                )
             }
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1269,29 +1571,20 @@ fun PdfReaderScreen(
                 // are found in the background as soon as it rests on the screen, and kept beside the
                 // book, so selection works here as it does in an EPUB — in reading as in writing. A
                 // page read once costs nothing the second time.
-                var words by remember(loaded.id) { mutableStateOf<Map<Int, List<OcrText.Word>>>(emptyMap()) }
-                var reading by remember { mutableStateOf(false) }
-                var readNote by remember { mutableStateOf<String?>(null) }
-                var pick by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-                var marks by remember(loaded.id) { mutableStateOf<List<PdfMarks.Mark>>(emptyList()) }
-                var noteOpen by remember { mutableStateOf(false) }
-                var noteDraft by remember { mutableStateOf("") }
-                var meaning by remember { mutableStateOf<Dictionaries.Meaning?>(null) }
-                var meaningNote by remember { mutableStateOf<String?>(null) }
-                var meaningAsk by remember { mutableStateOf<String?>(null) }
-
-                LaunchedEffect(loaded.id) {
-                    marks = withContext(Dispatchers.IO) { PdfMarks.all(context, loaded.id) }
-                }
-
                 LaunchedEffect(editing, page, scrolling) {
                     pick = null
                     // In «تمرير» every page passes under his eye, and reading each one is waste: the
                     // page is read in «صفحات», where it rests and where the selection is used.
                     if (scrolling) return@LaunchedEffect
                     if (words.containsKey(page) || reading) return@LaunchedEffect
+                    val startedPage = page
                     reading = true
                     readNote = null
+                    OcrLog.append(context, "الصفحة $startedPage — بدأت القراءة")
+                    // Whatever happens below — an answer, a failure, or this whole effect being
+                    // cancelled because he turned the page — the flag comes down. Left standing, it
+                    // would stop every reading after it, silently, which is what he saw.
+                    try {
                     val kept = withContext(Dispatchers.IO) { OcrText.words(context, loaded.id, page) }
                     if (!kept.isNullOrEmpty()) {
                         words = words + (page to kept)
@@ -1299,27 +1592,39 @@ fun PdfReaderScreen(
                         return@LaunchedEffect
                     }
                     val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
-                    // Read from a print render, not the screen's: the page is being scanned, so it
-                    // is drawn the way paper is drawn.
+                    // Drawn the way the screen draws it: the print render he was given came back
+                    // blank on his phone — a white page of forty thousand samples, none of them ink.
                     val picture = withContext(Dispatchers.IO) {
-                        draw(page, OCR_WIDTH, 1f, OCR_CAP, null, print = true)
+                        draw(page, OCR_WIDTH, 1f, OCR_CAP, null)
                     }
                     if (picture == null) {
                         reading = false
                         readNote = "تعذّر تجهيز صورة الصفحة للقراءة"
-                        OcrLog.write(context, "الصفحة $page — تعذّر تصيير الصورة")
+                        OcrLog.append(context, "الصفحة $page — تعذّر تصيير الصورة")
                         return@LaunchedEffect
                     }
-                    val outcome = TextReader.read(context, picture.bitmap, language)
+                    var outcome = TextReader.read(context, picture.bitmap, language)
+                    var drawn = picture
+                    // A page that arrives with no ink at all is a render that failed, not a page
+                    // without words: it is drawn again the other way once before it is called empty.
+                    if (outcome is TextReader.Outcome.Empty && outcome.diagnosis.dark == 0) {
+                        val again = withContext(Dispatchers.IO) {
+                            draw(page, OCR_WIDTH, 1f, OCR_CAP, null, print = true)
+                        }
+                        if (again != null) {
+                            drawn = again
+                            outcome = TextReader.read(context, again.bitmap, language)
+                        }
+                    }
                     reading = false
-                    val where = "صفحة المستند: ${picture.pageWidth}×${picture.pageHeight} نقطة، " +
-                        "صُيّرت ${picture.bitmap.width}×${picture.bitmap.height}"
+                    val where = "صفحة المستند: ${drawn.pageWidth}×${drawn.pageHeight} نقطة، " +
+                        "صُيّرت ${drawn.bitmap.width}×${drawn.bitmap.height}"
                     fun note(cause: String, detail: String? = null) {
                         val lines = ArrayList<String>()
                         lines += "الصفحة $page — $cause"
                         lines += where
                         if (detail != null) lines += detail
-                        OcrLog.write(context, lines.joinToString("\n"))
+                        OcrLog.append(context, lines.joinToString("\n"))
                     }
                     when (outcome) {
                         is TextReader.Outcome.Read -> {
@@ -1332,11 +1637,19 @@ fun PdfReaderScreen(
                             )
                         }
                         is TextReader.Outcome.Empty -> {
-                            readNote = "عجزت عن التعرف على النص"
-                            note(
-                                "المحرك رجع فارغًا في ${outcome.millis} م.ث",
-                                TextReader.describe(outcome.diagnosis),
-                            )
+                            if (outcome.diagnosis.dark == 0) {
+                                readNote = "تعذّر تجهيز صورة الصفحة للقراءة"
+                                note(
+                                    "التصيير رجع فاضي في ${outcome.millis} م.ث",
+                                    TextReader.describe(outcome.diagnosis),
+                                )
+                            } else {
+                                readNote = "عجزت عن التعرف على النص"
+                                note(
+                                    "المحرك رجع فارغًا في ${outcome.millis} م.ث",
+                                    TextReader.describe(outcome.diagnosis),
+                                )
+                            }
                         }
                         is TextReader.Outcome.NoModel -> {
                             readNote = "لا نموذج للقراءة على الجهاز. تجده في الإعدادات › النصّاص."
@@ -1351,29 +1664,8 @@ fun PdfReaderScreen(
                             note("خطأ من المحرك: ${outcome.reason}")
                         }
                     }
-                }
-
-                LaunchedEffect(meaningAsk) {
-                    val word = meaningAsk ?: return@LaunchedEffect
-                    val pack = Dictionaries.GCIDE
-                    val found = withContext(Dispatchers.IO) {
-                        if (Dictionaries.installed(context, pack)) {
-                            Dictionaries.lookup(context, pack, word)
-                        } else {
-                            null
-                        }
-                    }
-                    meaningAsk = null
-                    if (found != null) {
-                        meaning = found
-                        meaningNote = null
-                    } else {
-                        meaning = null
-                        meaningNote = if (Dictionaries.installed(context, pack)) {
-                            "لم يُعثر على «$word» في القاموس."
-                        } else {
-                            "لم يُنزَّل قاموس بعد. تجده في الإعدادات › القواميس، وحجمه يُعرض قبل التنزيل."
-                        }
+                    } finally {
+                        reading = false
                     }
                 }
 
@@ -1395,10 +1687,19 @@ fun PdfReaderScreen(
                         marks = marks.filter { it.page == page },
                         selected = pick,
                         enabled = !reading,
+                        viewWidth = viewWidth,
+                        viewHeight = viewHeight,
                         fitted = fitted,
                         zoom = zoom,
                         pan = pan,
-                        onPick = { pick = it },
+                        onPick = { range ->
+                            pick = range
+                            if (range == null) openMark = null
+                        },
+                        onTapMark = { id ->
+                            openMark = id
+                            pick = markRange(id)
+                        },
                     )
                 }
 
@@ -1420,38 +1721,47 @@ fun PdfReaderScreen(
                     }
                 }
 
-                if (picked.isNotBlank() && !reading) {
-                    SelectionActions(
-                        onHighlight = {
-                            val mark = PdfMarks.Mark(
-                                id = PdfMarks.newId(),
-                                page = page,
-                                boxes = pickedBoxes(pageWords, pick),
-                                quote = picked,
-                                note = "",
-                                colour = HIGHLIGHT_COLOUR,
-                                createdAt = System.currentTimeMillis(),
-                            )
-                            marks = marks + mark
+                PickedBars(
+                    picked = picked,
+                    open = openMark != null,
+                    onHighlight = { saveMark("", HIGHLIGHT_COLOUR) },
+                    onNote = {
+                        noteDraft = ""
+                        noteQuote = picked
+                        noteOpen = true
+                    },
+                    onMeaning = {
+                        meaningTyped = picked
+                        meaningHits = emptyList()
+                        meaning = null
+                        meaningNote = null
+                        meaningOpen = true
+                        meaningAsk = picked
+                    },
+                    onDelete = {
+                        val id = openMark
+                        openMark = null
+                        pick = null
+                        if (id != null) {
+                            marks = marks.filterNot { it.id == id }
                             scope.launch {
-                                withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, mark) }
+                                withContext(Dispatchers.IO) {
+                                    PdfMarks.remove(context, loaded.id, id)
+                                }
                             }
-                            pick = null
-                        },
-                        onNote = {
-                            noteDraft = ""
-                            noteOpen = true
-                        },
-                        onMeaning = {
-                            meaning = null
-                            meaningNote = null
-                            meaningAsk = picked
-                        },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 96.dp),
-                    )
-                }
+                        }
+                    },
+                    onClose = {
+                        openMark = null
+                        pick = null
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 96.dp),
+                )
+
+            }
+        }
 
                 if (noteOpen) {
                     AlertDialog(
@@ -1459,7 +1769,7 @@ fun PdfReaderScreen(
                         title = { Text("ملاحظة", fontWeight = FontWeight.Bold) },
                         text = {
                             Column {
-                                Text(picked, fontSize = 13.sp, color = Soft)
+                                Text(noteQuote, fontSize = 13.sp, color = Soft)
                                 Spacer(Modifier.height(8.dp))
                                 OutlinedTextField(
                                     value = noteDraft,
@@ -1471,21 +1781,8 @@ fun PdfReaderScreen(
                         },
                         confirmButton = {
                             TextButton(onClick = {
-                                val mark = PdfMarks.Mark(
-                                    id = PdfMarks.newId(),
-                                    page = page,
-                                    boxes = pickedBoxes(pageWords, pick),
-                                    quote = picked,
-                                    note = noteDraft.trim(),
-                                    colour = NOTE_COLOUR,
-                                    createdAt = System.currentTimeMillis(),
-                                )
-                                marks = marks + mark
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, mark) }
-                                }
+                                saveMark(noteDraft.trim(), NOTE_COLOUR)
                                 noteOpen = false
-                                pick = null
                             }) {
                                 Text("حفظ")
                             }
@@ -1496,19 +1793,71 @@ fun PdfReaderScreen(
                     )
                 }
 
-                if (meaning != null || meaningNote != null) {
+                // «معنى»: the word he picked, in a field he can change — the Arabic he reads needs
+                // its root, not the word as it was printed — and the entries that answer it.
+                if (meaningOpen) {
                     AlertDialog(
-                        onDismissRequest = { meaning = null; meaningNote = null },
-                        title = { Text(meaning?.head ?: "معنى", fontWeight = FontWeight.Bold) },
-                        text = { Text(meaning?.text ?: meaningNote.orEmpty(), fontSize = 13.sp) },
+                        onDismissRequest = { meaningOpen = false },
+                        title = { Text("معنى", fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(Modifier.heightIn(max = 420.dp)) {
+                                OutlinedTextField(
+                                    value = meaningTyped,
+                                    onValueChange = { meaningTyped = it },
+                                    singleLine = true,
+                                    label = { Text("الكلمة أو جذرها") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    TextButton(onClick = {
+                                        meaningAsk = meaningTyped.trim()
+                                    }) {
+                                        Text("بحث", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Column(Modifier.verticalScroll(rememberScrollState())) {
+                                    val found = meaning
+                                    if (found != null) {
+                                        Text(
+                                            found.head,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(found.text, fontSize = 13.sp)
+                                        Spacer(Modifier.height(8.dp))
+                                    }
+                                    meaningHits.forEach { hit ->
+                                        if (hit.head != found?.head) {
+                                            Text(
+                                                hit.head,
+                                                fontSize = 13.sp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { meaning = hit }
+                                                    .padding(vertical = 6.dp),
+                                            )
+                                        }
+                                    }
+                                    if (found == null && meaningHits.isEmpty() && meaningNote != null) {
+                                        Text(
+                                            meaningNote.orEmpty(),
+                                            fontSize = 13.sp,
+                                            color = Soft,
+                                        )
+                                    }
+                                }
+                            }
+                        },
                         confirmButton = {
-                            TextButton(onClick = { meaning = null; meaningNote = null }) { Text("رجوع") }
+                            TextButton(onClick = { meaningOpen = false }) { Text("رجوع") }
                         },
                     )
                 }
-            }
-        }
-
         if (barsVisible || editing) {
             ReaderTopBar(
                 title = loaded.title,
@@ -1975,6 +2324,12 @@ private fun ScrolledPage(
     marks: Marks,
     edge: Color,
     sharp: Float,
+    words: List<OcrText.Word>?,
+    pageMarks: List<PdfMarks.Mark>,
+    selected: Pair<Int, Int>?,
+    reading: Boolean,
+    onPick: (Pair<Int, Int>?) -> Unit,
+    onTapMark: (String) -> Unit,
     draw: suspend () -> Bitmap?,
 ) {
     // The picture of this page stays on the screen while the next one is drawn. It used to be
@@ -1991,6 +2346,7 @@ private fun ScrolledPage(
     // The sheet is lifted off the ground with an edge and a shadow, and the gap between two sheets
     // stays narrow: he asked for the break to be seen, not for a band of empty screen, and the
     // number a page carries is the document's own, not one of ours.
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Box(
             Modifier
@@ -1998,7 +2354,8 @@ private fun ScrolledPage(
                 .padding(horizontal = 3.dp)
                 .shadow(3.dp, RoundedCornerShape(1.dp))
                 .border(0.5.dp, edge, RoundedCornerShape(1.dp))
-                .background(paper),
+                .background(paper)
+                .onSizeChanged { boxSize = it },
         ) {
             if (shown != null && shown.width > 0) {
                 // The page and his marks are one surface here too, so a marked page reads marked
@@ -2020,6 +2377,21 @@ private fun ScrolledPage(
                         }
                     }
                 }
+                // The words of this page, if it has been read, over the picture at the size it is
+                // drawn at here: the same layer the single page uses, in the column's own terms.
+                OcrOverlay(
+                    words = words,
+                    marks = pageMarks,
+                    selected = selected,
+                    enabled = !reading,
+                    viewWidth = boxSize.width,
+                    viewHeight = boxSize.height,
+                    fitted = Offset(boxSize.width.toFloat(), boxSize.height.toFloat()),
+                    zoom = 1f,
+                    pan = Offset.Zero,
+                    onPick = onPick,
+                    onTapMark = onTapMark,
+                )
                 marks.layers.forEach { layer ->
                     if (layer.visible) {
                         layer.texts.forEach { box ->
