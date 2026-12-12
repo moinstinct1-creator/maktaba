@@ -182,8 +182,6 @@ private fun PickedBars(
     onMeaning: () -> Unit,
     onDelete: () -> Unit,
     onClose: () -> Unit,
-    onExtend: () -> Unit,
-    onShrink: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (open) {
@@ -197,29 +195,24 @@ private fun PickedBars(
                 TextButton(onClick = onDelete) {
                     Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                 }
-                TextButton(onClick = onClose) { Text("رجوع") }
+                TextButton(onClick = onClose) { Text("إلغاء") }
             }
         }
     } else if (picked.isNotBlank()) {
-        // Two words to grow and to pull back, so a passage of several words is picked without
-        // fighting the page with one finger, and a finger on the page extends it further.
         Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-                shadowElevation = 3.dp,
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    TextButton(onClick = onShrink) { Text("تقليص") }
-                    TextButton(onClick = onExtend) { Text("توسيع") }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
             SelectionActions(
                 onHighlight = onHighlight,
                 onNote = onNote,
                 onMeaning = onMeaning,
             )
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                shadowElevation = 2.dp,
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                TextButton(onClick = onClose) { Text("إلغاء", color = Soft) }
+            }
         }
     }
 }
@@ -630,6 +623,15 @@ fun PdfReaderScreen(
         heldX = 0f
         if (scrolling && pages > 0) listState.scrollToItem(page.coerceIn(0, pages - 1))
     }
+
+    // A page he turns to comes back to its own size. Left standing at a pinch from an earlier page,
+    // the next page arrived magnified and cut, and there was no way back to seeing it whole.
+    LaunchedEffect(page) {
+        if (!scrolling) {
+            zoom = 1f
+            pan = Offset.Zero
+        }
+    }
     LaunchedEffect(scrolling) {
         if (!scrolling) return@LaunchedEffect
         snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
@@ -691,55 +693,50 @@ fun PdfReaderScreen(
         if (kept.isNotEmpty()) bandWords = bandWords + (page to kept)
     }
 
-    LaunchedEffect(scrolling, loaded.id) {
+    // «تمرير»: the page that leads the column is read, strip by strip, once the column has come to
+    // rest. Keyed on the page, so every page that comes to lead brings its own reading, and a finger
+    // still moving cancels the wait instead of starting a reading that would be thrown away.
+    LaunchedEffect(scrolling, page, loaded.id) {
         if (!scrolling) return@LaunchedEffect
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val item = info.visibleItemsInfo.firstOrNull()
-            if (item == null) null else Triple(item.index, item.offset, item.size)
-        }.collectLatest { visible ->
-            if (visible == null) return@collectLatest
-            val (index, offset, size) = visible
-            if (size <= 0) return@collectLatest
-            delay(450)
-            val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
-            if (language.isEmpty()) return@collectLatest
-            val info = listState.layoutInfo
-            val shown = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
-            val from = ((-offset).coerceAtLeast(0)).toFloat() / size.toFloat()
-            val to = ((shown - offset).coerceAtMost(size.toFloat())) / size.toFloat()
-            if (to <= from) return@collectLatest
-            for (band in bandsFor(from, to)) {
-                if (withContext(Dispatchers.IO) {
-                        OcrText.bandWords(context, loaded.id, index, band)
-                    } != null
-                ) {
-                    continue
+        delay(500)
+        val index = page
+        val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
+        if (language.isEmpty()) return@LaunchedEffect
+        val info = listState.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return@LaunchedEffect
+        if (item.size <= 0) return@LaunchedEffect
+        val shown = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
+        val from = ((-item.offset).coerceAtLeast(0)).toFloat() / item.size.toFloat()
+        val to = ((shown - item.offset).coerceAtMost(item.size.toFloat())) / item.size.toFloat()
+        if (to <= from) return@LaunchedEffect
+        for (band in bandsFor(from, to)) {
+            val kept = withContext(Dispatchers.IO) { OcrText.bandWords(context, loaded.id, index, band) }
+            if (kept != null) continue
+            val (top, bottom) = bandSpan(band)
+            OcrLog.append(context, "التمرير: قراءة الشريط $band من الصفحة $index")
+            val picture = withContext(Dispatchers.IO) {
+                draw(index, OCR_WIDTH, 1f, OCR_CAP, floatArrayOf(0f, top, 1f, bottom), screen = true)
+            } ?: break
+            val outcome = TextReader.read(context, picture.bitmap, language)
+            if (outcome is TextReader.Outcome.Read) {
+                // The boxes come as fractions of the strip; they are moved into the page's own.
+                val moved = outcome.words.map { word ->
+                    OcrText.Word(
+                        text = word.text,
+                        left = word.left,
+                        top = top + word.top * (bottom - top),
+                        right = word.right,
+                        bottom = top + word.bottom * (bottom - top),
+                    )
                 }
-                val (top, bottom) = bandSpan(band)
-                val picture = withContext(Dispatchers.IO) {
-                    draw(index, OCR_WIDTH, 1f, OCR_CAP, floatArrayOf(0f, top, 1f, bottom), screen = true)
-                } ?: break
-                val outcome = TextReader.read(context, picture.bitmap, language)
-                if (outcome is TextReader.Outcome.Read) {
-                    // The boxes come as fractions of the strip; they are moved into the page's own.
-                    val moved = outcome.words.map { word ->
-                        OcrText.Word(
-                            text = word.text,
-                            left = word.left,
-                            top = top + word.top * (bottom - top),
-                            right = word.right,
-                            bottom = top + word.bottom * (bottom - top),
-                        )
-                    }
-                    withContext(Dispatchers.IO) {
-                        OcrText.saveBand(context, loaded.id, index, band, moved)
-                    }
-                    bandWords = bandWords + (index to (bandWords[index].orEmpty() + moved))
-                }
-                // One strip at a time: the next rest reads the next strip.
-                break
+                withContext(Dispatchers.IO) { OcrText.saveBand(context, loaded.id, index, band, moved) }
+                bandWords = bandWords + (index to (bandWords[index].orEmpty() + moved))
+                OcrLog.append(context, "التمرير: قُرئ الشريط $band من الصفحة $index — ${moved.size} كلمة")
+            } else {
+                OcrLog.append(context, "التمرير: تعذّرت قراءة الشريط $band من الصفحة $index")
             }
+            // One strip at a rest: the next rest reads the next one.
+            break
         }
     }
                 LaunchedEffect(meaningAsk) {
@@ -1492,6 +1489,10 @@ fun PdfReaderScreen(
                                 openMark = id
                                 pick = markRange(id)
                             },
+                            onClear = {
+                                openMark = null
+                                pick = null
+                            },
                             draw = {
                                 draw(
                                     index,
@@ -1550,19 +1551,6 @@ fun PdfReaderScreen(
                     onClose = {
                         openMark = null
                         pick = null
-                    },
-                    onExtend = {
-                        val range = pick
-                        val list = wordsOf(page).orEmpty()
-                        if (range != null && list.isNotEmpty()) {
-                            pick = range.first to (range.second + 1).coerceAtMost(list.lastIndex)
-                        }
-                    },
-                    onShrink = {
-                        val range = pick
-                        if (range != null && range.second > range.first) {
-                            pick = range.first to (range.second - 1)
-                        }
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1739,6 +1727,10 @@ fun PdfReaderScreen(
                             openMark = id
                             pick = markRange(id)
                         },
+                        onClear = {
+                            openMark = null
+                            pick = null
+                        },
                     )
                 }
 
@@ -1793,19 +1785,6 @@ fun PdfReaderScreen(
                     onClose = {
                         openMark = null
                         pick = null
-                    },
-                    onExtend = {
-                        val range = pick
-                        val list = wordsOf(page).orEmpty()
-                        if (range != null && list.isNotEmpty()) {
-                            pick = range.first to (range.second + 1).coerceAtMost(list.lastIndex)
-                        }
-                    },
-                    onShrink = {
-                        val range = pick
-                        if (range != null && range.second > range.first) {
-                            pick = range.first to (range.second - 1)
-                        }
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -2382,6 +2361,7 @@ private fun ScrolledPage(
     reading: Boolean,
     onPick: (Pair<Int, Int>?) -> Unit,
     onTapMark: (String) -> Unit,
+    onClear: () -> Unit,
     draw: suspend () -> Bitmap?,
 ) {
     // The picture of this page stays on the screen while the next one is drawn. It used to be
@@ -2443,6 +2423,7 @@ private fun ScrolledPage(
                     pan = Offset.Zero,
                     onPick = onPick,
                     onTapMark = onTapMark,
+                    onClear = onClear,
                 )
                 marks.layers.forEach { layer ->
                     if (layer.visible) {

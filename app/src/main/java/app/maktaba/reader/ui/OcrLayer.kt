@@ -1,8 +1,11 @@
 package app.maktaba.reader.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -13,25 +16,23 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import app.maktaba.reader.data.OcrText
 import app.maktaba.reader.data.PdfMarks
 import kotlin.math.abs
 
 /**
- * The layer that makes a read page behave like a page of an EPUB: a long press and a drag over the
- * words selects, and what he has marked is drawn where it lies.
+ * The layer that makes a read page behave like a page of an EPUB: a long press on a word picks it,
+ * a finger dragged across the page takes the words it crosses, and the two handles at the ends are
+ * dragged straight away — no long press — the way a reader's handles are.
  *
  * It works in the page's own fractions and converts them with the same arithmetic the pen uses
- * (see [pageRect]) — the page's fitted size, the zoom and the place he has moved to. Drawing in
- * fractions and converting once is what keeps a highlight on its word: the boxes come from the
- * recogniser as fractions of the page, and the only thing that changes between the picture and the
- * screen is the rectangle the page occupies.
+ * (see [pageRect]), so a highlight sits on its word whatever the zoom and wherever the page stands.
  */
 @Composable
 fun OcrOverlay(
@@ -46,15 +47,16 @@ fun OcrOverlay(
     pan: Offset,
     onPick: (Pair<Int, Int>?) -> Unit,
     onTapMark: (String) -> Unit = {},
+    onClear: () -> Unit = {},
 ) {
     if (words == null && marks.isEmpty()) return
     var anchor by remember { mutableStateOf<Int?>(null) }
     var stretching by remember { mutableStateOf(0) }
-    // The gesture is keyed on the words alone. Keyed on the selection too, every word the finger
-    // crossed would restart the gesture and the drag would die after the first word — which is
-    // exactly a selection that never grows past one word.
+    // The gestures are keyed on the words alone. Keyed on the selection too, every word the finger
+    // crossed would restart the gesture and the drag would die after the first word.
     val liveSelection by rememberUpdatedState(selected)
     val handleReach = with(LocalDensity.current) { HANDLE_REACH_DP.dp.toPx() }
+    val knob = with(LocalDensity.current) { KNOB_DP.dp.toPx() }
 
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
@@ -84,8 +86,8 @@ fun OcrOverlay(
                         size = Size((band[2] - band[0]) * page.width, (band[3] - band[1]) * page.height),
                     )
                 }
-                // The two handles: one at the first word, one at the last, where a finger pulls the
-                // selection further or back.
+                // The two handles, at the first word and the last, drawn after everything so they
+                // are never hidden by a highlight.
                 val first = words[from]
                 val last = words[to]
                 val start = page.topLeft + Offset(
@@ -96,9 +98,6 @@ fun OcrOverlay(
                     last.right * page.width,
                     ((last.top + last.bottom) / 2f) * page.height,
                 )
-                // Handles as a reader's: a circle big enough for a finger, with a white ring so it
-                // reads on any page, and they grow with the page because they are measured in dp.
-                val knob = 13.dp.toPx()
                 drawCircle(HANDLE_RING, knob, start)
                 drawCircle(HANDLE, knob * 0.55f, start)
                 drawCircle(HANDLE_RING, knob, end)
@@ -110,78 +109,79 @@ fun OcrOverlay(
             Box(
                 Modifier
                     .fillMaxSize()
+                    // A finger on a handle takes it at once, with no long press: this is the way a
+                    // reader's handles are dragged. A finger that lands anywhere else is left alone
+                    // for the page beneath, which pans and zooms as it always did.
+                    .pointerInput(words) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val range = liveSelection ?: return@awaitEachGesture
+                            val firstWord = words.getOrNull(range.first) ?: return@awaitEachGesture
+                            val lastWord = words.getOrNull(range.second) ?: return@awaitEachGesture
+                            val onFirst = withinHandle(
+                                down.position, firstWord, viewWidth, viewHeight, fitted, zoom, pan, handleReach,
+                            )
+                            val onLast = withinHandle(
+                                down.position, lastWord, viewWidth, viewHeight, fitted, zoom, pan, handleReach,
+                            )
+                            if (!onFirst && !onLast) return@awaitEachGesture
+                            down.consume()
+                            val side = if (onFirst) -1 else 1
+                            drag(down.id) { change ->
+                                val point = toPage(
+                                    change.position, viewWidth, viewHeight, fitted, zoom, pan,
+                                ) ?: return@drag
+                                val index = indexAt(words, point) ?: return@drag
+                                val current = liveSelection ?: return@drag
+                                onPick(
+                                    if (side < 0) {
+                                        minOf(index, current.second) to current.second
+                                    } else {
+                                        current.first to maxOf(index, current.first)
+                                    },
+                                )
+                                change.consume()
+                            }
+                        }
+                    }
+                    // A long press starts a selection of its own, and the same finger keeps taking
+                    // words as it moves across the page.
                     .pointerInput(words) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { at ->
                                 val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan)
-                                if (point == null) {
-                                    anchor = null
-                                    stretching = 0
-                                    return@detectDragGesturesAfterLongPress
-                                }
-                                val range = liveSelection
-                                val firstWord = range?.let { words.getOrNull(it.first) }
-                                val lastWord = range?.let { words.getOrNull(it.second) }
-                                val onFirst = firstWord != null &&
-                                    withinHandle(at, firstWord, viewWidth, viewHeight, fitted, zoom, pan, handleReach)
-                                val onLast = lastWord != null &&
-                                    withinHandle(at, lastWord, viewWidth, viewHeight, fitted, zoom, pan, handleReach)
-                                when {
-                                    // A finger on a handle stretches the selection it belongs to.
-                                    onFirst -> stretching = -1
-                                    onLast -> stretching = 1
-                                    else -> {
-                                        stretching = 0
-                                        val index = indexAt(words, point)
-                                        anchor = index
-                                        onPick(index?.let { it to it })
-                                    }
-                                }
+                                val index = point?.let { indexAt(words, it) }
+                                anchor = index
+                                stretching = 0
+                                if (index != null) onPick(index to index)
                             },
                             onDrag = { change, _ ->
-                                val point = toPage(change.position, viewWidth, viewHeight, fitted, zoom, pan)
-                                    ?: return@detectDragGesturesAfterLongPress
-                                val index = indexAt(words, point)
-                                val range = liveSelection
-                                when {
-                                    stretching != 0 && range != null && index != null -> {
-                                        val (from, to) = range
-                                        onPick(
-                                            if (stretching < 0) minOf(index, to) to to
-                                            else from to maxOf(index, from),
-                                        )
-                                    }
-                                    stretching == 0 -> {
-                                        val start = anchor
-                                        if (start != null && index != null) {
-                                            onPick(minOf(start, index) to maxOf(start, index))
-                                        }
-                                    }
-                                }
+                                val point = toPage(
+                                    change.position, viewWidth, viewHeight, fitted, zoom, pan,
+                                ) ?: return@detectDragGesturesAfterLongPress
+                                val index = indexAt(words, point) ?: return@detectDragGesturesAfterLongPress
+                                val start = anchor ?: return@detectDragGesturesAfterLongPress
+                                onPick(minOf(start, index) to maxOf(start, index))
                             },
-                            onDragEnd = {
-                                anchor = null
-                                stretching = 0
-                            },
-                            onDragCancel = {
-                                anchor = null
-                                stretching = 0
-                            },
+                            onDragEnd = { anchor = null },
+                            onDragCancel = { anchor = null },
                         )
                     }
+                    // A tap on a mark opens it; a tap anywhere else lets the selection go.
                     .pointerInput(marks) {
                         detectTapGestures { at ->
-                            // A tap on a mark opens it; a tap that ended a selection is not one.
-                            if (liveSelection != null) return@detectTapGestures
                             val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan)
-                                ?: return@detectTapGestures
-                            val hit = marks.lastOrNull { mark ->
-                                mark.boxes.any { box ->
-                                    point.x >= box[0] && point.x <= box[2] &&
-                                        point.y >= box[1] && point.y <= box[3]
+                            val hit = if (point == null) {
+                                null
+                            } else {
+                                marks.lastOrNull { mark ->
+                                    mark.boxes.any { box ->
+                                        point.x >= box[0] && point.x <= box[2] &&
+                                            point.y >= box[1] && point.y <= box[3]
+                                    }
                                 }
                             }
-                            if (hit != null) onTapMark(hit.id)
+                            if (hit != null) onTapMark(hit.id) else onClear()
                         }
                     },
             )
@@ -224,7 +224,7 @@ private fun toPage(
     return Offset(x, y)
 }
 
-/** Where a word's handle stands on the screen. */
+/** Whether a finger has come down near one of the two handles of a word. */
 private fun withinHandle(
     at: Offset,
     word: OcrText.Word,
@@ -298,13 +298,6 @@ private fun indexAt(words: List<OcrText.Word>, point: Offset): Int? {
     return best
 }
 
-private val SELECTION = Color(0x553F6E9B)
-private val HANDLE = Color(0xFF3F6E9B)
-private val HANDLE_RING = Color(0xFFFFFFFF)
-
-/** How near a finger must come to a handle to take hold of it, in dp. */
-private const val HANDLE_REACH_DP = 28f
-
 /** The words a stored mark covers, so a tap on a highlight opens the selection it was made on. */
 fun rangeOfBoxes(words: List<OcrText.Word>, boxes: List<FloatArray>): Pair<Int, Int>? {
     if (words.isEmpty() || boxes.isEmpty()) return null
@@ -314,3 +307,13 @@ fun rangeOfBoxes(words: List<OcrText.Word>, boxes: List<FloatArray>): Pair<Int, 
     if (indices.isEmpty()) return null
     return indices.min() to indices.max()
 }
+
+private val SELECTION = Color(0x553F6E9B)
+private val HANDLE = Color(0xFF3F6E9B)
+private val HANDLE_RING = Color(0xFFFFFFFF)
+
+/** How near a finger must come to a handle to take hold of it, in dp. */
+private const val HANDLE_REACH_DP = 26f
+
+/** The size of a handle on the page, in dp. */
+private const val KNOB_DP = 11f
