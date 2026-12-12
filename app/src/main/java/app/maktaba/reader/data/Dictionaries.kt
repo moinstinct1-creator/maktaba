@@ -258,26 +258,46 @@ object Dictionaries {
         }
         if (base.endsWith("ly") && base.length > 4) out += base.dropLast(2)
 
-        // Arabic: «وكتبها» has to reach «كتب», and «الكتاب» has to reach «كتاب» rather than «تاب».
-        // The order is the whole of it: the word as it stands, then with its article off, then with
-        // a one-letter prefix off, then the endings — and the endings are tried on every form
-        // reached so far, not only on the article-stripped one.
+        // Arabic: «وكتبها» has to reach «كتب», and «الكتاب» has to reach «كتاب» — or, in a
+        // root-ordered dictionary, «كتب». The order is the whole of it, and it is the order of
+        // certainty: what he selected, then with its article off, then the endings it takes in a
+        // sentence, then the root the pattern was built on, and only last the guesses — a leading
+        // letter taken for a prefix, which can turn «كتاب» into «تاب» if it is tried too early.
         val arabic = base.any { it in '\u0600'..'\u06FF' }
         if (arabic) {
             val forms = LinkedHashSet<String>()
+            fun stripVowels(word: String): String = word.filterNot { it == 'ا' || it == 'و' || it == 'ي' }
+
             forms += base
             if (base.startsWith("ال") && base.length > 3) forms += base.drop(2)
-            for (form in forms.toList()) {
-                for (prefix in listOf("و", "ف", "ب", "ك", "ل")) {
-                    if (form.length > 3 && form.startsWith(prefix)) forms += form.drop(1)
-                }
-            }
+            // The endings, on every form reached so far.
             for (form in forms.toList()) {
                 for (suffix in listOf(
                     "ها", "هما", "هم", "هن", "كم", "كن", "نا", "ات", "ون", "ين", "ان", "ي", "ا", "ه",
                 )) {
                     if (form.length > suffix.length + 1 && form.endsWith(suffix)) {
                         forms += form.dropLast(suffix.length)
+                    }
+                }
+            }
+            // The root the pattern was built on: the long vowels are the pattern's, not the root's.
+            // It comes before any letter is taken for a prefix, because «كتاب» is not «تاب».
+            for (form in forms.toList()) {
+                val root = stripVowels(form)
+                if (root.length >= 2 && root != form) forms += root
+            }
+            // The guesses, last: a leading و ف ب ك ل read as a prefix, then a participle's or an
+            // imperfect verb's leading letter, each with the long vowels taken off as well.
+            for (form in forms.toList()) {
+                for (prefix in listOf("و", "ف", "ب", "ك", "ل")) {
+                    if (form.length > 3 && form.startsWith(prefix)) forms += form.drop(1)
+                }
+            }
+            for (form in forms.toList()) {
+                for (prefix in listOf("م", "ت", "ن", "ي", "ا")) {
+                    if (form.length > 3 && form.startsWith(prefix)) {
+                        val root = stripVowels(form.drop(1))
+                        if (root.length >= 2) forms += root
                     }
                 }
             }
