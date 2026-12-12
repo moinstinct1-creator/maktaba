@@ -61,6 +61,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import app.maktaba.reader.data.Dictionaries
+import app.maktaba.reader.data.OcrLog
 import app.maktaba.reader.data.OcrModels
 import app.maktaba.reader.data.OcrText
 import app.maktaba.reader.data.PdfMarks
@@ -1258,10 +1259,10 @@ fun PdfReaderScreen(
                     Text("يُصوَّر…", color = Soft, fontSize = 13.sp)
                 }
 
-                // «النصّاص»: the page stays the picture it was, drawn exactly as before. The moment
-                // he asks to write on it, its words are found in the background and kept beside the
-                // book, so the page answers to selection the way a page of an EPUB does. A page read
-                // once costs nothing the second time.
+                // «النصّاص»: the page stays the picture it was, drawn exactly as before. Its words
+                // are found in the background as soon as it rests on the screen, and kept beside the
+                // book, so selection works here as it does in an EPUB — in reading as in writing. A
+                // page read once costs nothing the second time.
                 var words by remember(loaded.id) { mutableStateOf<Map<Int, List<OcrText.Word>>>(emptyMap()) }
                 var reading by remember { mutableStateOf(false) }
                 var readNote by remember { mutableStateOf<String?>(null) }
@@ -1277,44 +1278,63 @@ fun PdfReaderScreen(
                     marks = withContext(Dispatchers.IO) { PdfMarks.all(context, loaded.id) }
                 }
 
-                LaunchedEffect(editing, page) {
-                    if (!editing) {
-                        pick = null
-                        return@LaunchedEffect
-                    }
+                LaunchedEffect(editing, page, scrolling) {
+                    pick = null
+                    // In «تمرير» every page passes under his eye, and reading each one is waste: the
+                    // page is read in «صفحات», where it rests and where the selection is used.
+                    if (scrolling) return@LaunchedEffect
                     if (words.containsKey(page) || reading) return@LaunchedEffect
                     reading = true
                     readNote = null
-                    val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
-                    if (language.isEmpty()) {
+                    val kept = withContext(Dispatchers.IO) { OcrText.words(context, loaded.id, page) }
+                    if (!kept.isNullOrEmpty()) {
+                        words = words + (page to kept)
                         reading = false
-                        readNote = "لا نموذج للقراءة على الجهاز. تجده في الإعدادات › النصّاص."
                         return@LaunchedEffect
                     }
-                    val outcome = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val kept = OcrText.words(context, loaded.id, page)
-                            if (kept != null && kept.isNotEmpty()) return@runCatching kept
-                            val picture = draw(page, OCR_WIDTH, 1f, OCR_CAP, null)
-                                ?: return@runCatching emptyList<OcrText.Word>()
-                            val read = TextReader.read(context, picture.bitmap, language).getOrThrow()
-                            OcrText.save(context, loaded.id, page, read.words)
-                            read.words
+                    val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
+                    val picture = withContext(Dispatchers.IO) { draw(page, OCR_WIDTH, 1f, OCR_CAP, null) }
+                    if (picture == null) {
+                        reading = false
+                        readNote = "تعذّر تجهيز صورة الصفحة للقراءة"
+                        OcrLog.write(context, "الصفحة $page — تعذّر تصيير الصورة")
+                        return@LaunchedEffect
+                    }
+                    val outcome = TextReader.read(context, picture.bitmap, language)
+                    reading = false
+                    val stamp = "${picture.bitmap.width}×${picture.bitmap.height}"
+                    when (outcome) {
+                        is TextReader.Outcome.Read -> {
+                            OcrText.save(context, loaded.id, page, outcome.words)
+                            words = words + (page to outcome.words)
+                            readNote = null
+                            OcrLog.write(
+                                context,
+                                "الصفحة $page — قُرئت: ${outcome.words.size} كلمة، ${outcome.language}، " +
+                                    "${outcome.pass}، $stamp، ${outcome.millis} م.ث",
+                            )
+                        }
+                        is TextReader.Outcome.Empty -> {
+                            readNote = "عجزت عن التعرف على النص"
+                            OcrLog.write(
+                                context,
+                                "الصفحة $page — المحرك رجع فارغًا: ${outcome.language}، $stamp، " +
+                                    "ثلاث محاولات، ${outcome.millis} م.ث",
+                            )
+                        }
+                        is TextReader.Outcome.NoModel -> {
+                            readNote = "لا نموذج للقراءة على الجهاز. تجده في الإعدادات › النصّاص."
+                            OcrLog.write(context, "الصفحة $page — لا نموذج مثبَّت")
+                        }
+                        is TextReader.Outcome.NotLoaded -> {
+                            readNote = "النموذج على الجهاز لكن لم يُقرأ. أعد تثبيته من الإعدادات › النصّاص."
+                            OcrLog.write(context, "الصفحة $page — لم يُحمَّل النموذج من ${outcome.path}")
+                        }
+                        is TextReader.Outcome.Failed -> {
+                            readNote = "عجزت عن التعرف على النص"
+                            OcrLog.write(context, "الصفحة $page — خطأ من المحرك: ${outcome.reason}")
                         }
                     }
-                    reading = false
-                    outcome.fold(
-                        onSuccess = { found ->
-                            if (found.isEmpty()) {
-                                readNote = "عجزت عن التعرف على النص"
-                            } else {
-                                words = words + (page to found)
-                                readNote = null
-                                pick = null
-                            }
-                        },
-                        onFailure = { readNote = "عجزت عن التعرف على النص" },
-                    )
                 }
 
                 LaunchedEffect(meaningAsk) {
@@ -1358,7 +1378,7 @@ fun PdfReaderScreen(
                         words = pageWords,
                         marks = marks.filter { it.page == page },
                         selected = pick,
-                        enabled = editing && !reading,
+                        enabled = !reading,
                         fitted = fitted,
                         zoom = zoom,
                         pan = pan,
@@ -1366,7 +1386,7 @@ fun PdfReaderScreen(
                     )
                 }
 
-                if (reading || readNote != null) {
+                if ((reading && editing) || readNote != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                         shape = RoundedCornerShape(12.dp),

@@ -12,38 +12,96 @@ import kotlinx.coroutines.withContext
  * «النصّاص»: a page becomes words, each with the box it sat in. The boxes are fractions of the
  * page, so they stay right whatever size the page is drawn at, and the words are in the order the
  * recogniser read them — which is also what a conversion to EPUB or DOCX would need.
+ *
+ * A page that does not become words says why, in a named result rather than a bare failure: no
+ * model, a model that would not load, a picture that never arrived, or an engine that looked at a
+ * clear page and found nothing. The four are told apart here, so the screen can tell them apart.
  */
 object TextReader {
 
-    data class Read(val words: List<OcrText.Word>, val millis: Long, val language: String)
+    /** Why a page did or did not become words. */
+    sealed interface Outcome {
+        data class Read(
+            val words: List<OcrText.Word>,
+            val millis: Long,
+            val language: String,
+            val pass: String,
+        ) : Outcome
 
-    /**
-     * Reads [bitmap] in [language] («ara», «eng», or both as «ara+eng»). A page that comes back
-     * empty is read again as one block, because auto segmentation is what fails on a framed or
-     * two-column page.
-     */
-    suspend fun read(context: Context, bitmap: Bitmap, language: String): Result<Read> =
+        /** The engine ran and returned no word at all, though the picture was whole. */
+        data class Empty(
+            val millis: Long,
+            val language: String,
+            val width: Int,
+            val height: Int,
+        ) : Outcome
+
+        /** Nothing is installed for this language. */
+        data class NoModel(val language: String) : Outcome
+
+        /** A model is installed, but tesseract would not load it from that path. */
+        data class NotLoaded(val language: String, val path: String) : Outcome
+
+        /** The engine itself threw. */
+        data class Failed(val reason: String, val millis: Long) : Outcome
+    }
+
+    /** What the engine is asked, in order: the whole page, one block of it, then a sparse page. */
+    private val PASSES = listOf(
+        TessBaseAPI.PageSegMode.PSM_AUTO to "auto",
+        TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK to "block",
+        TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT to "sparse",
+    )
+
+    suspend fun read(context: Context, bitmap: Bitmap, language: String): Outcome =
         withContext(Dispatchers.Default) {
-            runCatching {
-                val started = System.currentTimeMillis()
-                val base = TessBaseAPI()
-                try {
-                    if (!base.init(OcrModels.folder(context).absolutePath, language)) {
-                        error("تعذّر تحميل نموذج اللغة.")
+            val started = System.currentTimeMillis()
+            if (language.isBlank()) return@withContext Outcome.NoModel(language)
+            val base = TessBaseAPI()
+            try {
+                // Tesseract looks for <path>/tessdata/<language>.traineddata, and OcrModels keeps
+                // the files exactly there.
+                val path = OcrModels.folder(context).absolutePath
+                if (!base.init(path, language)) {
+                    return@withContext if (OcrModels.installedLanguages(context).isBlank()) {
+                        Outcome.NoModel(language)
+                    } else {
+                        Outcome.NotLoaded(language, path)
                     }
-                    base.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
-                    base.setVariable("preserve_interword_spaces", "1")
-                    base.setImage(bitmap)
-                    var words = collect(base, bitmap)
-                    if (words.isEmpty()) {
-                        base.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK
-                        base.setImage(bitmap)
-                        words = collect(base, bitmap)
-                    }
-                    Read(words, System.currentTimeMillis() - started, language)
-                } finally {
-                    runCatching { base.recycle() }
                 }
+                base.setVariable("preserve_interword_spaces", "1")
+                // The engine reads ARGB_8888; anything else is copied once rather than handed over.
+                val ready = if (bitmap.config == Bitmap.Config.ARGB_8888) {
+                    bitmap
+                } else {
+                    bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: bitmap
+                }
+                for ((mode, name) in PASSES) {
+                    base.pageSegMode = mode
+                    base.setImage(ready)
+                    val words = collect(base, ready)
+                    if (words.isNotEmpty()) {
+                        return@withContext Outcome.Read(
+                            words = words,
+                            millis = System.currentTimeMillis() - started,
+                            language = language,
+                            pass = name,
+                        )
+                    }
+                }
+                Outcome.Empty(
+                    millis = System.currentTimeMillis() - started,
+                    language = language,
+                    width = ready.width,
+                    height = ready.height,
+                )
+            } catch (error: Throwable) {
+                Outcome.Failed(
+                    reason = error.message ?: error.javaClass.simpleName,
+                    millis = System.currentTimeMillis() - started,
+                )
+            } finally {
+                runCatching { base.recycle() }
             }
         }
 

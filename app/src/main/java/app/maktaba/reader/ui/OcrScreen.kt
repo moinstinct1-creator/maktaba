@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.maktaba.reader.data.OcrLog
 import app.maktaba.reader.data.OcrModels
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,6 +69,17 @@ fun OcrScreen(onMenu: () -> Unit, onBack: () -> Unit) {
                 color = Soft,
             )
             Spacer(Modifier.height(10.dp))
+
+            // The last page that was read, or the reason it was not, written by the reader itself.
+            val last = remember(tick, busy) { OcrLog.last(context) }
+            if (last != null) {
+                Text(
+                    "آخر محاولة قراءة: $last",
+                    fontSize = 12.sp,
+                    color = Charcoal,
+                )
+                Spacer(Modifier.height(10.dp))
+            }
 
             OcrModels.MODELS.forEach { model ->
                 val installed = remember(tick, model.id) { OcrModels.installed(context, model.id) }

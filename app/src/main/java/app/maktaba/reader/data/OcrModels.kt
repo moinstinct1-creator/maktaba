@@ -13,6 +13,9 @@ import java.net.URL
  */
 object OcrModels {
 
+    /** Below this a file is not a model, whatever it is named. */
+    private const val MIN_MODEL_BYTES = 100_000L
+
     data class Model(
         val id: String,
         val name: String,
@@ -41,9 +44,23 @@ object OcrModels {
 
     fun folder(context: Context): File = File(context.filesDir, "ocr").apply { mkdirs() }
 
-    fun file(context: Context, id: String): File = File(folder(context), "$id.traineddata")
+    /**
+     * Where the models actually live. Tesseract insists on a folder named «tessdata» under the path
+     * it is handed, and finds nothing when the file sits beside that folder instead.
+     */
+    fun models(context: Context): File = File(folder(context), "tessdata").apply { mkdirs() }
 
-    fun installed(context: Context, id: String): Boolean = file(context, id).isFile
+    fun file(context: Context, id: String): File = File(models(context), "$id.traineddata")
+
+    /** A model counts as installed when it is there and is the size a model is, not a stub. */
+    fun installed(context: Context, id: String): Boolean {
+        val file = file(context, id)
+        if (file.isFile && file.length() > MIN_MODEL_BYTES) return true
+        // A model installed by an earlier version sits one level up: it is moved, not fetched again.
+        val older = File(folder(context), "$id.traineddata")
+        if (older.isFile && older.length() > MIN_MODEL_BYTES && older.renameTo(file)) return true
+        return false
+    }
 
     /** The languages that are on the phone, as tesseract names them together: «ara+eng». */
     fun installedLanguages(context: Context): String =
@@ -61,7 +78,7 @@ object OcrModels {
         context.contentResolver.openInputStream(uri)?.use { input ->
             temp.outputStream().use { output -> input.copyTo(output) }
         } ?: error("تعذّر فتح الملف.")
-        if (temp.length() < 100_000L) {
+        if (temp.length() < MIN_MODEL_BYTES) {
             temp.delete()
             error("الملف ليس نموذجًا (أصغر من أن يكون واحدًا).")
         }
