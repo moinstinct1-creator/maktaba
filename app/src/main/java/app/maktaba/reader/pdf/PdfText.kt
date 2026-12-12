@@ -72,10 +72,13 @@ object PdfText {
         for (line in lines) {
             val ordered = readingOrder(line)
             val arabic = ordered.count { it.text.any { ch -> isArabic(ch) } } > ordered.size / 3
-            val text = joinLine(ordered, arabic)
+            // The line is its words, joined: the file draws a word as one piece, so the pieces are
+            // what carry the spaces between words — a line built from letters alone runs together.
+            val lineWords = wordsOf(ordered, arabic)
+            val text = lineWords.joinToString(" ") { it.text }
             if (text.isBlank()) continue
             texts += text
-            words += wordsOf(ordered, arabic)
+            words += lineWords
         }
         return Page(texts, words, width, height)
     }
@@ -175,9 +178,10 @@ object PdfText {
             }
             // The file draws a word as one piece, and the letters of an Arabic word overlap, so a
             // gap cannot tell two words apart. The piece is the word: a new piece starts a new one.
-            val split = run != null && (glyph.run != run.last().run || (
-                gap > glyph.size * 0.28f && !isMark(glyph) && !attaches(glyph) && !attaches(run.last())
-                ))
+            // A word may be drawn in more than one piece, and its letters overlap, so a piece that
+            // begins where the last one ended is the same word: only a real gap starts a new one.
+            val split = run != null && gap > glyph.size * 0.05f && !isMark(glyph) &&
+                !attaches(glyph) && !attaches(run.last())
             if (split) flush()
             if (current == null) current = ArrayList()
             current!!.add(glyph)

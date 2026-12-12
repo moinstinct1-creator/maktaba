@@ -44,7 +44,7 @@ class Library(private val context: Context) {
          * The formats that only read after being turned into an EPUB. His own file is never
          * written to: the book he gets is built beside it.
          */
-        val CONVERTED = setOf("fb2", "cbz", "cbr", "docx", "txt", "mobi", "azw", "azw3")
+        val CONVERTED = setOf("fb2", "cbz", "cbr", "docx", "txt", "mobi", "azw", "azw3", "odt")
         const val MAX_DEPTH = 12
         const val MAX_FILES = 2000
     }
@@ -1150,6 +1150,7 @@ class Library(private val context: Context) {
                 null
             }
             "cbz" -> app.maktaba.reader.convert.CbzToEpub.convert(bytes)
+            "odt" -> app.maktaba.reader.convert.OdtToEpub.convert(bytes, title).getOrNull()
             "cbr" -> app.maktaba.reader.convert.CbrToEpub.convert(bytes)
             "docx" -> app.maktaba.reader.convert.DocxToEpub.toEpubBytes(bytes, title)
                 .getOrElse { return app.maktaba.reader.convert.DocxToEpub.reason(it) }
@@ -1165,6 +1166,7 @@ class Library(private val context: Context) {
             return when (ext) {
                 "fb2" -> "ملف FB2 تالف أو غير مكتمل، فلم يُضَف."
                 "cbz" -> "ملف CBZ لا يحوي صفحات صورة، فلم يُضَف."
+                "odt" -> "مستند ODT تالف أو بلا نصّ، فلم يُضَف."
                 "cbr" -> "ملف CBR تالف أو مقفل، فلم يُضَف."
                 "txt" -> "ملف نصّي فارغ، فلم يُضَف."
                 else -> "ملف هذا الكتاب تالف أو غير مكتمل، فلم يُضَف."

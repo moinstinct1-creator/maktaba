@@ -40,7 +40,11 @@ import app.maktaba.reader.convert.DocxToEpub
 import app.maktaba.reader.convert.EpubToDocx
 import app.maktaba.reader.convert.EpubToCbz
 import app.maktaba.reader.convert.EpubToFb2
+import app.maktaba.reader.convert.EpubToOdt
 import app.maktaba.reader.convert.EpubToPdf
+import app.maktaba.reader.convert.OdtToEpub
+import app.maktaba.reader.convert.PdfToDocx
+import app.maktaba.reader.convert.PdfToEpub
 import app.maktaba.reader.convert.PdfLook
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Fonts
@@ -72,13 +76,14 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
     // Only the directions this file can take. Nothing is shown greyed out: what does not apply to
     // this file is simply not there.
     val directions = when (book.format.uppercase()) {
-        "PDF" -> emptyList()
+        "PDF" -> listOf("epub" to "إلى EPUB", "docx" to "إلى DOCX")
         "DOCX" -> listOf("epub" to "إلى EPUB")
         else -> listOf(
             "pdf" to "إلى PDF",
             "docx" to "إلى DOCX",
             "fb2" to "إلى FB2",
             "cbz" to "إلى CBZ",
+            "odt" to "إلى ODT",
         )
     }
     var direction by remember(book.id) { mutableStateOf(directions.firstOrNull()?.first ?: "pdf") }
@@ -103,6 +108,12 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
         previewPage = null
         previewText = null
         previewing = true
+        // Only a direction that is built from something we can show here gets a preview. The rest
+        // say so plainly rather than showing a page that is not the one they will get.
+        if (direction in setOf("fb2", "cbz", "odt") || book.format.uppercase() == "PDF") {
+            previewing = false
+            return@LaunchedEffect
+        }
         // A book the library turned into an EPUB has no Word document in hand any more: the file it
         // holds is the built book. Converting it again needs the document he brought.
         if (direction == "epub" && !library.hasSource(book)) {
@@ -156,19 +167,27 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                         direction = it
                     }
                 }
-                // What this direction costs, before anything is written: a conversion that loses
-                // something silently is worse than one that does not happen.
-                Text(
-                    when (direction) {
-                        "fb2" -> EpubToFb2.LOSS
-                        "cbz" -> EpubToCbz.LOSS
-                        "docx" -> "يبقى النص والعناوين. يضيع تنسيق الكتاب وصوره الموضعة."
-                        "epub" -> "يُبنى الكتاب من مستند Word: يبقى نصّه وعناوينه، ويضيع تنسيقه."
-                        else -> "يُحفظ PDF بالشكل الذي تختاره الآن، ولا يُعدَّل بعده."
-                    },
-                    fontSize = 11.sp,
-                    color = Soft,
-                )
+                // What stays and what goes, before anything is written: he asked for the whole
+                // picture, not only the bill.
+                val (keeps, loses) = when (direction) {
+                    "fb2" -> EpubToFb2.KEEPS to EpubToFb2.LOSS
+                    "cbz" -> "يبقى: صور الكتاب بترتيب صفحاتها." to EpubToCbz.LOSS
+                    "odt" -> EpubToOdt.KEEPS to EpubToOdt.LOSS
+                    "epub" -> if (book.format.uppercase() == "PDF") {
+                        PdfToEpub.KEEPS to PdfToEpub.LOSS
+                    } else {
+                        "يبقى: نصّ مستند Word وعناوينه." to "يضيع: تنسيق المستند."
+                    }
+                    "docx" -> if (book.format.uppercase() == "PDF") {
+                        PdfToEpub.KEEPS to PdfToEpub.LOSS
+                    } else {
+                        "يبقى: النصّ والعناوين والصور والتشديد." to "يضيع: تنسيق الكتاب."
+                    }
+                    else -> "يبقى: النصّ والعناوين." to
+                        "يضيع: شكل الصفحة عند ناشره، ويُبنى PDF بالشكل الذي تختاره الآن."
+                }
+                Text(keeps, fontSize = 11.sp, color = Charcoal)
+                Text(loses, fontSize = 11.sp, color = Soft)
                 Spacer(Modifier.height(6.dp))
 
                 if (direction != "epub") {
@@ -305,20 +324,10 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                 scope.launch {
                                     val result = withContext(Dispatchers.IO) {
                                         when (direction) {
-                                            "docx" -> EpubToDocx.convert(
-                                                context, library.bookFile(book), book.title, look,
-                                            ) { progress = it }
-                                            // The document he brought, never the EPUB built from it.
-                                            "epub" -> when (val source = library.sourceFile(book)) {
-                                                null -> Result.failure(
-                                                    DocxToEpub.Refusal(
-                                                        "هذا الكتاب صار EPUB بالفعل، ولا نسخة Word له على الهاتف.",
-                                                    ),
-                                                )
-                                                else -> DocxToEpub.convert(context, source, book.title) {
-                                                    progress = it
+                                            "odt" -> EpubToOdt.convert(library.bookFile(book), book.title)
+                                                .mapCatching { bytes ->
+                                                    save(context, bytes, name(book.title, "odt"), "application/vnd.oasis.opendocument.text")
                                                 }
-                                            }
                                             "fb2" -> EpubToFb2.convert(library.bookFile(book), book.title)
                                                 .mapCatching { text ->
                                                     save(context, text.toByteArray(Charsets.UTF_8), name(book.title, "fb2"), "application/fb2")
@@ -327,6 +336,37 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                                 .mapCatching { bytes ->
                                                     save(context, bytes, name(book.title, "cbz"), "application/vnd.comicbook+zip")
                                                 }
+                                            "epub" -> if (book.format.uppercase() == "PDF") {
+                                                PdfToEpub.convert(library.bookFile(book), book.title) { progress = it }
+                                                    .mapCatching { out ->
+                                                        save(
+                                                            context,
+                                                            out.bytes,
+                                                            name(book.title, "epub"),
+                                                            "application/epub+zip",
+                                                        )
+                                                    }
+                                            } else {
+                                                when (val source = library.sourceFile(book)) {
+                                                    null -> Result.failure(
+                                                        DocxToEpub.Refusal(
+                                                            "هذا الكتاب صار EPUB بالفعل، ولا نسخة Word له على الهاتف.",
+                                                        ),
+                                                    )
+                                                    else -> DocxToEpub.convert(context, source, book.title) {
+                                                        progress = it
+                                                    }
+                                                }
+                                            }
+                                            "docx" -> if (book.format.uppercase() == "PDF") {
+                                                PdfToDocx.convert(
+                                                    context, library.bookFile(book), book.title, look,
+                                                ) { progress = it }
+                                            } else {
+                                                EpubToDocx.convert(
+                                                    context, library.bookFile(book), book.title, look,
+                                                ) { progress = it }
+                                            }
                                             else -> EpubToPdf.convert(
                                                 context, library.bookFile(book), book.title, look,
                                             ) { progress = it }

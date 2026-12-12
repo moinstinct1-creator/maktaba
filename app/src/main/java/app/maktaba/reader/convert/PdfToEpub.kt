@@ -1,0 +1,63 @@
+package app.maktaba.reader.convert
+
+import app.maktaba.reader.pdf.PdfFile
+import app.maktaba.reader.pdf.PdfText
+import java.io.File
+
+/**
+ * A PDF in, an EPUB out — the best that can be done, and no more than that is claimed. The page's
+ * own text layer is read where it exists, page by page, and its lines are gathered into paragraphs;
+ * a page with no text layer (a scan) is left out and counted, and the reader is told the count.
+ */
+object PdfToEpub {
+
+    const val KEEPS = "يبقى: النصّ الذي في الملف، مرتّبًا في فصول، والعناوين التي يُعرف أنها عناوين."
+
+    const val LOSS = "يضيع: شكل الصفحة ومقاسها، والصور والرسوم كلها (لا تُنقل)، والجداول تصير نصًّا، " +
+        "والهوامش تُدمج في النصّ، والصفحات المصوّرة بلا طبقة نصّ لا تُقرأ فتُسقط ويُقال عددها."
+
+    class Outcome(val bytes: ByteArray, val pages: Int, val empty: Int)
+
+    fun convert(file: File, title: String, onProgress: (Float) -> Unit = {}): Result<Outcome> = runCatching {
+        val pdf = PdfFile.open(file) ?: error("تعذّر فتح الملف")
+        val pages = pdf.pageCount()
+        if (pages == 0) error("لا صفحات في هذا الملف")
+        val builder = EpubBuilder(title = title.ifBlank { "كتاب" }, author = "", language = "ar")
+        var empty = 0
+        var index = 0
+        for (page in 0 until pages) {
+            val read = PdfText.read(pdf, page)
+            onProgress((page + 1).toFloat() / pages)
+            if (read == null || read.lines.isEmpty()) {
+                empty++
+                continue
+            }
+            val lines = read.lines.filter { it.isNotBlank() }
+            if (lines.isEmpty()) {
+                empty++
+                continue
+            }
+            index++
+            val html = StringBuilder()
+            // A line that ends a sentence ends a paragraph; a line that breaks mid-sentence is
+            // joined to the one after it, because a page's line is not a paragraph.
+            val paragraph = StringBuilder()
+            for (line in lines) {
+                if (paragraph.isNotEmpty()) paragraph.append(' ')
+                paragraph.append(line)
+                if (line.trimEnd().lastOrNull() in ENDS) {
+                    html.append("<p>").append(xmlEscape(paragraph.toString())).append("</p>\n")
+                    paragraph.setLength(0)
+                }
+            }
+            if (paragraph.isNotEmpty()) {
+                html.append("<p>").append(xmlEscape(paragraph.toString())).append("</p>\n")
+            }
+            builder.chapter("p$index.xhtml", html.toString(), "الصفحة ${page + 1}")
+        }
+        if (index == 0) error("لا نصّ في هذا الملف؛ صفحاته صور، ويحتاج قراءةً بالصورة لا تحويلًا")
+        Outcome(builder.build(), pages, empty)
+    }
+
+    private val ENDS = setOf('،', '.', '!', '?', ':', '؛', '…', '»', ')', ']')
+}
