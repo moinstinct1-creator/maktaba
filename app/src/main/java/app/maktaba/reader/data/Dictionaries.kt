@@ -291,6 +291,15 @@ object Dictionaries {
         if (arabic) {
             val forms = LinkedHashSet<String>()
             fun stripVowels(word: String): String = word.filterNot { it == 'ا' || it == 'و' || it == 'ي' }
+            // The root of a form, two ways: the long vowels out (كتاب -> كتب), and the long
+            // vowels out with the last letter kept, because a final one can be the root's own
+            // third letter (تلاو -> تلو). The kept one is asked first: where the last letter is
+            // a consonant the two answers are the same word.
+            fun rootsOf(word: String): List<String> {
+                if (word.isEmpty()) return emptyList()
+                val body = word.dropLast(1).filterNot { it == 'ا' || it == 'و' || it == 'ي' }
+                return listOf(body + word.last(), stripVowels(word))
+            }
 
             forms += base
             if (base.startsWith("ال") && base.length > 3) forms += base.drop(2)
@@ -305,10 +314,13 @@ object Dictionaries {
                 }
             }
             // The root the pattern was built on: the long vowels are the pattern's, not the root's.
-            // It comes before any letter is taken for a prefix, because «كتاب» is not «تاب».
-            for (form in forms.toList()) {
-                val root = stripVowels(form)
-                if (root.length >= 2 && root != form) forms += root
+            // It comes before any letter is taken for a prefix, because «كتاب» is not «تاب»; and
+            // the shortest form is asked first, because the ending has to come off before the root
+            // is read: «تلاوة» is «تلو», while the same root off the undropped ending is «تله».
+            for (form in forms.toList().sortedBy { it.length }) {
+                for (root in rootsOf(form)) {
+                    if (root.length >= 2 && root != form) forms += root
+                }
             }
             // The guesses, last: a leading و ف ب ك ل read as a prefix, then a participle's or an
             // imperfect verb's leading letter, each with the long vowels taken off as well.
