@@ -9,7 +9,7 @@ import app.maktaba.reader.data.OcrText
  */
 object PdfSearch {
 
-    data class Hit(val page: Int, val snippet: String)
+    data class Hit(val page: Int, val snippet: String, val word: Int)
 
     private val MARKS = Regex("[\\u064B-\\u0652\\u0670\\u0640\\u06D6-\\u06ED]")
 
@@ -39,7 +39,7 @@ object PdfSearch {
                 } else {
                     words[at].text
                 }
-                hits += Hit(page, snippet)
+                hits += Hit(page, snippet, at)
                 from = text.indexOf(needle, from + needle.length)
             }
         }

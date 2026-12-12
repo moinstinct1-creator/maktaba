@@ -50,6 +50,7 @@ fun OcrOverlay(
     onClear: () -> Unit = {},
     onEdgeScroll: (Float) -> Unit = {},
     modifier: Modifier = Modifier.fillMaxSize(),
+    found: Pair<Int, Int>? = null,
 ) {
     if (words == null && marks.isEmpty()) return
     var anchor by remember { mutableStateOf<Int?>(null) }
@@ -73,6 +74,23 @@ fun OcrOverlay(
                     drawRect(
                         // A wash, not a cover: the words beneath a highlight stay readable.
                         color = Color(mark.colour).copy(alpha = HIGHLIGHT_ALPHA),
+                        topLeft = page.topLeft + Offset(band[0] * page.width, band[1] * page.height),
+                        size = Size((band[2] - band[0]) * page.width, (band[3] - band[1]) * page.height),
+                    )
+                }
+            }
+            // The word a search brought him to, lit in its own colour for a moment: a selection is
+            // something he is making, this is something he is being shown.
+            if (found != null && words != null && words.isNotEmpty()) {
+                val from = found.first.coerceIn(0, words.lastIndex)
+                val to = found.second.coerceIn(0, words.lastIndex)
+                val boxes = (from..to).map {
+                    val word = words[it]
+                    floatArrayOf(word.left, word.top, word.right, word.bottom)
+                }
+                for (band in lineBands(boxes)) {
+                    drawRect(
+                        color = FOUND,
                         topLeft = page.topLeft + Offset(band[0] * page.width, band[1] * page.height),
                         size = Size((band[2] - band[0]) * page.width, (band[3] - band[1]) * page.height),
                     )
@@ -188,8 +206,11 @@ fun OcrOverlay(
                                 live?.let { onPick(it) }
                                 live = null
                             },
+                            // A long press that ends without a drag is still a choice: the word it
+                            // took is handed over, or a mark would vanish the moment it was made.
                             onDragCancel = {
                                 anchor = null
+                                live?.let { onPick(it) }
                                 live = null
                             },
                         )
@@ -370,8 +391,24 @@ private fun indexAt(words: List<OcrText.Word>, point: Offset): Int? {
 /** The words a stored mark covers, so a tap on a highlight opens the selection it was made on. */
 fun rangeOfBoxes(words: List<OcrText.Word>, boxes: List<FloatArray>): Pair<Int, Int>? {
     if (words.isEmpty() || boxes.isEmpty()) return null
+    // A stored mark keeps the boxes it was made on, and those boxes are what the reader saw. The
+    // word is the one that shares the most area with the box, so a mark opens on its own words
+    // whatever has been read since; the nearest word is only a fallback when nothing overlaps.
     val indices = boxes.mapNotNull { box ->
-        indexAt(words, Offset((box[0] + box[2]) / 2f, (box[1] + box[3]) / 2f))
+        var best = -1
+        var bestArea = 0f
+        words.forEachIndexed { index, word ->
+            val width = minOf(box[2], word.right) - maxOf(box[0], word.left)
+            val height = minOf(box[3], word.bottom) - maxOf(box[1], word.top)
+            if (width > 0f && height > 0f) {
+                val area = width * height
+                if (area > bestArea) {
+                    bestArea = area
+                    best = index
+                }
+            }
+        }
+        if (best >= 0) best else indexAt(words, Offset((box[0] + box[2]) / 2f, (box[1] + box[3]) / 2f))
     }
     if (indices.isEmpty()) return null
     return indices.min() to indices.max()
@@ -380,6 +417,9 @@ fun rangeOfBoxes(words: List<OcrText.Word>, boxes: List<FloatArray>): Pair<Int, 
 private const val HIGHLIGHT_ALPHA = 0.34f
 
 private val SELECTION = Color(0x553F6E9B)
+
+/** The colour of the word a search led to: warm, and never mistaken for a highlight he made. */
+private val FOUND = Color(0x66C08A2E)
 private val HANDLE = Color(0xFF128C8C)
 private val HANDLE_RING = Color(0xFFFFFFFF)
 

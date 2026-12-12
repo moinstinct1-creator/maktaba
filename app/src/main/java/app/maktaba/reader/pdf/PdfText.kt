@@ -173,8 +173,11 @@ object PdfText {
             } else {
                 glyph.x0 - run.last().x1
             }
-            val split = run != null && gap > glyph.size * 0.28f &&
-                !isMark(glyph) && !attaches(glyph) && !attaches(run.last())
+            // The file draws a word as one piece, and the letters of an Arabic word overlap, so a
+            // gap cannot tell two words apart. The piece is the word: a new piece starts a new one.
+            val split = run != null && (glyph.run != run.last().run || (
+                gap > glyph.size * 0.28f && !isMark(glyph) && !attaches(glyph) && !attaches(run.last())
+                ))
             if (split) flush()
             if (current == null) current = ArrayList()
             current!!.add(glyph)
@@ -540,9 +543,12 @@ object PdfText {
                 val x0 = cmA * tx + cmC * ty + cmE
                 val y0 = cmB * tx + cmD * ty + cmF
                 val x1 = x0 + advance * cmA
-                if (unicode.isNotEmpty()) {
-                    out += Glyph(unicode, x0.coerceAtMost(x1), x0.coerceAtLeast(x1), y0 + rise, size, run)
-                }
+                // A space is kept as a space: it is the file's own word break, and dropping it
+                // glued two words into one whenever the gap between them was too small to judge.
+                // A space is kept as a space: it is the file's own word break, and dropping it
+                // glued two words into one whenever the gap between them was too small to judge.
+                val text = if (unicode.isBlank()) " " else unicode
+                out += Glyph(text, x0.coerceAtMost(x1), x0.coerceAtLeast(x1), y0 + rise, size, run)
                 e += advance
                 at += used
             }

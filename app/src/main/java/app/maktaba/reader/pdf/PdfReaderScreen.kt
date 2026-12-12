@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -742,6 +743,9 @@ fun PdfReaderScreen(
     val bookmarks = remember(loaded.id) { Bookmarks(context) }
     var bookmarkList by remember(loaded.id) { mutableStateOf<List<Bookmark>>(emptyList()) }
     var marksOpen by remember { mutableStateOf(false) }
+    // The word a search led him to, and the page it is on: lit until he touches the page.
+    var found by remember(loaded.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var foundPage by remember { mutableStateOf(-1) }
     var tocOpen by remember { mutableStateOf(false) }
     var tocEntries by remember(loaded.id) { mutableStateOf<List<PdfOutline.Entry>>(emptyList()) }
     var tocLoading by remember { mutableStateOf(false) }
@@ -1693,6 +1697,7 @@ fun PdfReaderScreen(
                             pageMarks = marks.filter { it.page == index },
                             selected = if (index == page) pick else null,
                             reading = reading,
+                            found = if (foundPage == index) found else null,
                             onPick = { range ->
                                 if (range != null && pick == null) {
                                     OcrLog.append(context, "تحديد: بدأ في التمرير — الصفحة $index")
@@ -1851,6 +1856,14 @@ fun PdfReaderScreen(
                     if (!layer.isNullOrEmpty()) {
                         withContext(Dispatchers.IO) { OcrText.save(context, loaded.id, page, layer) }
                         words = words + (page to layer)
+                        val inside = layer.count {
+                            it.left in 0f..1f && it.right in 0f..1f &&
+                                it.top in 0f..1f && it.bottom in 0f..1f && it.top < it.bottom
+                        }
+                        OcrLog.append(
+                            context,
+                            "الطبقة: الصفحة $page — ${layer.size} كلمة، سليمة $inside",
+                        )
                         reading = false
                         return@LaunchedEffect
                     }
@@ -1951,6 +1964,7 @@ fun PdfReaderScreen(
                         words = pageWords,
                         marks = marks.filter { it.page == page },
                         selected = pick,
+                        found = if (foundPage == page) found else null,
                         enabled = !reading,
                         viewWidth = viewWidth,
                         viewHeight = viewHeight,
@@ -1958,8 +1972,27 @@ fun PdfReaderScreen(
                         zoom = zoom,
                         pan = pan,
                         onPick = { range ->
+                            found = null
                             pick = range
                             if (range == null) openMark = null
+                            // A record of what was taken and where it lies, so a selection that
+                            // lands on the wrong word can be read from the log rather than guessed.
+                            if (range != null) {
+                                val held = words[page].orEmpty()
+                                val first = held.getOrNull(range.first)
+                                val last = held.getOrNull(range.second)
+                                if (first != null && last != null) {
+                                    OcrLog.append(
+                                        context,
+                                        "تحديد: ${range.first}..${range.second} " +
+                                            "«${first.text.take(12)}»..«${last.text.take(12)}» " +
+                                            "صندوق ${"%.3f".format(first.left)},${"%.3f".format(first.top)}" +
+                                            "—${"%.3f".format(first.right)},${"%.3f".format(first.bottom)}",
+                                    )
+                                } else {
+                                    OcrLog.append(context, "تحديد: نطاق ${range.first}..${range.second} بلا كلمات")
+                                }
+                            }
                         },
                         onTapMark = { id ->
                             openMark = id
@@ -2241,8 +2274,18 @@ fun PdfReaderScreen(
                                         .clickable {
                                             val at = hit.page.coerceIn(0, (pages - 1).coerceAtLeast(0))
                                             page = at
+                                            foundPage = at
+                                            found = hit.word to hit.word
                                             if (scrolling) {
-                                                scope.launch { listState.animateScrollToItem(at) }
+                                                scope.launch {
+                                                    listState.animateScrollToItem(at)
+                                                    // The page is brought to the middle of the
+                                                    // screen, so the word is under his eye and not
+                                                    // at the edge of it.
+                                                    val view = listState.layoutInfo.viewportEndOffset -
+                                                        listState.layoutInfo.viewportStartOffset
+                                                    listState.scrollBy(-view / 3f)
+                                                }
                                             }
                                             searchOpen = false
                                         }
@@ -2893,6 +2936,7 @@ private fun ScrolledPage(
     words: List<OcrText.Word>?,
     pageMarks: List<PdfMarks.Mark>,
     selected: Pair<Int, Int>?,
+    found: Pair<Int, Int>? = null,
     reading: Boolean,
     onPick: (Pair<Int, Int>?) -> Unit,
     onTapMark: (String) -> Unit,
@@ -2951,6 +2995,7 @@ private fun ScrolledPage(
                     words = words,
                     marks = pageMarks,
                     selected = selected,
+                    found = found,
                     enabled = true,
                     viewWidth = boxSize.width,
                     viewHeight = boxSize.height,

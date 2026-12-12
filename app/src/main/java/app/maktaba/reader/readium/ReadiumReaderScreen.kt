@@ -267,6 +267,9 @@ fun ReadiumReaderScreen(
     // does what he gave it. The page still gets every touch; this only reads where it landed.
     DisposableEffect(handle) {
         handle.onTapAt = { x, y ->
+            // The light a search left on the page goes out at his first touch: it was a signpost,
+            // not a mark of his own.
+            scope.launch { handle.unmarkInPage() }
             val rtl = handle.rtl
             when (zoneAt(zones.zones, x, y)?.action?.towardPage(rtl)) {
                 ZoneAction.Next -> handle.next(prefs.animatedTurns)
