@@ -70,6 +70,11 @@ import app.maktaba.reader.data.OcrModels
 import app.maktaba.reader.data.OcrText
 import app.maktaba.reader.data.PdfMarks
 import app.maktaba.reader.ocr.TextReader
+import app.maktaba.reader.ui.NotesState
+import app.maktaba.reader.ui.NotesSheet
+import app.maktaba.reader.ui.ComposeNoteDialog
+import app.maktaba.reader.ui.OpenedNoteDialog
+import app.maktaba.reader.data.Note
 import app.maktaba.reader.ui.OcrOverlay
 import app.maktaba.reader.ui.rangeOfBoxes
 import app.maktaba.reader.ui.SelectionActions
@@ -185,6 +190,7 @@ private fun PickedBars(
     onMeaning: () -> Unit,
     onDelete: () -> Unit,
     onEraseHighlight: () -> Unit = {},
+    onEdit: () -> Unit = {},
     onClose: () -> Unit,
     colours: List<Int> = emptyList(),
     onColour: (Int) -> Unit = {},
@@ -207,6 +213,7 @@ private fun PickedBars(
                     TextButton(onClick = onDelete) {
                         Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                     }
+                    TextButton(onClick = onEdit) { Text("تعديل") }
                     TextButton(onClick = onEraseHighlight) {
                         Text("مسح التظليل", color = MaterialTheme.colorScheme.error)
                     }
@@ -388,7 +395,6 @@ fun PdfReaderScreen(
     // The colours he is offered: the sets he turned on, then the ones he made himself.
     val offeredColours = remember(prefs.inkSets) { inkColoursFor(prefs.inkSets) }
     // The colours a note may take are the note colours he keeps in a book, not the pen's.
-    val noteColours = remember(prefs.noteSets) { inkColoursFor(prefs.noteSets) }
     // The eyedropper, waiting for him to touch the page.
     var dropping by remember { mutableStateOf(false) }
     var openText by remember { mutableStateOf<Long?>(null) }
@@ -697,25 +703,50 @@ fun PdfReaderScreen(
     var reading by remember { mutableStateOf(false) }
     var readNote by remember { mutableStateOf<String?>(null) }
     var pick by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var marks by remember(loaded.id) { mutableStateOf<List<PdfMarks.Mark>>(emptyList()) }
+    // The marks of this file are the notes of this file: the same table a book writes to, so the
+    // same list, the same dialog and the same export serve both.
+    val notes = remember(loaded.id) { NotesState(library, loaded.id, scope, prefs) }
+    val marks = remember(notes.notes) {
+        notes.notes.mapNotNull { note ->
+            PdfMarks.markOf(note.id, note.cfi, note.quote, note.note, note.colour, note.createdAt)
+        }
+    }
     var openMark by remember { mutableStateOf<String?>(null) }
-    var noteOpen by remember { mutableStateOf(false) }
-    var noteDraft by remember { mutableStateOf("") }
-    var noteQuote by remember { mutableStateOf("") }
     var meaning by remember { mutableStateOf<Dictionaries.Meaning?>(null) }
     var meaningHits by remember { mutableStateOf<List<Dictionaries.Meaning>>(emptyList()) }
     var meaningNote by remember { mutableStateOf<String?>(null) }
     var meaningAsk by remember { mutableStateOf<String?>(null) }
     var meaningOpen by remember { mutableStateOf(false) }
     var meaningTyped by remember { mutableStateOf("") }
-    var noteColour by remember { mutableStateOf(HIGHLIGHT_COLOUR) }
     /** «فحص النصّاص»: the reading path run on demand, with its numbers on the screen. */
     var testOpen by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testReport by remember { mutableStateOf("") }
 
     LaunchedEffect(loaded.id) {
-        marks = withContext(Dispatchers.IO) { PdfMarks.all(context, loaded.id) }
+        // Marks written by an earlier build live in a file of their own: they are carried into the
+        // notes table once, and the file is set aside.
+        val old = withContext(Dispatchers.IO) { PdfMarks.all(context, loaded.id) }
+        if (old.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                for (mark in old) {
+                    library.putNote(
+                        Note(
+                            id = mark.id,
+                            bookId = loaded.id,
+                            cfi = PdfMarks.cfiOf(mark.page, mark.boxes),
+                            place = "الصفحة ${mark.page + 1}",
+                            quote = mark.quote,
+                            note = mark.note,
+                            colour = mark.colour,
+                            createdAt = mark.createdAt,
+                        ),
+                    )
+                }
+            }
+            PdfMarks.markMigrated(context, loaded.id)
+        }
+        notes.load()
     }
 
     // «تمرير»: the page on the screen is read the same way a page is read when it stands alone —
@@ -836,6 +867,32 @@ fun PdfReaderScreen(
     }
 
     /** A mark from the passage he has picked out: a highlight, or a note with its words. */
+    /** Writes a mark into the notes table, replacing the one it is given when it has an id. */
+    fun putMark(
+        id: String?,
+        atPage: Int,
+        boxes: List<FloatArray>,
+        quote: String,
+        text: String,
+        colour: Int,
+    ) {
+        val kept = marks.firstOrNull { it.id == id }
+        val note = Note(
+            id = id ?: java.util.UUID.randomUUID().toString(),
+            bookId = loaded.id,
+            cfi = PdfMarks.cfiOf(atPage, boxes),
+            place = "الصفحة ${atPage + 1}",
+            quote = quote,
+            note = text,
+            colour = colour,
+            createdAt = kept?.createdAt ?: System.currentTimeMillis(),
+        )
+        scope.launch {
+            withContext(Dispatchers.IO) { library.putNote(note) }
+            notes.load()
+        }
+    }
+
     fun saveMark(text: String, colour: Int) {
         val range = pick ?: return
         val pageWordsNow = wordsOf(page).orEmpty()
@@ -845,23 +902,27 @@ fun PdfReaderScreen(
         val quote = pageWordsNow.subList(from, to + 1).joinToString(" ") { it.text }
         if (quote.isBlank()) return
         val replacing = openMark
-        val mark = PdfMarks.Mark(
-            id = PdfMarks.newId(),
-            page = page,
-            boxes = pickedBoxes(pageWordsNow, range),
-            quote = quote,
-            note = text,
-            colour = colour,
-            createdAt = System.currentTimeMillis(),
-        )
-        marks = marks.filterNot { it.id == replacing } + mark
+        putMark(replacing, page, pickedBoxes(pageWordsNow, range), quote, text, colour)
+        openMark = null
+        pick = null
+    }
+
+    fun deleteMark(id: String) {
         openMark = null
         pick = null
         scope.launch {
-            withContext(Dispatchers.IO) {
-                if (replacing != null) PdfMarks.remove(context, loaded.id, replacing)
-                PdfMarks.add(context, loaded.id, mark)
-            }
+            withContext(Dispatchers.IO) { library.deleteNote(id) }
+            notes.load()
+        }
+    }
+
+    /** The light goes, the words stay: a highlight with nothing written on it goes with the light. */
+    fun eraseHighlight(id: String) {
+        val mark = marks.firstOrNull { it.id == id } ?: return
+        if (mark.note.isBlank()) {
+            deleteMark(id)
+        } else {
+            putMark(id, mark.page, mark.boxes, mark.quote, mark.note, 0)
         }
     }
 
@@ -1348,7 +1409,9 @@ fun PdfReaderScreen(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     // A bar is open: the page stands still under it, so a finger that slides along
                     // a row of colours does not drag the page along with it.
-                    if (pick != null || openMark != null || noteOpen || meaningOpen || testOpen) {
+                    if (pick != null || openMark != null || notes.composing != null ||
+                        notes.opened != null || notes.sheetOpen || meaningOpen || testOpen
+                    ) {
                         return@awaitEachGesture
                     }
                     val slack = 2.dp.toPx()
@@ -1623,12 +1686,13 @@ fun PdfReaderScreen(
                 PickedBars(
                     picked = pickedScroll,
                     open = openMark != null,
-                    onHighlight = { saveMark("", noteColours.firstOrNull() ?: HIGHLIGHT_COLOUR) },
+                    onHighlight = { saveMark("", notes.colours.firstOrNull() ?: HIGHLIGHT_COLOUR) },
                     onNote = {
-                        noteDraft = ""
-                        noteQuote = pickedScroll
-                        noteColour = noteColours.firstOrNull() ?: HIGHLIGHT_COLOUR
-                        noteOpen = true
+                        notes.startNote(
+                            PdfMarks.cfiOf(page, pickedBoxes(wordsOf(page), pick)),
+                            pickedScroll,
+                            "الصفحة ${page + 1}",
+                        )
                     },
                     onMeaning = {
                         meaningTyped = pickedScroll
@@ -1638,51 +1702,18 @@ fun PdfReaderScreen(
                         meaningOpen = true
                         meaningAsk = pickedScroll
                     },
-                    onDelete = {
-                        val id = openMark
-                        openMark = null
-                        pick = null
-                        if (id != null) {
-                            marks = marks.filterNot { it.id == id }
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    PdfMarks.remove(context, loaded.id, id)
-                                }
-                            }
+                    onDelete = { openMark?.let { deleteMark(it) } },
+                    onEraseHighlight = { openMark?.let { eraseHighlight(it) } },
+                    onEdit = {
+                        openMark?.let { id ->
+                            notes.opened = notes.notes.firstOrNull { it.id == id }
                         }
                     },
-                    onEraseHighlight = {
-                        val id = openMark
-                        val mark = marks.firstOrNull { it.id == id }
-                        if (id != null && mark != null) {
-                            if (mark.note.isBlank()) {
-                                // A highlight with nothing written on it has nothing left once the
-                                // light is gone: it goes with it.
-                                marks = marks.filterNot { it.id == id }
-                                openMark = null
-                                pick = null
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { PdfMarks.remove(context, loaded.id, id) }
-                                }
-                            } else {
-                                val plain = mark.copy(colour = 0)
-                                marks = marks.map { if (it.id == id) plain else it }
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, plain) }
-                                }
-                            }
-                        }
-                    },
-                    colours = noteColours,
+                    colours = notes.colours,
                     onColour = { colour ->
-                        val id = openMark
-                        if (id != null) {
-                            val changed = marks.firstOrNull { it.id == id }?.copy(colour = colour)
-                            if (changed != null) {
-                                marks = marks.map { if (it.id == id) changed else it }
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, changed) }
-                                }
+                        openMark?.let { id ->
+                            marks.firstOrNull { it.id == id }?.let { mark ->
+                                putMark(id, mark.page, mark.boxes, mark.quote, mark.note, colour)
                             }
                         }
                     },
@@ -1902,12 +1933,13 @@ fun PdfReaderScreen(
                 PickedBars(
                     picked = picked,
                     open = openMark != null,
-                    onHighlight = { saveMark("", noteColours.firstOrNull() ?: HIGHLIGHT_COLOUR) },
+                    onHighlight = { saveMark("", notes.colours.firstOrNull() ?: HIGHLIGHT_COLOUR) },
                     onNote = {
-                        noteDraft = ""
-                        noteQuote = picked
-                        noteColour = noteColours.firstOrNull() ?: HIGHLIGHT_COLOUR
-                        noteOpen = true
+                        notes.startNote(
+                            PdfMarks.cfiOf(page, pickedBoxes(pageWords, pick)),
+                            picked,
+                            "الصفحة ${page + 1}",
+                        )
                     },
                     onMeaning = {
                         meaningTyped = picked
@@ -1917,51 +1949,18 @@ fun PdfReaderScreen(
                         meaningOpen = true
                         meaningAsk = picked
                     },
-                    onDelete = {
-                        val id = openMark
-                        openMark = null
-                        pick = null
-                        if (id != null) {
-                            marks = marks.filterNot { it.id == id }
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    PdfMarks.remove(context, loaded.id, id)
-                                }
-                            }
+                    onDelete = { openMark?.let { deleteMark(it) } },
+                    onEraseHighlight = { openMark?.let { eraseHighlight(it) } },
+                    onEdit = {
+                        openMark?.let { id ->
+                            notes.opened = notes.notes.firstOrNull { it.id == id }
                         }
                     },
-                    onEraseHighlight = {
-                        val id = openMark
-                        val mark = marks.firstOrNull { it.id == id }
-                        if (id != null && mark != null) {
-                            if (mark.note.isBlank()) {
-                                // A highlight with nothing written on it has nothing left once the
-                                // light is gone: it goes with it.
-                                marks = marks.filterNot { it.id == id }
-                                openMark = null
-                                pick = null
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { PdfMarks.remove(context, loaded.id, id) }
-                                }
-                            } else {
-                                val plain = mark.copy(colour = 0)
-                                marks = marks.map { if (it.id == id) plain else it }
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, plain) }
-                                }
-                            }
-                        }
-                    },
-                    colours = noteColours,
+                    colours = notes.colours,
                     onColour = { colour ->
-                        val id = openMark
-                        if (id != null) {
-                            val changed = marks.firstOrNull { it.id == id }?.copy(colour = colour)
-                            if (changed != null) {
-                                marks = marks.map { if (it.id == id) changed else it }
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, changed) }
-                                }
+                        openMark?.let { id ->
+                            marks.firstOrNull { it.id == id }?.let { mark ->
+                                putMark(id, mark.page, mark.boxes, mark.quote, mark.note, colour)
                             }
                         }
                     },
@@ -1977,60 +1976,13 @@ fun PdfReaderScreen(
             }
         }
 
-                if (noteOpen) {
-                    AlertDialog(
-                        onDismissRequest = { noteOpen = false },
-                        title = { Text("ملاحظة", fontWeight = FontWeight.Bold) },
-                        text = {
-                            Column {
-                                Text(noteQuote, fontSize = 13.sp, color = Soft)
-                                Spacer(Modifier.height(8.dp))
-                                OutlinedTextField(
-                                    value = noteDraft,
-                                    onValueChange = { noteDraft = it },
-                                    minLines = 3,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text("لون الملاحظة", fontSize = 12.sp, color = Soft)
-                                Spacer(Modifier.height(4.dp))
-                                Row(
-                                    Modifier.horizontalScroll(rememberScrollState()),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    noteColours.forEach { value ->
-                                        Box(
-                                            Modifier
-                                                .padding(end = 8.dp)
-                                                .size(28.dp)
-                                                .background(Color(value), CircleShape)
-                                                .border(
-                                                    if (value == noteColour) 2.dp else 1.dp,
-                                                    if (value == noteColour) Charcoal else Soft,
-                                                    CircleShape,
-                                                )
-                                                .clickable { noteColour = value },
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                saveMark(noteDraft.trim(), noteColour)
-                                noteOpen = false
-                            }) {
-                                Text("حفظ")
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { noteOpen = false }) { Text("إلغاء") }
-                        },
-                    )
+                notes.composing?.let { draft ->
+                    ComposeNoteDialog(notes, draft) { notes.composing = null }
+                }
+                notes.opened?.let { note ->
+                    OpenedNoteDialog(notes, note) { notes.opened = null }
                 }
 
-                // «معنى»: the word he picked, in a field he can change — the Arabic he reads needs
-                // its root, not the word as it was printed — and the entries that answer it.
                 if (meaningOpen) {
                     AlertDialog(
                         onDismissRequest = { meaningOpen = false },
@@ -2094,6 +2046,24 @@ fun PdfReaderScreen(
                         },
                     )
                 }
+        if (notes.sheetOpen) {
+            NotesSheet(
+                state = notes,
+                onJump = { note ->
+                    notes.sheetOpen = false
+                    val at = PdfMarks.pageOf(note.cfi)
+                    if (at != null) {
+                        page = at.coerceIn(0, (pages - 1).coerceAtLeast(0))
+                        if (scrolling) {
+                            scope.launch { listState.animateScrollToItem(at) }
+                        }
+                    }
+                },
+                onExport = { notes.export() },
+                onClose = { notes.sheetOpen = false },
+            )
+        }
+
         if (testOpen) {
             AlertDialog(
                 onDismissRequest = { testOpen = false },
@@ -2662,6 +2632,10 @@ private fun ScrolledPage(
                     onTapMark = onTapMark,
                     onClear = onClear,
                     onEdgeScroll = onEdgeScroll,
+                    // The page in the column has no bounded height, so the layer takes the sheet's
+                    // own size instead of asking for the whole screen: measured against an endless
+                    // column it came out with no size at all — no drawing and no touch.
+                    modifier = Modifier.matchParentSize(),
                 )
                 marks.layers.forEach { layer ->
                     if (layer.visible) {

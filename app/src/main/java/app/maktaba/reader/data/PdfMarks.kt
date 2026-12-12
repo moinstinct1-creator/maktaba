@@ -72,6 +72,51 @@ object PdfMarks {
 
     fun newId(): String = UUID.randomUUID().toString()
 
+    /** A mark as a note's text field: the page, and the boxes the words sat in. */
+    fun cfiOf(page: Int, boxes: List<FloatArray>): String {
+        val array = JSONArray()
+        for (box in boxes) {
+            array.put(
+                JSONArray().put(box[0].toDouble()).put(box[1].toDouble())
+                    .put(box[2].toDouble()).put(box[3].toDouble()),
+            )
+        }
+        return JSONObject().put("page", page).put("boxes", array).toString()
+    }
+
+    /** The page a note sits on, read from its own field. */
+    fun pageOf(cfi: String): Int? = runCatching {
+        JSONObject(cfi).optInt("page", -1).takeIf { it >= 0 }
+    }.getOrNull()
+
+    /** The boxes a note covers, read from its own field. */
+    fun boxesOf(cfi: String): List<FloatArray> = runCatching {
+        val array = JSONObject(cfi).optJSONArray("boxes") ?: JSONArray()
+        val out = ArrayList<FloatArray>(array.length())
+        for (i in 0 until array.length()) {
+            val box = array.getJSONArray(i)
+            out += floatArrayOf(
+                box.getDouble(0).toFloat(),
+                box.getDouble(1).toFloat(),
+                box.getDouble(2).toFloat(),
+                box.getDouble(3).toFloat(),
+            )
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    /** A stored note, said the way the page draws it. */
+    fun markOf(id: String, cfi: String, quote: String, note: String, colour: Int, createdAt: Long): Mark? {
+        val page = pageOf(cfi) ?: return null
+        return Mark(id, page, boxesOf(cfi), quote, note, colour, createdAt)
+    }
+
+    /** The file an older build kept its marks in is set aside once they are in the notes table. */
+    fun markMigrated(context: Context, bookId: String) {
+        runCatching { file(context, bookId).renameTo(File(context.filesDir, "ocr/$bookId/marks.moved.json")) }
+    }
+
+
     private fun write(context: Context, bookId: String, marks: List<Mark>) {
         runCatching {
             val array = JSONArray()

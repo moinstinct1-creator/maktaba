@@ -49,6 +49,7 @@ fun OcrOverlay(
     onTapMark: (String) -> Unit = {},
     onClear: () -> Unit = {},
     onEdgeScroll: (Float) -> Unit = {},
+    modifier: Modifier = Modifier.fillMaxSize(),
 ) {
     if (words == null && marks.isEmpty()) return
     var anchor by remember { mutableStateOf<Int?>(null) }
@@ -59,7 +60,7 @@ fun OcrOverlay(
     val handleReach = with(LocalDensity.current) { HANDLE_REACH_DP.dp.toPx() }
     val knob = with(LocalDensity.current) { KNOB_DP.dp.toPx() }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(modifier) {
         Canvas(Modifier.fillMaxSize()) {
             val page = pageRect(viewWidth, viewHeight, fitted, zoom, pan)
             if (page.width <= 1f || page.height <= 1f) return@Canvas
