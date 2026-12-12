@@ -44,6 +44,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Edit
 import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Bookmarks
@@ -736,6 +737,10 @@ fun PdfReaderScreen(
     val bookmarks = remember(loaded.id) { Bookmarks(context) }
     var bookmarkList by remember(loaded.id) { mutableStateOf<List<Bookmark>>(emptyList()) }
     var marksOpen by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    val searchHits = remember(searchQuery, words) { PdfSearch.find(words, searchQuery) }
 
     LaunchedEffect(loaded.id) {
         // Marks written by an earlier build live in a file of their own: they are carried into the
@@ -2066,6 +2071,112 @@ fun PdfReaderScreen(
                         },
                     )
                 }
+        if (searchOpen) {
+            Dialog(onDismissRequest = { searchOpen = false }) {
+                Surface(shape = MaterialTheme.shapes.large) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text("بحث في الكتاب", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            placeholder = { Text("كلمة") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (searching) {
+                                "يقرأ الصفحات للبحث… ${words.size} من $pages"
+                            } else {
+                                "قُرئت ${words.size} صفحة من $pages؛ البحث فيما قُرئ."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (words.size < pages) {
+                            TextButton(
+                                onClick = {
+                                    if (searching) return@TextButton
+                                    searching = true
+                                    scope.launch {
+                                        val language = withContext(Dispatchers.IO) {
+                                            OcrModels.installedLanguages(context)
+                                        }
+                                        if (language.isNotEmpty()) {
+                                            for (index in 0 until pages) {
+                                                if (!searchOpen) break
+                                                if (words.containsKey(index)) continue
+                                                val kept = withContext(Dispatchers.IO) {
+                                                    OcrText.words(context, loaded.id, index)
+                                                }
+                                                if (!kept.isNullOrEmpty()) {
+                                                    words = words + (index to kept)
+                                                    continue
+                                                }
+                                                val picture = withContext(Dispatchers.IO) {
+                                                    draw(index, OCR_WIDTH, 1f, OCR_CAP, null, screen = true)
+                                                } ?: continue
+                                                val outcome = engine.read(picture.bitmap, language)
+                                                if (outcome is TextReader.Outcome.Read) {
+                                                    withContext(Dispatchers.IO) {
+                                                        OcrText.save(context, loaded.id, index, outcome.words)
+                                                    }
+                                                    words = words + (index to outcome.words)
+                                                }
+                                                delay(20)
+                                            }
+                                        }
+                                        searching = false
+                                    }
+                                },
+                            ) {
+                                Text("اقرأ بقية الصفحات للبحث", color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                        if (searchQuery.trim().length >= 2 && searchHits.isEmpty() && !searching) {
+                            Text(
+                                "لا موضع لهذه الكلمة فيما قُرئ من الكتاب.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        } else if (searchHits.isNotEmpty()) {
+                            Text("${searchHits.size} موضعًا", style = MaterialTheme.typography.bodySmall)
+                        }
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                            items(searchHits) { hit ->
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val at = hit.page.coerceIn(0, (pages - 1).coerceAtLeast(0))
+                                            page = at
+                                            if (scrolling) {
+                                                scope.launch { listState.animateScrollToItem(at) }
+                                            }
+                                            searchOpen = false
+                                        }
+                                        .padding(vertical = 8.dp),
+                                ) {
+                                    Text(hit.snippet, style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        "الصفحة ${hit.page + 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Text(
+                                text = "تم",
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.clickable { searchOpen = false }.padding(8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (marksOpen) {
             Dialog(onDismissRequest = { marksOpen = false }) {
                 Surface(shape = MaterialTheme.shapes.large) {
@@ -2268,6 +2379,13 @@ fun PdfReaderScreen(
                                 tint = if (editing) Accent else Charcoal,
                             )
                         }
+                    }
+                    IconButton(onClick = { searchOpen = true; bars.reveal() }) {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = "بحث في الكتاب",
+                            tint = Charcoal,
+                        )
                     }
                     IconButton(onClick = { marksOpen = true; bars.reveal() }) {
                         Icon(
