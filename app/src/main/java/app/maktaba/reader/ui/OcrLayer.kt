@@ -9,9 +9,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -47,6 +50,10 @@ fun OcrOverlay(
     if (words == null && marks.isEmpty()) return
     var anchor by remember { mutableStateOf<Int?>(null) }
     var stretching by remember { mutableStateOf(0) }
+    // The gesture is keyed on the words alone. Keyed on the selection too, every word the finger
+    // crossed would restart the gesture and the drag would die after the first word — which is
+    // exactly a selection that never grows past one word.
+    val liveSelection by rememberUpdatedState(selected)
 
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
@@ -88,10 +95,13 @@ fun OcrOverlay(
                     last.right * page.width,
                     ((last.top + last.bottom) / 2f) * page.height,
                 )
-                drawCircle(HANDLE_RING, HANDLE_RADIUS, start)
-                drawCircle(HANDLE, HANDLE_RADIUS * 0.62f, start)
-                drawCircle(HANDLE_RING, HANDLE_RADIUS, end)
-                drawCircle(HANDLE, HANDLE_RADIUS * 0.62f, end)
+                // Handles as a reader's: a circle big enough for a finger, with a white ring so it
+                // reads on any page, and they grow with the page because they are measured in dp.
+                val knob = 13.dp.toPx()
+                drawCircle(HANDLE_RING, knob, start)
+                drawCircle(HANDLE, knob * 0.55f, start)
+                drawCircle(HANDLE_RING, knob, end)
+                drawCircle(HANDLE, knob * 0.55f, end)
             }
         }
 
@@ -99,7 +109,7 @@ fun OcrOverlay(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(words, selected) {
+                    .pointerInput(words) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { at ->
                                 val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan)
@@ -108,7 +118,7 @@ fun OcrOverlay(
                                     stretching = 0
                                     return@detectDragGesturesAfterLongPress
                                 }
-                                val range = selected
+                                val range = liveSelection
                                 val firstWord = range?.let { words.getOrNull(it.first) }
                                 val lastWord = range?.let { words.getOrNull(it.second) }
                                 val onFirst = firstWord != null &&
@@ -131,7 +141,7 @@ fun OcrOverlay(
                                 val point = toPage(change.position, viewWidth, viewHeight, fitted, zoom, pan)
                                     ?: return@detectDragGesturesAfterLongPress
                                 val index = indexAt(words, point)
-                                val range = selected
+                                val range = liveSelection
                                 when {
                                     stretching != 0 && range != null && index != null -> {
                                         val (from, to) = range
@@ -158,10 +168,10 @@ fun OcrOverlay(
                             },
                         )
                     }
-                    .pointerInput(marks, selected) {
+                    .pointerInput(marks) {
                         detectTapGestures { at ->
                             // A tap on a mark opens it; a tap that ended a selection is not one.
-                            if (selected != null) return@detectTapGestures
+                            if (liveSelection != null) return@detectTapGestures
                             val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan)
                                 ?: return@detectTapGestures
                             val hit = marks.lastOrNull { mark ->
@@ -228,8 +238,9 @@ private fun withinHandle(
     val left = page.left + word.left * page.width
     val right = page.left + word.right * page.width
     val y = page.top + middle * page.height
-    return abs(at.x - left) <= HANDLE_REACH && abs(at.y - y) <= HANDLE_REACH ||
-        abs(at.x - right) <= HANDLE_REACH && abs(at.y - y) <= HANDLE_REACH
+    val reach = with(LocalDensity.current) { HANDLE_REACH_DP.dp.toPx() }
+    return abs(at.x - left) <= reach && abs(at.y - y) <= reach ||
+        abs(at.x - right) <= reach && abs(at.y - y) <= reach
 }
 
 /**
@@ -289,8 +300,9 @@ private fun indexAt(words: List<OcrText.Word>, point: Offset): Int? {
 private val SELECTION = Color(0x553F6E9B)
 private val HANDLE = Color(0xFF3F6E9B)
 private val HANDLE_RING = Color(0xFFFFFFFF)
-private const val HANDLE_RADIUS = 26f
-private const val HANDLE_REACH = 44f
+
+/** How near a finger must come to a handle to take hold of it, in dp. */
+private const val HANDLE_REACH_DP = 28f
 
 /** The words a stored mark covers, so a tap on a highlight opens the selection it was made on. */
 fun rangeOfBoxes(words: List<OcrText.Word>, boxes: List<FloatArray>): Pair<Int, Int>? {

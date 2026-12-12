@@ -182,6 +182,8 @@ private fun PickedBars(
     onMeaning: () -> Unit,
     onDelete: () -> Unit,
     onClose: () -> Unit,
+    onExtend: () -> Unit,
+    onShrink: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (open) {
@@ -199,12 +201,26 @@ private fun PickedBars(
             }
         }
     } else if (picked.isNotBlank()) {
-        SelectionActions(
-            onHighlight = onHighlight,
-            onNote = onNote,
-            onMeaning = onMeaning,
-            modifier = modifier,
-        )
+        // Two words to grow and to pull back, so a passage of several words is picked without
+        // fighting the page with one finger, and a finger on the page extends it further.
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                shadowElevation = 3.dp,
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    TextButton(onClick = onShrink) { Text("تقليص") }
+                    TextButton(onClick = onExtend) { Text("توسيع") }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            SelectionActions(
+                onHighlight = onHighlight,
+                onNote = onNote,
+                onMeaning = onMeaning,
+            )
+        }
     }
 }
 
@@ -437,6 +453,7 @@ fun PdfReaderScreen(
         cap: Int = MAX_PAGE_PIXELS,
         crop: FloatArray? = null,
         print: Boolean = false,
+        screen: Boolean = false,
     ): PagePicture? = renderLock.withLock {
         val engine = renderer ?: return@withLock null
         withContext(Dispatchers.IO) {
@@ -468,7 +485,7 @@ fun PdfReaderScreen(
                     // Close up, the page is drawn for paper rather than for a screen: that is the
                     // sharper of the two, and it is what he is looking at when the words fill the
                     // display.
-                    val mode = if (print || scale > resting * 1.05f) {
+                    val mode = if (!screen && (print || scale > resting * 1.05f)) {
                         PdfRenderer.Page.RENDER_MODE_FOR_PRINT
                     } else {
                         PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
@@ -701,7 +718,7 @@ fun PdfReaderScreen(
                 }
                 val (top, bottom) = bandSpan(band)
                 val picture = withContext(Dispatchers.IO) {
-                    draw(index, OCR_WIDTH, 1f, OCR_CAP, floatArrayOf(0f, top, 1f, bottom))
+                    draw(index, OCR_WIDTH, 1f, OCR_CAP, floatArrayOf(0f, top, 1f, bottom), screen = true)
                 } ?: break
                 val outcome = TextReader.read(context, picture.bitmap, language)
                 if (outcome is TextReader.Outcome.Read) {
@@ -810,7 +827,7 @@ fun PdfReaderScreen(
             Offset.Zero
         } else {
             val usable = (viewHeight - chromeTop - chromeBottom).coerceAtLeast(viewHeight * 0.45f)
-            val wide = min(viewWidth.toFloat(), usable * pageAspect)
+            val wide = min(viewWidth * 0.99f, usable * pageAspect)
             Offset(wide, wide / pageAspect)
         }
     }
@@ -1527,6 +1544,19 @@ fun PdfReaderScreen(
                         openMark = null
                         pick = null
                     },
+                    onExtend = {
+                        val range = pick
+                        val list = wordsOf(page).orEmpty()
+                        if (range != null && list.isNotEmpty()) {
+                            pick = range.first to (range.second + 1).coerceAtMost(list.lastIndex)
+                        }
+                    },
+                    onShrink = {
+                        val range = pick
+                        if (range != null && range.second > range.first) {
+                            pick = range.first to (range.second - 1)
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 96.dp),
@@ -1595,7 +1625,7 @@ fun PdfReaderScreen(
                     // Drawn the way the screen draws it: the print render he was given came back
                     // blank on his phone — a white page of forty thousand samples, none of them ink.
                     val picture = withContext(Dispatchers.IO) {
-                        draw(page, OCR_WIDTH, 1f, OCR_CAP, null)
+                        draw(page, OCR_WIDTH, 1f, OCR_CAP, null, screen = true)
                     }
                     if (picture == null) {
                         reading = false
@@ -1609,7 +1639,7 @@ fun PdfReaderScreen(
                     // without words: it is drawn again the other way once before it is called empty.
                     if (outcome is TextReader.Outcome.Empty && outcome.diagnosis.dark == 0) {
                         val again = withContext(Dispatchers.IO) {
-                            draw(page, OCR_WIDTH, 1f, OCR_CAP, null, print = true)
+                            draw(page, OCR_WIDTH, 1f, OCR_CAP, null, screen = true)
                         }
                         if (again != null) {
                             drawn = again
@@ -1618,7 +1648,9 @@ fun PdfReaderScreen(
                     }
                     reading = false
                     val where = "صفحة المستند: ${drawn.pageWidth}×${drawn.pageHeight} نقطة، " +
-                        "صُيّرت ${drawn.bitmap.width}×${drawn.bitmap.height}"
+                        "صُيّرت ${drawn.bitmap.width}×${drawn.bitmap.height}، " +
+                        "الشاشة ${viewWidth}×${viewHeight}، الصفحة المعروضة " +
+                        "${fitted.x.toInt()}×${fitted.y.toInt()}، التكبير $zoom"
                     fun note(cause: String, detail: String? = null) {
                         val lines = ArrayList<String>()
                         lines += "الصفحة $page — $cause"
@@ -1754,6 +1786,19 @@ fun PdfReaderScreen(
                     onClose = {
                         openMark = null
                         pick = null
+                    },
+                    onExtend = {
+                        val range = pick
+                        val list = wordsOf(page).orEmpty()
+                        if (range != null && list.isNotEmpty()) {
+                            pick = range.first to (range.second + 1).coerceAtMost(list.lastIndex)
+                        }
+                    },
+                    onShrink = {
+                        val range = pick
+                        if (range != null && range.second > range.first) {
+                            pick = range.first to (range.second - 1)
+                        }
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
