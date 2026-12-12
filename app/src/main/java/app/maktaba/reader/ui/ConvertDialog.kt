@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.maktaba.reader.convert.DocxToEpub
 import app.maktaba.reader.convert.EpubToDocx
+import app.maktaba.reader.convert.EpubToCbz
+import app.maktaba.reader.convert.EpubToFb2
 import app.maktaba.reader.convert.EpubToPdf
 import app.maktaba.reader.convert.PdfLook
 import app.maktaba.reader.data.Book
@@ -47,6 +49,7 @@ import app.maktaba.reader.data.isArabicScript
 import app.maktaba.reader.readium.GARAMOND
 import app.maktaba.reader.readium.INTER_LATIN
 import kotlinx.coroutines.Dispatchers
+import java.io.File
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -71,7 +74,12 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
     val directions = when (book.format.uppercase()) {
         "PDF" -> emptyList()
         "DOCX" -> listOf("epub" to "إلى EPUB")
-        else -> listOf("pdf" to "إلى PDF", "docx" to "إلى DOCX")
+        else -> listOf(
+            "pdf" to "إلى PDF",
+            "docx" to "إلى DOCX",
+            "fb2" to "إلى FB2",
+            "cbz" to "إلى CBZ",
+        )
     }
     var direction by remember(book.id) { mutableStateOf(directions.firstOrNull()?.first ?: "pdf") }
 
@@ -148,6 +156,20 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                         direction = it
                     }
                 }
+                // What this direction costs, before anything is written: a conversion that loses
+                // something silently is worse than one that does not happen.
+                Text(
+                    when (direction) {
+                        "fb2" -> EpubToFb2.LOSS
+                        "cbz" -> EpubToCbz.LOSS
+                        "docx" -> "يبقى النص والعناوين. يضيع تنسيق الكتاب وصوره الموضعة."
+                        "epub" -> "يُبنى الكتاب من مستند Word: يبقى نصّه وعناوينه، ويضيع تنسيقه."
+                        else -> "يُحفظ PDF بالشكل الذي تختاره الآن، ولا يُعدَّل بعده."
+                    },
+                    fontSize = 11.sp,
+                    color = Soft,
+                )
+                Spacer(Modifier.height(6.dp))
 
                 if (direction != "epub") {
                 ChoiceField("الخط", faces, look.font, columns = 2) { look = look.copy(font = it) }
@@ -297,6 +319,14 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                                     progress = it
                                                 }
                                             }
+                                            "fb2" -> EpubToFb2.convert(library.bookFile(book), book.title)
+                                                .mapCatching { text ->
+                                                    save(context, text.toByteArray(Charsets.UTF_8), name(book.title, "fb2"), "application/fb2")
+                                                }
+                                            "cbz" -> EpubToCbz.convert(library.bookFile(book), book.title)
+                                                .mapCatching { bytes ->
+                                                    save(context, bytes, name(book.title, "cbz"), "application/vnd.comicbook+zip")
+                                                }
                                             else -> EpubToPdf.convert(
                                                 context, library.bookFile(book), book.title, look,
                                             ) { progress = it }
@@ -304,7 +334,15 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                     }
                                     busy = false
                                     note = result.fold(
-                                        onSuccess = { "تم التحويل، والملف في التنزيلات." },
+                                        onSuccess = {
+                                            "تم التحويل، والملف في التنزيلات. " + when (direction) {
+                                                "fb2" -> "ما ضاع: التنسيق والخطوط، وموضع الصور داخل السطر، والجداول."
+                                                "cbz" -> "ما ضاع: نصّ الكتاب كلّه؛ بقي ما فيه من صور."
+                                                "docx" -> "ما ضاع: تنسيق الكتاب."
+                                                "epub" -> "ما ضاع: تنسيق مستند Word."
+                                                else -> ""
+                                            }
+                                        },
                                         onFailure = { "تعذّر التحويل: ${it.message ?: "سبب غير معروف"}" },
                                     )
                                 }
@@ -344,3 +382,43 @@ private fun firstChapter(epub: ByteArray): String? = runCatching {
     }
     null
 }.getOrNull()
+
+/** The name a converted file takes in التنزيلات. */
+private fun name(title: String, extension: String): String {
+    val clean = title.trim().ifEmpty { "كتاب" }.replace(Regex("[/\\\\:*?\"<>|]"), " ")
+    return clean.take(60) + "." + extension
+}
+
+/** Bytes into التنزيلات, the way the PDF and the Word file land there. */
+private fun save(
+    context: android.content.Context,
+    bytes: ByteArray,
+    fileName: String,
+    mime: String,
+): android.net.Uri {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
+            put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+            put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("تعذّر إنشاء الملف في التنزيلات")
+        resolver.openOutputStream(uri)?.use { it.write(bytes) }
+            ?: error("تعذّر الكتابة في التنزيلات")
+        values.clear()
+        values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return uri
+    }
+    val dir = File(
+        context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+        "",
+    )
+    dir.mkdirs()
+    val out = File(dir, fileName)
+    out.writeBytes(bytes)
+    return android.net.Uri.fromFile(out)
+}
