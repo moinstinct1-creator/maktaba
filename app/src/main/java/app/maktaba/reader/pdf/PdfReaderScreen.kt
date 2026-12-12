@@ -810,8 +810,17 @@ fun PdfReaderScreen(
     }
     var pageAspect by remember(loaded.id) { mutableStateOf(0f) }
     LaunchedEffect(sheet) {
-        val bitmap = sheet?.bitmap ?: return@LaunchedEffect
-        if (bitmap.height > 0) pageAspect = bitmap.width.toFloat() / bitmap.height
+        val held = sheet ?: return@LaunchedEffect
+        // The document's own proportions. Taken from the rendered picture only when the document
+        // does not give them, because the picture is cut to the screen's pixels and the screen is
+        // not the page.
+        pageAspect = if (held.pageWidth > 0 && held.pageHeight > 0) {
+            held.pageWidth.toFloat() / held.pageHeight
+        } else if (held.bitmap.height > 0) {
+            held.bitmap.width.toFloat() / held.bitmap.height
+        } else {
+            0f
+        }
     }
     // The two strips stand over the page rather than beside it. A sheet fitted to the whole screen
     // therefore loses its title under the top one and its last lines under the bottom one; it is
@@ -831,19 +840,17 @@ fun PdfReaderScreen(
             Offset(wide, wide / pageAspect)
         }
     }
-    // The slice of the page he is looking at, at the zoom he came to rest at.
-    val renderCrop = remember(renderZoom, renderPan, fitted, viewWidth, viewHeight) {
-        visibleCrop(renderZoom, renderPan.x, renderPan.y, fitted, viewWidth, viewHeight)
-    }
-    // The sharp slice stays on the screen while the next one is drawn, and it stays through a
-    // scroll too: taking it away and putting it back is exactly the blink he saw at every step.
-    val closeUp = if (renderCrop != null) {
-        pictureFor(listOf(page, viewWidth, renderZoom, renderCrop.toList())) {
-            draw(page, viewWidth, renderZoom, CLOSE_UP_PIXELS, renderCrop)
+    // Brought closer, the page is drawn again whole, at the new size, inside the memory one page
+    // may cost — never a piece of it. What the screen does not show is clipped by the viewport as
+    // he moves about, which is a matter of what is in sight, not of what was drawn.
+    val closeUp = if (renderZoom > 1.02f) {
+        pictureFor(listOf(page, viewWidth, renderZoom)) {
+            draw(page, viewWidth, renderZoom, MAX_PAGE_PIXELS, null)
         }
     } else {
         null
     }
+    val renderCrop = if (closeUp != null) floatArrayOf(0f, 0f, 1f, 1f) else null
 
     /** The state of the page before a change, so «تراجع» can put it back. */
     fun keepUndo() {
