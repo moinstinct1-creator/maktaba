@@ -76,6 +76,9 @@ import app.maktaba.reader.data.OcrModels
 import app.maktaba.reader.data.OcrText
 import app.maktaba.reader.data.PdfMarks
 import app.maktaba.reader.ocr.OcrEngine
+import app.maktaba.reader.pdf.PdfFile
+import app.maktaba.reader.pdf.PdfOutline
+import app.maktaba.reader.pdf.PdfTextPage
 import app.maktaba.reader.ocr.TextReader
 import app.maktaba.reader.ui.NotesState
 import app.maktaba.reader.ui.NotesSheet
@@ -366,6 +369,8 @@ fun PdfReaderScreen(
     }
 
     val file = remember(loaded.id) { library.bookFile(loaded) }
+    // The file's own text layer, read once: a page that carries text is never read as a picture.
+    val pdfText = remember(loaded.id) { runCatching { PdfFile.open(file) }.getOrNull() }
     var renderer by remember(loaded.id) { mutableStateOf<PdfRenderer?>(null) }
     var descriptor by remember(loaded.id) { mutableStateOf<ParcelFileDescriptor?>(null) }
     var pages by remember(loaded.id) { mutableStateOf(loaded.totalPages) }
@@ -737,6 +742,23 @@ fun PdfReaderScreen(
     val bookmarks = remember(loaded.id) { Bookmarks(context) }
     var bookmarkList by remember(loaded.id) { mutableStateOf<List<Bookmark>>(emptyList()) }
     var marksOpen by remember { mutableStateOf(false) }
+    var tocOpen by remember { mutableStateOf(false) }
+    var tocEntries by remember(loaded.id) { mutableStateOf<List<PdfOutline.Entry>>(emptyList()) }
+    var tocLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(tocOpen) {
+        if (!tocOpen || tocLoading || tocEntries.isNotEmpty()) return@LaunchedEffect
+        tocLoading = true
+        val found = withContext(Dispatchers.IO) {
+            val outline = runCatching { PdfTextPage.outline(file) }.getOrDefault(emptyList())
+            if (outline.isNotEmpty()) {
+                outline
+            } else {
+                pdfText?.let { PdfTextPage.contents(it, pages) }.orEmpty()
+            }
+        }
+        tocEntries = found
+        tocLoading = false
+    }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
@@ -789,6 +811,12 @@ fun PdfReaderScreen(
             val kept = withContext(Dispatchers.IO) { OcrText.words(context, loaded.id, index) }
             if (!kept.isNullOrEmpty()) {
                 words = words + (index to kept)
+                continue
+            }
+            val layer = withContext(Dispatchers.IO) { pdfText?.let { PdfTextPage.words(it, index) } }
+            if (!layer.isNullOrEmpty()) {
+                withContext(Dispatchers.IO) { OcrText.save(context, loaded.id, index, layer) }
+                words = words + (index to layer)
                 continue
             }
             val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
@@ -1819,6 +1847,13 @@ fun PdfReaderScreen(
                         reading = false
                         return@LaunchedEffect
                     }
+                    val layer = withContext(Dispatchers.IO) { pdfText?.let { PdfTextPage.words(it, page) } }
+                    if (!layer.isNullOrEmpty()) {
+                        withContext(Dispatchers.IO) { OcrText.save(context, loaded.id, page, layer) }
+                        words = words + (page to layer)
+                        reading = false
+                        return@LaunchedEffect
+                    }
                     val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
                     // Drawn the way the screen draws it: the print render he was given came back
                     // blank on his phone — a white page of forty thousand samples, none of them ink.
@@ -2071,6 +2106,53 @@ fun PdfReaderScreen(
                         },
                     )
                 }
+        if (tocOpen) {
+            Dialog(onDismissRequest = { tocOpen = false }) {
+                Surface(shape = MaterialTheme.shapes.large) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text("الفهرس", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(8.dp))
+                        when {
+                            tocLoading -> Text("يُقرأ…", style = MaterialTheme.typography.bodySmall)
+                            tocEntries.isEmpty() ->
+                                Text("لا فهرس لهذا الملف.", style = MaterialTheme.typography.bodySmall)
+                            else -> Text(
+                                "${tocEntries.size} موضعًا",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                            items(tocEntries) { entry ->
+                                Text(
+                                    entry.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val at = entry.page.coerceIn(0, (pages - 1).coerceAtLeast(0))
+                                            page = at
+                                            if (scrolling) {
+                                                scope.launch { listState.animateScrollToItem(at) }
+                                            }
+                                            tocOpen = false
+                                        }
+                                        .padding(start = (entry.depth * 16).dp, top = 8.dp, bottom = 8.dp),
+                                )
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Text(
+                                text = "تم",
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.clickable { tocOpen = false }.padding(8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (searchOpen) {
             Dialog(onDismissRequest = { searchOpen = false }) {
                 Surface(shape = MaterialTheme.shapes.large) {
@@ -2111,6 +2193,16 @@ fun PdfReaderScreen(
                                                 }
                                                 if (!kept.isNullOrEmpty()) {
                                                     words = words + (index to kept)
+                                                    continue
+                                                }
+                                                val layer = withContext(Dispatchers.IO) {
+                                                    pdfText?.let { PdfTextPage.words(it, index) }
+                                                }
+                                                if (!layer.isNullOrEmpty()) {
+                                                    withContext(Dispatchers.IO) {
+                                                        OcrText.save(context, loaded.id, index, layer)
+                                                    }
+                                                    words = words + (index to layer)
                                                     continue
                                                 }
                                                 val picture = withContext(Dispatchers.IO) {
@@ -2181,7 +2273,21 @@ fun PdfReaderScreen(
             Dialog(onDismissRequest = { marksOpen = false }) {
                 Surface(shape = MaterialTheme.shapes.large) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Text("الإشارات المرجعية", style = MaterialTheme.typography.titleMedium)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "الإشارات المرجعية",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "الفهرس",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clickable { marksOpen = false; tocOpen = true }
+                                    .padding(8.dp),
+                            )
+                        }
                         Spacer(Modifier.height(8.dp))
                         TextButton(onClick = {
                             val mark = Bookmark(
