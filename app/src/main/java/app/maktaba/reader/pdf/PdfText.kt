@@ -42,9 +42,19 @@ object PdfText {
 
     fun text(file: File, index: Int): String? = read(file, index)?.text
 
+    /** Every glyph of a page as the page draws it, with its place: the raw material of a line. */
+    fun glyphs(file: File, index: Int): List<Glyph>? {
+        val pdf = PdfFile.open(file) ?: return null
+        val page = pdf.pageDict(index) ?: return null
+        val content = pdf.content(index) ?: return null
+        val glyphs = ArrayList<Glyph>()
+        Interpreter(pdf, content, fonts(pdf, page)).run(glyphs)
+        return glyphs
+    }
+
     // ---------------------------------------------------------------- layout
 
-    private data class Glyph(val text: String, val x0: Float, val x1: Float, val y: Float, val size: Float, val run: Int)
+    data class Glyph(val text: String, val x0: Float, val x1: Float, val y: Float, val size: Float, val run: Int)
 
     private fun layout(glyphs: List<Glyph>, width: Float, height: Float): Page {
         val lines = ArrayList<MutableList<Glyph>>()
@@ -60,7 +70,7 @@ object PdfText {
         val texts = ArrayList<String>(lines.size)
         val words = ArrayList<Word>()
         for (line in lines) {
-            val ordered = orderRuns(line)
+            val ordered = readingOrder(line)
             val arabic = ordered.count { it.text.any { ch -> isArabic(ch) } } > ordered.size / 3
             val text = joinLine(ordered, arabic)
             if (text.isBlank()) continue
@@ -74,23 +84,41 @@ object PdfText {
         ch.code in 0x0600..0x06FF || ch.code in 0xFB50..0xFEFC || ch.code in 0x0750..0x077F
 
     /**
-     * One line as it should read. The page draws a line as several runs — a word, a mark, a
-     * number — and each run is kept whole: a run whose glyphs move leftwards was written from the
-     * right, so it is already in reading order; one that moves rightwards is turned round. The
-     * runs themselves are then taken from the right for a line of Arabic, from the left otherwise.
+     * One line as it should read. The page draws Arabic from the left in visual order — the last
+     * letter of a sentence is the first glyph on the page — so the line is taken from the right.
+     * A run of digits is the exception: it was written left to right and is left as it was, since
+     * ١٥ is ١٥ and not ٥١. A mark sits on the letter it belongs to and never starts a word.
      */
-    private fun orderRuns(line: List<Glyph>): List<Glyph> {
+    private fun readingOrder(line: List<Glyph>): List<Glyph> {
+        val visual = line.sortedBy { it.x0 }
+        val arabic = visual.count { it.text.any { ch -> isArabic(ch) } } > visual.size / 3
+        if (!arabic) return visual
+        // This file's own way of writing a line: the pieces are drawn one after another from the
+        // right end, and the glyphs inside each piece move rightwards. So the pieces are taken in
+        // the reverse of the order they were drawn, and the glyphs inside each piece are turned.
+        // A run of digits is the exception: ١٥ is ١٥ and not ٥١.
         val runs = LinkedHashMap<Int, MutableList<Glyph>>()
-        for (glyph in line) runs.getOrPut(glyph.run) { ArrayList() }.add(glyph)
-        val arabic = line.count { it.text.any { ch -> isArabic(ch) } } > line.size / 3
-        val ordered = runs.values.sortedBy { run -> if (arabic) -run.first().run.toFloat() else run.minOf { it.x0 } }
+        for (glyph in visual) runs.getOrPut(glyph.run) { ArrayList() }.add(glyph)
+        val ordered = runs.values.sortedByDescending { run -> run.first().run }
         val out = ArrayList<Glyph>(line.size)
         for (run in ordered) {
-            val leftwards = run.size > 1 && run.last().x0 < run.first().x0
-            if (leftwards) out.addAll(run) else out.addAll(run.reversed())
+            if (run.all { isDigits(it) }) {
+                out.addAll(run)
+            } else {
+                out.addAll(run.reversed())
+            }
         }
         return out
     }
+
+    private fun isDigits(glyph: Glyph): Boolean =
+        glyph.text.isNotEmpty() && glyph.text.all { it.isDigit() }
+
+    private fun isMark(glyph: Glyph): Boolean =
+        glyph.text.isNotEmpty() && glyph.text.all { it.code in 0x064B..0x0655 || it.code == 0x0670 }
+
+    private fun attaches(glyph: Glyph): Boolean =
+        glyph.text.isNotEmpty() && glyph.text.all { it in PUNCTUATION }
 
     /**
      * A line drawn in visual order, put back into reading order: the glyphs are taken from the
@@ -145,7 +173,9 @@ object PdfText {
             } else {
                 glyph.x0 - run.last().x1
             }
-            if (run != null && gap > glyph.size * 0.35f) flush()
+            val split = run != null && gap > glyph.size * 0.28f &&
+                !isMark(glyph) && !attaches(glyph) && !attaches(run.last())
+            if (split) flush()
             if (current == null) current = ArrayList()
             current!!.add(glyph)
         }
@@ -160,7 +190,10 @@ object PdfText {
             val last = previous
             if (last != null) {
                 val gap = if (rtl) last.x0 - glyph.x1 else glyph.x0 - last.x1
-                if (gap > glyph.size * 0.35f) builder.append(' ')
+                val bound = glyph.size * 0.28f
+                if (gap > bound && !isMark(glyph) && !attaches(glyph) && !attaches(last)) {
+                    builder.append(' ')
+                }
             }
             builder.append(glyph.text)
             previous = glyph
@@ -661,6 +694,7 @@ object PdfText {
 
     private class Operator(val name: String)
 
+    private const val PUNCTUATION = "،؛؟!.,:»«\"()[]"
     private val ENTRY = Regex("/([A-Za-z0-9_.+-]+)\\s+(\\d+)\\s+\\d+\\s+R")
     private val REF = Regex("(\\d+)\\s+\\d+\\s+R")
     private val INT = Regex("(\\d+)")
