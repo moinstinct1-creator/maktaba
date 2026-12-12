@@ -414,6 +414,8 @@ fun PdfReaderScreen(
     // His lock, as he described it: it holds the sideways place the page is in, nothing else.
     var lockX by remember { mutableStateOf(false) }
     var heldX by remember { mutableStateOf(0f) }
+    /** True while two fingers are on the page: the column must not read that as a scroll. */
+    var pinchingNow by remember { mutableStateOf(false) }
 
     var viewWidth by remember { mutableStateOf(0) }
     var viewHeight by remember { mutableStateOf(0) }
@@ -1343,6 +1345,7 @@ fun PdfReaderScreen(
                     var pinching = false
                     var travelled = Offset.Zero
                     var taken = false
+                    try {
                     while (true) {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
@@ -1350,6 +1353,9 @@ fun PdfReaderScreen(
                         if (event.changes.any { it.isConsumed }) taken = true
                         if (pressed.size >= 2) {
                             pinching = true
+                            // Two fingers belong to the zoom: the column stops following them, so a
+                            // pinch cannot arrive as a fling that carries the page somewhere else.
+                            pinchingNow = true
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
                             if (zoomChange != 1f || panChange != Offset.Zero) {
@@ -1489,6 +1495,9 @@ fun PdfReaderScreen(
                             finishStroke()
                         }
                     }
+                    } finally {
+                        pinchingNow = false
+                    }
                     if (!pinching && !taken) {
                         val slop = viewConfiguration.touchSlop
                         val sideways =
@@ -1536,7 +1545,7 @@ fun PdfReaderScreen(
                     modifier = Modifier.fillMaxSize(),
                     // While he is picking words out of a page the column holds still: the finger
                     // belongs to the selection then, not to the scroll.
-                    userScrollEnabled = pick == null,
+                    userScrollEnabled = pick == null && !pinchingNow,
                     contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
                 ) {
                     items(count = pages) { index ->
