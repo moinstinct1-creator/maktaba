@@ -7,6 +7,8 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -88,7 +90,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
-import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
@@ -182,6 +184,8 @@ private fun PickedBars(
     onMeaning: () -> Unit,
     onDelete: () -> Unit,
     onClose: () -> Unit,
+    colours: List<Int> = emptyList(),
+    onColour: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (open) {
@@ -191,11 +195,24 @@ private fun PickedBars(
             shape = RoundedCornerShape(14.dp),
             modifier = modifier,
         ) {
-            Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
-                TextButton(onClick = onDelete) {
-                    Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+            Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Its colour can be changed without making it again.
+                    colours.forEach { value ->
+                        Box(
+                            Modifier
+                                .padding(end = 6.dp)
+                                .size(24.dp)
+                                .background(Color(value), CircleShape)
+                                .border(1.dp, Soft, CircleShape)
+                                .clickable { onColour(value) },
+                        )
+                    }
+                    TextButton(onClick = onDelete) {
+                        Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = onClose) { Text("إلغاء") }
                 }
-                TextButton(onClick = onClose) { Text("إلغاء") }
             }
         }
     } else if (picked.isNotBlank()) {
@@ -256,7 +273,12 @@ private fun columnPixels(zoom: Float, focused: Boolean): Int =
     }
 
 /** What the sharp slice under his eye may cost: it is a screenful, not a sheet, so it can be rich. */
-private const val CLOSE_UP_PIXELS = 6_000_000
+/**
+ * What a page brought closer may cost: the page is drawn again, whole, at the size he is looking
+ * at, and this is the memory that size may take. It is larger than the resting budget because a
+ * magnified page read from a small picture is the blur he complained of.
+ */
+private const val CLOSE_UP_PIXELS = 10_000_000
 
 /**
  * A picture of part of a page: the bitmap, and the slice of the page it stands for as fractions
@@ -349,6 +371,8 @@ fun PdfReaderScreen(
     var panelOpen by remember { mutableStateOf(true) }
     // The colours he is offered: the sets he turned on, then the ones he made himself.
     val offeredColours = remember(prefs.inkSets) { inkColoursFor(prefs.inkSets) }
+    // The colours a note may take are the note colours he keeps in a book, not the pen's.
+    val noteColours = remember(prefs.noteSets) { inkColoursFor(prefs.noteSets) }
     // The eyedropper, waiting for him to touch the page.
     var dropping by remember { mutableStateOf(false) }
     var openText by remember { mutableStateOf<Long?>(null) }
@@ -397,7 +421,7 @@ fun PdfReaderScreen(
     var renderZoom by remember { mutableStateOf(1f) }
     LaunchedEffect(zoom) {
         if (kotlin.math.abs(zoom - renderZoom) < 0.02f) return@LaunchedEffect
-        delay(150)
+        delay(250)
         renderZoom = zoom
     }
     // The same for the place he has moved to: the sharp slice is drawn again once his finger
@@ -405,7 +429,7 @@ fun PdfReaderScreen(
     var renderPan by remember { mutableStateOf(Offset.Zero) }
     LaunchedEffect(pan) {
         if (pan == renderPan) return@LaunchedEffect
-        delay(120)
+        delay(200)
         renderPan = pan
     }
     // Where the bars are on the screen. A touch that starts on one of them belongs to it: the
@@ -666,6 +690,11 @@ fun PdfReaderScreen(
     var meaningAsk by remember { mutableStateOf<String?>(null) }
     var meaningOpen by remember { mutableStateOf(false) }
     var meaningTyped by remember { mutableStateOf("") }
+    var noteColour by remember { mutableStateOf(HIGHLIGHT_COLOUR) }
+    /** «فحص النصّاص»: the reading path run on demand, with its numbers on the screen. */
+    var testOpen by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var testReport by remember { mutableStateOf("") }
 
     LaunchedEffect(loaded.id) {
         marks = withContext(Dispatchers.IO) { PdfMarks.all(context, loaded.id) }
@@ -736,6 +765,56 @@ fun PdfReaderScreen(
     fun markRange(id: String): Pair<Int, Int>? {
         val mark = marks.firstOrNull { it.id == id } ?: return null
         return rangeOfBoxes(wordsOf(mark.page).orEmpty(), mark.boxes)
+    }
+
+    /** «فحص النصّاص»: the reading path run once on the page in front of him, and its numbers. */
+    fun runReadingTest() {
+        if (testing) return
+        testing = true
+        val index = page
+        scope.launch {
+            val lines = ArrayList<String>()
+            lines += "الوضع: " + (if (scrolling) "تمرير" else "صفحات") + " — الصفحة ${index + 1} من $pages"
+            val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
+            lines += "اللغة المطلوبة: " + language.ifBlank { "لا نموذج على الجهاز" }
+            val picture = withContext(Dispatchers.IO) {
+                draw(index, OCR_WIDTH, 1f, OCR_CAP, null, screen = true)
+            }
+            if (picture == null) {
+                lines += "التصيير: فشل" + (renderError?.let { " — $it" } ?: "")
+            } else {
+                lines += "التصيير: نجح — ${picture.bitmap.width}×${picture.bitmap.height}"
+                val outcome = TextReader.read(context, picture.bitmap, language)
+                when (outcome) {
+                    is TextReader.Outcome.Read -> {
+                        lines += "الحبر في الصورة: ${outcome.diagnosis.dark} من ${outcome.diagnosis.samples} عيّنة"
+                        lines += "المحرك: ${outcome.words.size} كلمة في ${outcome.millis} م.ث (${outcome.pass})"
+                        withContext(Dispatchers.IO) {
+                            OcrText.save(context, loaded.id, index, outcome.words)
+                        }
+                        val kept = withContext(Dispatchers.IO) {
+                            OcrText.words(context, loaded.id, index)?.size ?: 0
+                        }
+                        lines += "المحفوظ للصفحة: $kept كلمة"
+                        words = words + (index to outcome.words)
+                    }
+                    is TextReader.Outcome.Empty -> {
+                        lines += "الحبر في الصورة: ${outcome.diagnosis.dark} من ${outcome.diagnosis.samples} عيّنة"
+                        lines += if (outcome.diagnosis.dark == 0) {
+                            "المحرك: صفر كلمة — والصورة فاضية، فالعيب في التصيير لا في المحرك"
+                        } else {
+                            "المحرك: صفر كلمة — والصورة فيها حبر"
+                        }
+                    }
+                    is TextReader.Outcome.NoModel -> lines += "لا نموذج مثبَّت"
+                    is TextReader.Outcome.NotLoaded -> lines += "النموذج لم يُحمَّل من ${outcome.path}"
+                    is TextReader.Outcome.Failed -> lines += "خطأ من المحرك: ${outcome.reason}"
+                }
+            }
+            OcrLog.append(context, "فحص: " + lines.joinToString(" | "))
+            testReport = lines.joinToString("\n")
+            testing = false
+        }
     }
 
     /** A mark from the passage he has picked out: a highlight, or a note with its words. */
@@ -821,9 +900,12 @@ fun PdfReaderScreen(
     // Brought closer, the page is drawn again whole, at the new size, inside the memory one page
     // may cost — never a piece of it. What the screen does not show is clipped by the viewport as
     // he moves about, which is a matter of what is in sight, not of what was drawn.
+    // The page is drawn again at the size he is looking at, in quarter steps: a pinch that moves a
+    // tenth does not cost a new picture, and the one on the screen is kept until a real change.
+    val sharpStep = (renderZoom * 4f).roundToInt()
     val closeUp = if (renderZoom > 1.02f) {
-        pictureFor(listOf(page, viewWidth, renderZoom)) {
-            draw(page, viewWidth, renderZoom, MAX_PAGE_PIXELS, null)
+        pictureFor(listOf(page, viewWidth, sharpStep)) {
+            draw(page, viewWidth, sharpStep / 4f, CLOSE_UP_PIXELS, null)
         }
     } else {
         null
@@ -1474,6 +1556,9 @@ fun PdfReaderScreen(
                                 openMark = null
                                 pick = null
                             },
+                            onEdgeScroll = { delta ->
+                                scope.launch { listState.scrollBy(delta) }
+                            },
                             draw = {
                                 draw(
                                     index,
@@ -1502,10 +1587,11 @@ fun PdfReaderScreen(
                 PickedBars(
                     picked = pickedScroll,
                     open = openMark != null,
-                    onHighlight = { saveMark("", HIGHLIGHT_COLOUR) },
+                    onHighlight = { saveMark("", noteColours.firstOrNull() ?: HIGHLIGHT_COLOUR) },
                     onNote = {
                         noteDraft = ""
                         noteQuote = pickedScroll
+                        noteColour = noteColours.firstOrNull() ?: HIGHLIGHT_COLOUR
                         noteOpen = true
                     },
                     onMeaning = {
@@ -1525,6 +1611,19 @@ fun PdfReaderScreen(
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     PdfMarks.remove(context, loaded.id, id)
+                                }
+                            }
+                        }
+                    },
+                    colours = noteColours,
+                    onColour = { colour ->
+                        val id = openMark
+                        if (id != null) {
+                            val changed = marks.firstOrNull { it.id == id }?.copy(colour = colour)
+                            if (changed != null) {
+                                marks = marks.map { if (it.id == id) changed else it }
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, changed) }
                                 }
                             }
                         }
@@ -1743,10 +1842,11 @@ fun PdfReaderScreen(
                 PickedBars(
                     picked = picked,
                     open = openMark != null,
-                    onHighlight = { saveMark("", HIGHLIGHT_COLOUR) },
+                    onHighlight = { saveMark("", noteColours.firstOrNull() ?: HIGHLIGHT_COLOUR) },
                     onNote = {
                         noteDraft = ""
                         noteQuote = picked
+                        noteColour = noteColours.firstOrNull() ?: HIGHLIGHT_COLOUR
                         noteOpen = true
                     },
                     onMeaning = {
@@ -1766,6 +1866,19 @@ fun PdfReaderScreen(
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     PdfMarks.remove(context, loaded.id, id)
+                                }
+                            }
+                        }
+                    },
+                    colours = noteColours,
+                    onColour = { colour ->
+                        val id = openMark
+                        if (id != null) {
+                            val changed = marks.firstOrNull { it.id == id }?.copy(colour = colour)
+                            if (changed != null) {
+                                marks = marks.map { if (it.id == id) changed else it }
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { PdfMarks.add(context, loaded.id, changed) }
                                 }
                             }
                         }
@@ -1796,11 +1909,33 @@ fun PdfReaderScreen(
                                     minLines = 3,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
+                                Spacer(Modifier.height(8.dp))
+                                Text("لون الملاحظة", fontSize = 12.sp, color = Soft)
+                                Spacer(Modifier.height(4.dp))
+                                Row(
+                                    Modifier.horizontalScroll(rememberScrollState()),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    noteColours.forEach { value ->
+                                        Box(
+                                            Modifier
+                                                .padding(end = 8.dp)
+                                                .size(28.dp)
+                                                .background(Color(value), CircleShape)
+                                                .border(
+                                                    if (value == noteColour) 2.dp else 1.dp,
+                                                    if (value == noteColour) Charcoal else Soft,
+                                                    CircleShape,
+                                                )
+                                                .clickable { noteColour = value },
+                                        )
+                                    }
+                                }
                             }
                         },
                         confirmButton = {
                             TextButton(onClick = {
-                                saveMark(noteDraft.trim(), NOTE_COLOUR)
+                                saveMark(noteDraft.trim(), noteColour)
                                 noteOpen = false
                             }) {
                                 Text("حفظ")
@@ -1877,6 +2012,29 @@ fun PdfReaderScreen(
                         },
                     )
                 }
+        if (testOpen) {
+            AlertDialog(
+                onDismissRequest = { testOpen = false },
+                title = { Text("فحص النصّاص", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(
+                        Modifier
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            if (testing) "يُفحص…" else testReport,
+                            fontSize = 13.sp,
+                            color = Charcoal,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { testOpen = false }) { Text("رجوع") }
+                },
+            )
+        }
+
         if (barsVisible || editing) {
             ReaderTopBar(
                 title = loaded.title,
@@ -1895,6 +2053,14 @@ fun PdfReaderScreen(
                         ),
                     ),
                 actions = {
+                    // «فحص»: the reading path, run on demand, with what it found on the screen.
+                    TextButton(onClick = {
+                        testReport = ""
+                        runReadingTest()
+                        testOpen = true
+                    }) {
+                        Text("فحص", fontSize = 12.sp, color = Charcoal)
+                    }
                     if (scrolling && zoom < 1f) {
                         // Narrower than the screen there is nothing to move sideways: the control is
                         // there, quiet, rather than pretending to hold something.
@@ -2350,6 +2516,7 @@ private fun ScrolledPage(
     onPick: (Pair<Int, Int>?) -> Unit,
     onTapMark: (String) -> Unit,
     onClear: () -> Unit,
+    onEdgeScroll: (Float) -> Unit,
     draw: suspend () -> Bitmap?,
 ) {
     // The picture of this page stays on the screen while the next one is drawn. It used to be
@@ -2412,6 +2579,7 @@ private fun ScrolledPage(
                     onPick = onPick,
                     onTapMark = onTapMark,
                     onClear = onClear,
+                    onEdgeScroll = onEdgeScroll,
                 )
                 marks.layers.forEach { layer ->
                     if (layer.visible) {

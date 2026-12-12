@@ -12,7 +12,8 @@ package app.maktaba.reader.pdf
 object PdfPlacement {
 
     /** How far a page may be brought closer. */
-    const val MAX_ZOOM = 6f
+    /** How far he may bring the page closer: ten times, which fills the screen with a line or two. */
+    const val MAX_ZOOM = 10f
 
     /** At or below this a page counts as being at its own size. */
     const val OWN_SIZE = 1.01f

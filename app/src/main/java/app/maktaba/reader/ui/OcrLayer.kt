@@ -48,6 +48,7 @@ fun OcrOverlay(
     onPick: (Pair<Int, Int>?) -> Unit,
     onTapMark: (String) -> Unit = {},
     onClear: () -> Unit = {},
+    onEdgeScroll: (Float) -> Unit = {},
 ) {
     if (words == null && marks.isEmpty()) return
     var anchor by remember { mutableStateOf<Int?>(null) }
@@ -98,10 +99,11 @@ fun OcrOverlay(
                     last.right * page.width,
                     ((last.top + last.bottom) / 2f) * page.height,
                 )
-                drawCircle(HANDLE_RING, knob, start)
-                drawCircle(HANDLE, knob * 0.55f, start)
-                drawCircle(HANDLE_RING, knob, end)
-                drawCircle(HANDLE, knob * 0.55f, end)
+                // A reader's handle: a teardrop, its stem on the line it holds, a white ring round
+                // it so it reads on any paper, and a size that stays the same on the screen however
+                // far the page is brought closer.
+                drawHandle(start, wordTop = start.y - knob * 1.6f, knob = knob)
+                drawHandle(end, wordTop = end.y - knob * 1.6f, knob = knob)
             }
         }
 
@@ -128,6 +130,11 @@ fun OcrOverlay(
                             down.consume()
                             val side = if (onFirst) -1 else 1
                             drag(down.id) { change ->
+                                // A finger held at the edge of the screen keeps the page moving, so a
+                                // passage that runs past the screen can still be taken in one pull.
+                                val edge = viewHeight * 0.12f
+                                if (change.position.y < edge) onEdgeScroll(-24f)
+                                if (change.position.y > viewHeight - edge) onEdgeScroll(24f)
                                 val point = toPage(
                                     change.position, viewWidth, viewHeight, fitted, zoom, pan,
                                 ) ?: return@drag
@@ -156,6 +163,9 @@ fun OcrOverlay(
                                 if (index != null) onPick(index to index)
                             },
                             onDrag = { change, _ ->
+                                val edge = viewHeight * 0.12f
+                                if (change.position.y < edge) onEdgeScroll(-24f)
+                                if (change.position.y > viewHeight - edge) onEdgeScroll(24f)
                                 val point = toPage(
                                     change.position, viewWidth, viewHeight, fitted, zoom, pan,
                                 ) ?: return@detectDragGesturesAfterLongPress
@@ -187,6 +197,23 @@ fun OcrOverlay(
             )
         }
     }
+}
+
+/** A handle as a reader draws it: a stem on the line, and a round drop a finger can see. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHandle(
+    at: Offset,
+    wordTop: Float,
+    knob: Float,
+) {
+    drawLine(
+        color = HANDLE,
+        start = Offset(at.x, wordTop + knob * 0.4f),
+        end = at,
+        strokeWidth = knob * 0.42f,
+        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+    )
+    drawCircle(HANDLE_RING, knob, at)
+    drawCircle(HANDLE, knob * 0.66f, at)
 }
 
 /** Where the page sits on the screen, in pixels: the same arithmetic the pen writes with. */
@@ -309,11 +336,11 @@ fun rangeOfBoxes(words: List<OcrText.Word>, boxes: List<FloatArray>): Pair<Int, 
 }
 
 private val SELECTION = Color(0x553F6E9B)
-private val HANDLE = Color(0xFF3F6E9B)
+private val HANDLE = Color(0xFF128C8C)
 private val HANDLE_RING = Color(0xFFFFFFFF)
 
 /** How near a finger must come to a handle to take hold of it, in dp. */
-private const val HANDLE_REACH_DP = 26f
+private const val HANDLE_REACH_DP = 24f
 
 /** The size of a handle on the page, in dp. */
-private const val KNOB_DP = 11f
+private const val KNOB_DP = 13f

@@ -113,7 +113,10 @@ fun PageSurface(
                 with(density) { state.fittedX.toDp() },
                 with(density) { state.fittedY.toDp() },
             )
-            .shadow(3.dp, RoundedCornerShape(1.dp))
+            // The shadow is drawn, not clipped: clipping here would cut the page at the size it
+            // rests at, so a page brought closer would lose its edges. The viewport is the only
+            // thing that may cut, and only what is off the screen.
+            .shadow(3.dp, RoundedCornerShape(1.dp), clip = false)
             .border(0.5.dp, state.edge, RoundedCornerShape(1.dp))
             .graphicsLayer(
                 scaleX = state.zoom,
