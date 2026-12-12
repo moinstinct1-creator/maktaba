@@ -217,24 +217,6 @@ private fun PickedBars(
     }
 }
 
-/** A page in «تمرير» is read in four strips, each overlapping its neighbour by a twentieth. */
-private const val BAND_COUNT = 4
-
-/** Where one strip of the page begins and ends, as fractions of it. */
-private fun bandSpan(band: Int): Pair<Float, Float> {
-    val step = 1f / BAND_COUNT
-    val from = (band * step - step * 0.2f).coerceIn(0f, 1f)
-    val to = ((band + 1) * step + step * 0.2f).coerceIn(0f, 1f)
-    return from to to
-}
-
-/** The strips a piece of the page falls in. */
-private fun bandsFor(from: Float, to: Float): List<Int> =
-    (0 until BAND_COUNT).filter { band ->
-        val (start, end) = bandSpan(band)
-        start < to && from < end
-    }
-
 /** The boxes of the words he picked, as fractions of the page, ready to be kept with the mark. */
 private fun pickedBoxes(
     words: List<OcrText.Word>?,
@@ -406,6 +388,9 @@ fun PdfReaderScreen(
 
     var viewWidth by remember { mutableStateOf(0) }
     var viewHeight by remember { mutableStateOf(0) }
+    /** Why the page would not be drawn, as the renderer said it, and when to say so. */
+    var renderError by remember { mutableStateOf<String?>(null) }
+    var showRenderError by remember { mutableStateOf(false) }
     // The zoom the page is drawn at: where the pinch came to rest, not every frame of it. The page
     // is rendered again at the size it fills the screen once his fingers stop, and the picture he
     // already has stays up until the new one arrives, so bringing the page closer never blinks.
@@ -499,6 +484,11 @@ fun PdfReaderScreen(
                         PagePicture(image, crop, pdfPage.width, pdfPage.height)
                     }
                 }
+            }.onFailure { error ->
+                // A page that will not draw is a fact with a reason, not a spinner that never ends.
+                val reason = error.message ?: error.javaClass.simpleName
+                renderError = reason
+                OcrLog.append(context, "تعذّر تصيير الصفحة $index: $reason")
             }.getOrNull()
         }
     }
@@ -676,67 +666,47 @@ fun PdfReaderScreen(
     var meaningAsk by remember { mutableStateOf<String?>(null) }
     var meaningOpen by remember { mutableStateOf(false) }
     var meaningTyped by remember { mutableStateOf("") }
-    /** The strips of the page read in «تمرير», by page. */
-    var bandWords by remember(loaded.id) { mutableStateOf<Map<Int, List<OcrText.Word>>>(emptyMap()) }
 
     LaunchedEffect(loaded.id) {
         marks = withContext(Dispatchers.IO) { PdfMarks.all(context, loaded.id) }
     }
 
-    // «تمرير»: the strip of the page that is on the screen is read, and the strip that comes into
-    // view after it. Each strip is kept on its own, so going back over a page costs nothing, and a
-    // finger still moving is not read: a short rest comes first.
-    LaunchedEffect(scrolling, loaded.id) {
-        if (!scrolling) return@LaunchedEffect
-        if (bandWords.containsKey(page)) return@LaunchedEffect
-        val kept = withContext(Dispatchers.IO) { OcrText.everyWord(context, loaded.id, page) }
-        if (kept.isNotEmpty()) bandWords = bandWords + (page to kept)
-    }
-
-    // «تمرير»: the page that leads the column is read, strip by strip, once the column has come to
-    // rest. Keyed on the page, so every page that comes to lead brings its own reading, and a finger
-    // still moving cancels the wait instead of starting a reading that would be thrown away.
+    // «تمرير»: the page on the screen is read the same way a page is read when it stands alone —
+    // whole, with the same render and the same engine, and kept per page. No strips, no waiting on
+    // the list's layout: the page that leads the column is the page that is read, and the page is
+    // already followed by the column itself (page follows firstVisibleItemIndex).
     LaunchedEffect(scrolling, page, loaded.id) {
         if (!scrolling) return@LaunchedEffect
-        delay(500)
+        if (words.containsKey(page) || reading) return@LaunchedEffect
+        delay(400)
         val index = page
+        val kept = withContext(Dispatchers.IO) { OcrText.words(context, loaded.id, index) }
+        if (!kept.isNullOrEmpty()) {
+            words = words + (index to kept)
+            return@LaunchedEffect
+        }
         val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
         if (language.isEmpty()) return@LaunchedEffect
-        val info = listState.layoutInfo
-        val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return@LaunchedEffect
-        if (item.size <= 0) return@LaunchedEffect
-        val shown = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
-        val from = ((-item.offset).coerceAtLeast(0)).toFloat() / item.size.toFloat()
-        val to = ((shown - item.offset).coerceAtMost(item.size.toFloat())) / item.size.toFloat()
-        if (to <= from) return@LaunchedEffect
-        for (band in bandsFor(from, to)) {
-            val kept = withContext(Dispatchers.IO) { OcrText.bandWords(context, loaded.id, index, band) }
-            if (kept != null) continue
-            val (top, bottom) = bandSpan(band)
-            OcrLog.append(context, "التمرير: قراءة الشريط $band من الصفحة $index")
+        reading = true
+        try {
+            OcrLog.append(context, "التمرير: قراءة الصفحة $index")
             val picture = withContext(Dispatchers.IO) {
-                draw(index, OCR_WIDTH, 1f, OCR_CAP, floatArrayOf(0f, top, 1f, bottom), screen = true)
-            } ?: break
+                draw(index, OCR_WIDTH, 1f, OCR_CAP, null, screen = true)
+            } ?: return@LaunchedEffect
             val outcome = TextReader.read(context, picture.bitmap, language)
             if (outcome is TextReader.Outcome.Read) {
-                // The boxes come as fractions of the strip; they are moved into the page's own.
-                val moved = outcome.words.map { word ->
-                    OcrText.Word(
-                        text = word.text,
-                        left = word.left,
-                        top = top + word.top * (bottom - top),
-                        right = word.right,
-                        bottom = top + word.bottom * (bottom - top),
-                    )
-                }
-                withContext(Dispatchers.IO) { OcrText.saveBand(context, loaded.id, index, band, moved) }
-                bandWords = bandWords + (index to (bandWords[index].orEmpty() + moved))
-                OcrLog.append(context, "التمرير: قُرئ الشريط $band من الصفحة $index — ${moved.size} كلمة")
+                withContext(Dispatchers.IO) { OcrText.save(context, loaded.id, index, outcome.words) }
+                words = words + (index to outcome.words)
+                OcrLog.append(context, "التمرير: قُرئت الصفحة $index — ${outcome.words.size} كلمة")
+            } else if (outcome is TextReader.Outcome.Empty && outcome.diagnosis.dark == 0) {
+                // The picture came back blank: nothing is kept, so the page is read again when he
+                // comes back to it rather than being remembered as unreadable for ever.
+                OcrLog.append(context, "التمرير: التصيير رجع فاضي للصفحة $index")
             } else {
-                OcrLog.append(context, "التمرير: تعذّرت قراءة الشريط $band من الصفحة $index")
+                OcrLog.append(context, "التمرير: تعذّرت قراءة الصفحة $index")
             }
-            // One strip at a rest: the next rest reads the next one.
-            break
+        } finally {
+            reading = false
         }
     }
                 LaunchedEffect(meaningAsk) {
@@ -761,7 +731,7 @@ fun PdfReaderScreen(
 
 
     /** The words of a page, whole if it was read whole, strip by strip if it was read scrolling. */
-    fun wordsOf(index: Int): List<OcrText.Word>? = words[index] ?: bandWords[index]
+    fun wordsOf(index: Int): List<OcrText.Word>? = words[index]
 
     fun markRange(id: String): Pair<Int, Int>? {
         val mark = marks.firstOrNull { it.id == id } ?: return null
@@ -804,6 +774,17 @@ fun PdfReaderScreen(
         pictureFor(listOf(page, viewWidth)) { draw(page, viewWidth, 1f, MAX_PAGE_PIXELS, null) }
     } else {
         null
+    }
+    // A page that has not arrived after four seconds is not on its way: it says why, in the
+    // renderer's own words, and the reason is in the log too.
+    LaunchedEffect(page, viewWidth, scrolling) {
+        if (scrolling || viewWidth == 0) return@LaunchedEffect
+        showRenderError = false
+        delay(4000)
+        if (sheet == null) showRenderError = true
+    }
+    LaunchedEffect(sheet) {
+        if (sheet != null) showRenderError = false
     }
     var pageAspect by remember(loaded.id) { mutableStateOf(0f) }
     LaunchedEffect(sheet) {
@@ -1587,6 +1568,13 @@ fun PdfReaderScreen(
                         onBox = { id, wide, high ->
                             changeText(id) { it.copy(wide = wide, high = high) }
                         },
+                    )
+                } else if (showRenderError) {
+                    Text(
+                        "تعذّر عرض الصفحة" + (renderError?.let { ": $it" } ?: ""),
+                        color = Charcoal,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(24.dp),
                     )
                 } else {
                     Text("يُصوَّر…", color = Soft, fontSize = 13.sp)

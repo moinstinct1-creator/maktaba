@@ -31,7 +31,10 @@ object OcrText {
     fun words(context: Context, bookId: String, page: Int): List<Word>? {
         val file = file(context, bookId, page)
         if (!file.isFile) return null
-        return read(file)
+        // A file with no words in it is a page that was never really read: it is treated as absent,
+        // so an older build's empty record can never stand in the way of reading it again.
+        val held = read(file)
+        return if (held.isNullOrEmpty()) null else held
     }
 
     fun save(context: Context, bookId: String, page: Int, words: List<Word>) {
