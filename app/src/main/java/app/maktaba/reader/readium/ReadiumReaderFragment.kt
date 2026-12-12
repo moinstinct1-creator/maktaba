@@ -131,7 +131,6 @@ class ReadiumReaderFragment : Fragment() {
         // The navigator is the only thing that knows what is selected in the book's own text, and
         // it has no change callback, so it is asked while the page is on screen. The answer is kept
         // only when it differs, which costs the screen nothing while nothing is selected.
-        val prefs = app.maktaba.reader.ui.ReaderPrefs(requireContext())
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {

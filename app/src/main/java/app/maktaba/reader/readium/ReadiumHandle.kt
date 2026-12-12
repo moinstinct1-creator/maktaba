@@ -152,8 +152,8 @@ class ReadiumHandle {
         }
         emptySince = 0L
         val before = selection
-        val sameText = found.locator.text.highlight == before?.locator.text.highlight
-        val samePlace = found.locator.href?.toString() == before?.locator.href?.toString()
+        val sameText = found.locator?.text?.highlight == before?.locator?.text?.highlight
+        val samePlace = found.locator?.href?.toString() == before?.locator?.href?.toString()
         if (sameText && samePlace) return
         selection = found
     }
