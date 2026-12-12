@@ -130,8 +130,17 @@ private const val COLUMN_PAGE_PIXELS = 3_000_000
  * budget now grows with the zoom, up to a ceiling the phone can carry, so the page is drawn at the
  * pixels the display shows for as far as the memory allows.
  */
-private fun columnPixels(zoom: Float): Int =
-    (COLUMN_PAGE_PIXELS * zoom * zoom).toInt().coerceIn(COLUMN_PAGE_PIXELS, 10_000_000)
+private fun columnPixels(zoom: Float, focused: Boolean): Int =
+    if (focused) {
+        // The page his eye is on is drawn at the pixels the zoom asks for, up to a ceiling the
+        // phone carries: 14 million is 56 MB for that one page, and it is exact to about 3.2×.
+        (COLUMN_PAGE_PIXELS * zoom * zoom).toInt().coerceIn(COLUMN_PAGE_PIXELS, 14_000_000)
+    } else {
+        // The pages above and below it are slivers at the edge of the screen: they stay at the
+        // resting budget, so a pinch re-renders one page rather than every page in view, and the
+        // pictures the screen carries each frame stay small.
+        COLUMN_PAGE_PIXELS
+    }
 
 /** What the sharp slice under his eye may cost: it is a screenful, not a sheet, so it can be rich. */
 private const val CLOSE_UP_PIXELS = 6_000_000
@@ -1166,7 +1175,13 @@ fun PdfReaderScreen(
                             edge = sheetEdge,
                             sharp = renderZoom,
                             draw = {
-                                draw(index, viewWidth, renderZoom, columnPixels(renderZoom), null)?.bitmap
+                                draw(
+                                    index,
+                                    viewWidth,
+                                    renderZoom,
+                                    columnPixels(renderZoom, index == listState.firstVisibleItemIndex),
+                                    null,
+                                )?.bitmap
                             },
                         )
                     }
