@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
@@ -1516,25 +1517,27 @@ fun PdfReaderScreen(
             // The whole document in one column: it moves as one long page, and a page is drawn only
             // when it comes into view. Brought closer, the column keeps its scrolling and the finger
             // moves it sideways; the top of the page stays where the eye left it.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer(
-                        scaleX = zoom,
-                        scaleY = zoom,
-                        translationX = pan.x,
-                        transformOrigin = TransformOrigin(0.5f, 0f),
-                    ),
-            ) {
+            // Brought closer, the column is laid out wider and moved sideways inside a horizontal
+            // scroll: the pages keep their full width, nothing is cut at their edges, and the finger
+            // carries them left and right the way it carries them up and down.
+            val sideways = rememberScrollState()
+            val columnWidth = with(LocalDensity.current) {
+                (viewWidth * zoom).toDp()
+            }
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().horizontalScroll(sideways, enabled = pick == null)) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .width(columnWidth)
+                        .fillMaxHeight(),
+                    userScrollEnabled = pick == null,
                     contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
                 ) {
                     items(count = pages) { index ->
                         ScrolledPage(
                             index = index,
-                            width = viewWidth,
+                            width = (viewWidth * zoom).toInt(),
                             paper = ground,
                             filter = filter,
                             marks = Marks(layersOf(index)),
@@ -1570,6 +1573,7 @@ fun PdfReaderScreen(
                             },
                         )
                     }
+                }
                 }
                 // The same words, the same bars: what he picks out in the column is marked the way
                 // it is marked on a single page.
