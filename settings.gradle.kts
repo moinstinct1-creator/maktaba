@@ -19,6 +19,9 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Tesseract4Android is published on JitPack, not on Maven Central: the coordinates from the
+        // README resolve to 404 there and to a 12.24 MiB AAR here.
+        maven { url = uri("https://jitpack.io") }
     }
 }
 rootProject.name = "Maktaba"

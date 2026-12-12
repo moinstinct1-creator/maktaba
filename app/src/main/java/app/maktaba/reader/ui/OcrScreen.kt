@@ -1,0 +1,179 @@
+package app.maktaba.reader.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.maktaba.reader.data.OcrModels
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+/**
+ * «النصّاص»: the recognition models, in the same shape as «القواميس» — each language its own file,
+ * its size shown before anything is tapped, install-from-file beside it, and a delete.
+ */
+@Composable
+fun OcrScreen(onMenu: () -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tick by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf(0f) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Cream)
+            .safeDrawingPadding(),
+    ) {
+        TopBar(onMenu = onMenu, title = "النصّاص", onBack = onBack)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp),
+        ) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "نموذج لكل لغة، يُنزَّل مرة واحدة ثم يقرأ الصفحات من الهاتف بلا شبكة.",
+                fontSize = 12.sp,
+                color = Soft,
+            )
+            Spacer(Modifier.height(10.dp))
+
+            OcrModels.MODELS.forEach { model ->
+                val installed = remember(tick, model.id) { OcrModels.installed(context, model.id) }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Panel, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Text(model.name, fontSize = 16.sp, color = Charcoal, fontWeight = FontWeight.Medium)
+                    Text(size(model.bytes), fontSize = 12.sp, color = Soft)
+                    Spacer(Modifier.height(6.dp))
+                    if (busy == model.id) {
+                        Text("يُنزَّل… ${(progress * 100).toInt()}٪", fontSize = 13.sp, color = Accent)
+                    } else if (installed) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "مثبَّت على الهاتف",
+                                fontSize = 13.sp,
+                                color = Charcoal,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                "حذف",
+                                fontSize = 14.sp,
+                                color = Accent,
+                                modifier = Modifier
+                                    .clickable {
+                                        OcrModels.remove(context, model.id)
+                                        tick++
+                                        message = "حُذف النموذج."
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    } else {
+                        Text(
+                            "نزّل (${size(model.bytes)})",
+                            fontSize = 14.sp,
+                            color = Accent,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clickable {
+                                    busy = model.id
+                                    progress = 0f
+                                    scope.launch {
+                                        val outcome = withContext(Dispatchers.IO) {
+                                            OcrModels.download(context, model) { progress = it }
+                                        }
+                                        busy = null
+                                        tick++
+                                        message = outcome.fold(
+                                            onSuccess = { "نُزّل النموذج." },
+                                            onFailure = { "تعذّر التنزيل: ${it.message ?: "سبب غير معروف"}" },
+                                        )
+                                    }
+                                }
+                                .padding(vertical = 4.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text("Apache-2.0 · tessdata_best", fontSize = 11.sp, color = Soft)
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            OcrModels.MODELS.forEach { model ->
+                val picker = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument(),
+                ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    scope.launch {
+                        val outcome = withContext(Dispatchers.IO) {
+                            OcrModels.installFrom(context, uri, model.id)
+                        }
+                        tick++
+                        message = outcome.fold(
+                            onSuccess = { "ثُبّت نموذج ${model.name}." },
+                            onFailure = { "تعذّر التثبيت: ${it.message ?: "ملف غير معروف"}" },
+                        )
+                    }
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { picker.launch(arrayOf("*/*")) }
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "ثبّت ${model.name} من ملف",
+                        fontSize = 14.sp,
+                        color = Charcoal,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("‹", fontSize = 18.sp, color = Soft)
+                }
+            }
+
+            message?.let {
+                Spacer(Modifier.height(10.dp))
+                Text(it, fontSize = 13.sp, color = Soft)
+            }
+            Spacer(Modifier.height(28.dp))
+        }
+    }
+}
+
+private fun size(bytes: Long): String = String.format(Locale.US, "%.1f م.ب", bytes / 1048576.0)

@@ -15,8 +15,8 @@ android {
         applicationId = "app.maktaba.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 107
-        versionName = "0.3.92 beta"
+        versionCode = 108
+        versionName = "0.3.93 beta"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -80,6 +80,9 @@ configurations.configureEach {
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.04.01"))
+    // «النصّاص»: the recogniser. JitPack, version 4.8.0 as settled; the arm64 native it carries is
+    // about 7.17 MiB, the rest of the AAR's 12.24 MiB is the other architectures we do not ship.
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.8.0")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
