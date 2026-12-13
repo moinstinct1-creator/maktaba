@@ -14,10 +14,12 @@ import java.util.zip.ZipOutputStream
  */
 object EpubToOdt {
 
-    const val KEEPS = "يبقى: النصّ، والعناوين بمستوياتها، والتشديد (عريض ومائل)، والجداول، والصور."
+    const val KEEPS = "يبقى: النصّ، والعناوين بمستوياتها، والتشديد (عريض ومائل)، والجداول، " +
+        "والقوائم بعلامتها، والصور، والحواشي حواشيَ حقيقية أسفل الصفحة."
 
-    const val LOSS = "يضيع: شكل الكتاب كما صمّمه ناشره (الخطوط والألوان والتخطيط)، " +
-        "والقوائم تصير سطورًا بعلامتها، والشعر يصير فقرات، والحواشي تصير نصًّا في موضعها."
+    const val LOSS = "يضيع: الشعر يصير فقرات."
+
+    const val LIMIT = "وما لا تحمله الصيغة: تصميم الكتاب كما نشره ناشره (الخطوط والألوان والتخطيط)."
 
     fun convert(file: File, title: String): Result<ByteArray> = runCatching {
         val entries = LinkedHashMap<String, ByteArray>()
@@ -52,7 +54,25 @@ object EpubToOdt {
             val docBase = path.substringBeforeLast('/', "")
             val root = Markup.parse(html)
             val body = root.find("body") ?: root
-            for (block in body.children) writeBlock(block, docBase, entries, pictures, content)
+            // The notes of the chapter are known before its text is written, so a marker can
+            // become a real note of the document instead of a stray number.
+            val notes = LinkedHashMap<String, String>()
+            for (aside in body.findAll("aside")) {
+                val id = aside.attr("id")
+                val text = aside.plain()
+                if (id.isNotEmpty() && text.isNotEmpty()) notes[id] = text
+            }
+            for (div in body.findAll("div")) {
+                if (div.classes.contains("footnote") || div.classes.contains("note")) {
+                    val id = div.attr("id")
+                    val text = div.plain()
+                    if (id.isNotEmpty() && text.isNotEmpty()) notes[id] = text
+                }
+            }
+            val counter = intArrayOf(0)
+            for (block in body.children) {
+                writeBlock(block, docBase, entries, pictures, content, notes, counter)
+            }
         }
         if (content.isBlank()) error("لا نصّ في هذا الكتاب")
         write(title.ifBlank { "كتاب" }, content.toString(), pictures)
@@ -64,17 +84,19 @@ object EpubToOdt {
         entries: Map<String, ByteArray>,
         pictures: MutableMap<String, ByteArray>,
         out: StringBuilder,
+        notes: Map<String, String>,
+        counter: IntArray,
     ) {
         when {
             node.tag.matches(Regex("h[1-6]")) -> {
                 val level = node.tag.substring(1).toIntOrNull() ?: 1
                 out.append("<text:h text:style-name=\"Heading_20_")
                     .append(level).append("\" text:outline-level=\"").append(level).append("\">")
-                out.append(inline(node, base, entries, pictures))
+                out.append(inline(node, base, entries, pictures, notes, counter))
                 out.append("</text:h>\n")
             }
             node.tag == "p" -> {
-                val text = inline(node, base, entries, pictures)
+                val text = inline(node, base, entries, pictures, notes, counter)
                 if (text.isNotBlank()) out.append("<text:p>").append(text).append("</text:p>\n")
             }
             node.tag == "table" -> {
@@ -83,7 +105,7 @@ object EpubToOdt {
                     out.append("<table:table-row>")
                     for (cell in row.children.filter { it.tag == "td" || it.tag == "th" }) {
                         out.append("<table:table-cell><text:p>")
-                        out.append(inline(cell, base, entries, pictures))
+                        out.append(inline(cell, base, entries, pictures, notes, counter))
                         out.append("</text:p></table:table-cell>")
                     }
                     out.append("</table:table-row>\n")
@@ -94,13 +116,13 @@ object EpubToOdt {
                 var number = 0
                 for (item in node.children.filter { it.tag == "li" }) {
                     number++
-                    val mark = if (node.tag == "ol") "$number. " else "• "
+                    val mark = if (node.tag == "ol") arabicNumber(number) + ". " else "• "
                     out.append("<text:p>").append(mark)
-                        .append(inline(item, base, entries, pictures)).append("</text:p>\n")
+                        .append(inline(item, base, entries, pictures, notes, counter)).append("</text:p>\n")
                 }
             }
             node.tag == "blockquote" -> {
-                out.append("<text:p>").append(inline(node, base, entries, pictures))
+                out.append("<text:p>").append(inline(node, base, entries, pictures, notes, counter))
                     .append("</text:p>\n")
             }
             node.tag == "img" -> {
@@ -112,7 +134,17 @@ object EpubToOdt {
                         .append("</draw:frame></text:p>\n")
                 }
             }
-            else -> node.children.forEach { writeBlock(it, base, entries, pictures, out) }
+            // A note is written where its marker is, not again where it sat at the chapter's end.
+            node.tag == "aside" -> Unit
+            else -> node.children.forEach { writeBlock(it, base, entries, pictures, out, notes, counter) }
+        }
+    }
+
+    /** A number as Arabic writes it. */
+    private fun arabicNumber(number: Int): String {
+        val digits = "٠١٢٣٤٥٦٧٨٩"
+        return buildString {
+            for (c in number.toString()) append(if (c in '0'..'9') digits[c - '0'] else c)
         }
     }
 
@@ -121,6 +153,8 @@ object EpubToOdt {
         base: String,
         entries: Map<String, ByteArray>,
         pictures: MutableMap<String, ByteArray>,
+        notes: Map<String, String>,
+        counter: IntArray,
     ): String {
         val out = StringBuilder()
         fun walk(parent: Markup, bold: Boolean, italic: Boolean) {
@@ -139,6 +173,21 @@ object EpubToOdt {
                             out.append("<text:span text:style-name=\"Italic\">")
                             walk(child, bold, true)
                             out.append("</text:span>")
+                        }
+                    }
+                    "a" -> {
+                        val href = child.attr("href")
+                        val id = href.removePrefix("#")
+                        val note = notes[id]
+                        if (href.startsWith("#") && note != null) {
+                            counter[0]++
+                            out.append("<text:note text:id=\"ftn").append(counter[0])
+                                .append("\" text:note-class=\"footnote\">")
+                                .append("<text:note-citation>").append(counter[0])
+                                .append("</text:note-citation><text:note-body><text:p>")
+                                .append(xmlEscape(note)).append("</text:p></text:note-body></text:note>")
+                        } else {
+                            walk(child, bold, italic)
                         }
                     }
                     "br" -> out.append(" ")

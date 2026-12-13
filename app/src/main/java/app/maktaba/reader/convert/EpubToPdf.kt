@@ -60,12 +60,27 @@ object EpubToPdf {
         val heading: Int,
         /** The notes this paragraph's marker points at, in the order they are marked. */
         val notes: List<String> = emptyList(),
+        /** Where each of [notes] sits in [text], as a character offset. */
+        val marks: List<Int> = emptyList(),
+        /** The list marker this paragraph is an item of, when it is one: "•" or "١.". */
+        val marker: String? = null,
     ) : Block
+
+    /** A table as the book holds it: rows of cells, each cell its own text. */
+    internal class Table(val rows: List<List<String>>) : Block
 
     internal class Pic(val bitmap: Bitmap) : Block
 
     /** A note as the book holds it: its own text, kept to be printed under the page it belongs to. */
     internal class Note(val id: String, val text: String) : Block
+
+    const val KEEPS = "يبقى: النصّ، والعناوين بمستوياتها، والتشديد، والجداول شبكةً بحدود، " +
+        "والقوائم بعلامتها وترقيمها، والصور، والحواشي أسفل الصفحة التي تحمل علامتها."
+
+    const val LOSS = "يضيع: شكل الكتاب كما صمّمه ناشره من الخطوط والألوان والهوامش، " +
+        "فالصفحة تُبنى بالخطّ والحجم والهوامش التي تختارها الآن."
+
+    const val LIMIT = "وما لا تحمله الصيغة: الرسم المتجه يخرج صورةً نقطية، فلا يبقى منه إلا شكله."
 
     fun convert(
         context: Context,
@@ -243,7 +258,12 @@ object EpubToPdf {
                         if (stopped) return@forEach
                         when (block) {
                             is Para -> {
-                                val layout = layoutOf(block, paint, contentW, look, align, justify)
+                                val marked = if (block.marker != null) {
+                                    Para(block.marker + " " + block.text, block.heading)
+                                } else {
+                                    block
+                                }
+                                val layout = layoutOf(marked, paint, contentW, look, align, justify)
                                 val gap = if (block.heading > 0) look.sizePt * 0.8f else look.sizePt * 0.35f
                                 if (layout.lineCount == 0) {
                                     pager.advance(gap)
@@ -277,6 +297,50 @@ object EpubToPdf {
                                 pager.advance(gap)
                             }
                             is Note -> Unit
+                            is Table -> {
+                                val columns = block.rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+                                val cellW = contentW.toFloat() / columns
+                                val pad = look.sizePt * 0.35f
+                                val cellPaint = TextPaint(paint).apply { textSize = look.sizePt * 0.88f }
+                                val grid = Paint().apply {
+                                    style = Paint.Style.STROKE
+                                    strokeWidth = 0.7f
+                                    color = 0x88000000.toInt()
+                                }
+                                for (cells in block.rows) {
+                                    val layouts = (0 until columns).map { column ->
+                                        val text = cells.getOrNull(column).orEmpty()
+                                        StaticLayout.Builder
+                                            .obtain(text, 0, text.length, cellPaint, (cellW - 2 * pad).toInt())
+                                            .setLineSpacing(0f, 1.2f)
+                                            .setIncludePad(false)
+                                            .build()
+                                    }
+                                    val rowH = layouts.maxOfOrNull { it.height.toFloat() } ?: 0f
+                                    val top = pager.placePicture(rowH + 2 * pad)
+                                    goTo(pager.page)
+                                    if (stopped) return@forEach
+                                    canvas.drawRect(
+                                        look.marginPt, top, look.marginPt + contentW, top + rowH + 2 * pad, grid,
+                                    )
+                                    for (column in 1 until columns) {
+                                        val x = look.marginPt + column * cellW
+                                        canvas.drawLine(x, top, x, top + rowH + 2 * pad, grid)
+                                    }
+                                    // The first column of an Arabic table is the rightmost.
+                                    layouts.forEachIndexed { column, cell ->
+                                        canvas.save()
+                                        canvas.translate(
+                                            look.marginPt + contentW - (column + 1) * cellW + pad,
+                                            top + pad,
+                                        )
+                                        cell.draw(canvas)
+                                        canvas.restore()
+                                    }
+                                    pager.advance(look.sizePt * 0.2f)
+                                }
+                                pager.advance(look.sizePt * 0.5f)
+                            }
                             is Pic -> {
                                 val maxH = contentH.toFloat()
                                 var w = contentW.toFloat()
@@ -471,11 +535,45 @@ object EpubToPdf {
         val buffer = StringBuilder()
         var heading = 0
         val referenced = ArrayList<String>()
+        var markStart = -1
+        var markId = ""
 
-        fun flush() {
-            val text = clean(buffer.toString())
+        var table: MutableList<MutableList<String>>? = null
+        var row: MutableList<String>? = null
+        val lists = ArrayList<Int?>()
+
+        var cellOpen = false
+
+        /** The text gathered so far belongs to the cell being read, not to a paragraph. */
+        fun flushCell() {
+            if (!cellOpen) return
+            val cell = clean(buffer.toString())
             buffer.setLength(0)
-            if (text.isNotEmpty()) out += Para(text, heading, referenced.toList())
+            val cells = row ?: ArrayList<String>().also { row = it }
+            cells += cell
+            cellOpen = false
+        }
+
+        fun listMarker(): String {
+            val top = lists.lastOrNull() ?: return "•"
+            return if (top == null) "•" else arabic(top) + "."
+        }
+
+        fun flush(marker: String? = null) {
+            if (table != null) {
+                flushCell()
+                return
+            }
+            val cleaned = clean(buffer.toString())
+            buffer.setLength(0)
+            val text = StringBuilder(cleaned.length)
+            val marks = ArrayList<Int>()
+            for (c in cleaned) {
+                if (c == MARK) marks += text.length else text.append(c)
+            }
+            if (text.isNotEmpty()) {
+                out += Para(text.toString(), heading, referenced.toList(), marks, marker)
+            }
             referenced.clear()
         }
 
@@ -502,20 +600,77 @@ object EpubToPdf {
                     if (bitmap != null) out += Pic(bitmap)
                 }
                 "a" -> {
-                    // A note's marker: its own number stays where it was, and the note it names is
-                    // remembered for the page that carries it.
-                    val href = attr(tag, "href").orEmpty()
-                    val kind = attr(tag, "epub:type").orEmpty() + " " + attr(tag, "class").orEmpty()
-                    val id = href.removePrefix("#")
-                    if (href.startsWith("#") && notes.containsKey(id) &&
-                        (kind.contains("note") || kind.contains("ref"))
-                    ) {
-                        if (closing) {
-                            if (id !in referenced) referenced += id
-                        }
+                    // A note's marker: the book's own number is taken out and a place holder is
+                    // left in its place, because a writer with real footnotes (Word) numbers them
+                    // itself, and a writer without them prints the note under the page. The link
+                    // is recognised on its opening tag, where the address is, and closed where it
+                    // ends: a closing tag carries no address to recognise.
+                    if (!closing) {
+                        val href = attr(tag, "href").orEmpty()
+                        val kind = attr(tag, "epub:type").orEmpty() + " " +
+                            attr(tag, "class").orEmpty()
+                        val id = href.removePrefix("#")
+                        val isNote = href.startsWith("#") && notes.containsKey(id) &&
+                            (kind.contains("note") || kind.contains("ref"))
+                        markStart = if (isNote) buffer.length else -1
+                        markId = if (isNote) id else ""
+                    } else if (markStart >= 0) {
+                        buffer.setLength(markStart)
+                        markStart = -1
+                        buffer.append(MARK)
+                        if (markId.isNotEmpty() && markId !in referenced) referenced += markId
+                        markId = ""
                     }
                 }
-                "br", "p", "div", "li", "tr", "blockquote", "section", "article" -> flush()
+                "ul", "ol" -> {
+                    flush()
+                    if (closing) {
+                        if (lists.isNotEmpty()) lists.removeAt(lists.lastIndex)
+                    } else {
+                        lists += if (name == "ol") 0 else null
+                    }
+                }
+                "li" -> {
+                    if (closing) {
+                        flush(listMarker())
+                    } else {
+                        flush()
+                        val top = lists.lastOrNull()
+                        if (top != null) lists[lists.lastIndex] = top + 1
+                    }
+                }
+                "table" -> {
+                    if (closing) {
+                        flushCell()
+                        row?.let { if (it.isNotEmpty()) table?.add(it) }
+                        row = null
+                        val rows = table
+                        table = null
+                        if (rows != null && rows.isNotEmpty()) out += Table(rows)
+                    } else {
+                        flush()
+                        table = ArrayList()
+                        row = null
+                    }
+                }
+                "tr" -> {
+                    if (closing) {
+                        flushCell()
+                        row?.let { if (it.isNotEmpty()) table?.add(it) }
+                        row = null
+                    } else {
+                        row = ArrayList()
+                    }
+                }
+                "td", "th" -> {
+                    if (closing) {
+                        flushCell()
+                    } else {
+                        buffer.setLength(0)
+                        cellOpen = true
+                    }
+                }
+                "br", "p", "div", "blockquote", "section", "article" -> flush()
                 "h1", "h2", "h3", "h4", "h5", "h6" -> {
                     flush()
                     heading = if (closing) 0 else (name.substring(1).toIntOrNull() ?: 1).coerceIn(1, 6)
@@ -528,6 +683,16 @@ object EpubToPdf {
         for ((id, text) in notes) out += Note(id, text)
         return out
     }
+
+    /** A number as Arabic writes it. */
+    private fun arabic(number: Int): String {
+        val digits = "٠١٢٣٤٥٦٧٨٩"
+        val text = number.toString()
+        return buildString { for (c in text) append(if (c in '0'..'9') digits[c - '0'] else c) }
+    }
+
+    /** Where a note's marker stood in the text, until the cleaning of the text has been done. */
+    private const val MARK = '\uE000'
 
     /** The elements that hold a note: an aside, or a div the book itself marks as a note. */
     private val NOTE_ASIDE = Regex("(?is)<aside\\b([^>]*)>(.*?)</aside>")

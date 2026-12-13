@@ -37,6 +37,14 @@ object DocxToEpub {
     private const val NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private const val NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 
+    const val KEEPS = "يبقى: النصّ، والعناوين، والتشديد، والجداول، والصور، والحواشي."
+
+    const val LOSS = "يضيع: تنسيق المستند (الخطوط والألوان ومقاس الصفحة)، " +
+        "فالقارئ يعيد ترتيب النصّ على شاشته."
+
+    const val LIMIT = "وما لا تحمله الصيغة: مقاس الصفحة وتخطيطها، " +
+        "فالقارئ يعيد ترتيب النصّ على شاشته."
+
     fun convert(
         context: Context,
         file: File,

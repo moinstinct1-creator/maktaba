@@ -17,6 +17,9 @@ object OdtToEpub {
     const val LOSS = "يضيع: مقاس الصفحة وهوامشها، وألوان النصّ وخلفياته، والخطوط المضمّنة، " +
         "وتخطيط الصفحات المتعددة الأعمدة؛ فالقارئ يعيد ترتيب النص على شاشته."
 
+    const val LIMIT = "وما لا تحمله الصيغة: مقاس الصفحة وهوامشها وتخطيط الأعمدة، " +
+        "فالقارئ يعيد ترتيب النصّ على شاشته."
+
     fun convert(bytes: ByteArray, title: String): Result<ByteArray> = runCatching {
         val entries = LinkedHashMap<String, ByteArray>()
         ZipInputStream(bytes.inputStream()).use { zip ->
@@ -66,10 +69,16 @@ object OdtToEpub {
                     chapter.append("<$tag>").append(xmlEscape(node.plain())).append("</$tag>\n")
                 }
                 "text:p" -> {
-                    val inner = inline(node, entries, builder, styles) { name ->
+                    val notes = ArrayList<Pair<String, String>>()
+                    val inner = inline(node, entries, builder, styles, notes) { name ->
                         if (first) first = false
                     }
                     if (inner.isNotBlank()) chapter.append("<p>").append(inner).append("</p>\n")
+                    // A note is printed at the foot of the page its marker is on, as the book has it.
+                    for ((id, text) in notes) {
+                        chapter.append("<aside epub:type=\"footnote\" id=\"").append(id)
+                            .append("\"><p>").append(xmlEscape(text)).append("</p></aside>\n")
+                    }
                 }
                 "text:list" -> {
                     for (item in node.findAll("text:list-item")) {
@@ -105,6 +114,7 @@ object OdtToEpub {
         entries: Map<String, ByteArray>,
         builder: EpubBuilder,
         styles: Map<String, Pair<Boolean, Boolean>>,
+        notes: MutableList<Pair<String, String>> = ArrayList(),
         onImage: (String) -> Unit,
     ): String {
         val out = StringBuilder()
@@ -131,6 +141,20 @@ object OdtToEpub {
                             out.append(close)
                         }
                         if (out.length == before) Unit
+                    }
+                    "text:note" -> {
+                        // An ODT footnote: its body becomes an aside, its citation the marker.
+                        val body = child.findAll("text:note-body").firstOrNull()?.plain().orEmpty()
+                        if (body.isNotBlank()) {
+                            val id = "note" + (notes.size + 1)
+                            val citation = child.findAll("text:note-citation")
+                                .firstOrNull()?.plain().orEmpty()
+                            notes += id to body
+                            out.append("<a href=\"#").append(id)
+                                .append("\" epub:type=\"noteref\"><sup>")
+                                .append(if (citation.isBlank()) (notes.size).toString() else citation)
+                                .append("</sup></a>")
+                        }
                     }
                     "text:line-break" -> out.append(" ")
                     "text:s" -> out.append(" ")

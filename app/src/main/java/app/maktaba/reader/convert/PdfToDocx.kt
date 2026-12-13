@@ -10,9 +10,14 @@ import java.io.File
  */
 object PdfToDocx {
 
-    const val KEEPS = PdfToEpub.KEEPS
+    const val KEEPS = "يبقى: النصّ مرتّبًا في فصول، والعناوين المكتشفة بحجم خطّها، والصور، " +
+        "والحواشي حواشيَ حقيقية في Word."
 
-    const val LOSS = PdfToEpub.LOSS
+    const val LOSS = "يضيع: شكل الصفحة ومقاسها، والحواشي تُدمج في النصّ قبل أن تُكتب، " +
+        "ويُبنى المستند بالخطّ والحجم والهوامش التي تختارها الآن."
+
+    const val LIMIT = "وما لا تحمله الصيغة: الجدول (يُكتب نصًّا)، والرسم المتجه، وصورة JPEG2000، " +
+        "والصفحة المصوّرة بلا طبقة نصّ."
 
     fun convert(
         context: Context,

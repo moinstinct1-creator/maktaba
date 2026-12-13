@@ -16,7 +16,9 @@ object EpubToFb2 {
         "والجداول، والشعر، والحواشي بروابطها، والصور في موضعها، والقوائم."
 
     const val LOSS = "يضيع: تنسيق الكتاب (الألوان والخطوط والهوامش)، فـFB2 يحمل بنية النص لا شكله، " +
-        "والقائمة تبقى سطورًا بعلامتها لأن FB2 لا يعرف عنصر قائمة، والهوامش المعلّقة تصير حواشيَ في آخر الكتاب."
+        "والهوامش المعلّقة تصير حواشيَ في آخر الكتاب."
+
+    const val LIMIT = "وما لا تحمله الصيغة: الجدول، فـFB2 لا يعرف عنصر جدول؛ يُكتب نصًّا بحدوده."
 
     fun convert(file: File, title: String): Result<String> = runCatching {
         val book = read(file)
@@ -249,7 +251,7 @@ object EpubToFb2 {
         for (item in node.children) {
             if (item.tag != "li") continue
             number++
-            val mark = if (node.tag == "ol") "$number. " else "• "
+            val mark = if (node.tag == "ol") arabicNumber(number) + ". " else "• "
             val text = inline(item, base, entries, images, notes, images.size + 1)
             if (text.isNotBlank()) out.append("<p>").append(mark).append(text).append("</p>\n")
         }
@@ -391,6 +393,14 @@ object EpubToFb2 {
         }
         out.append("</FictionBook>\n")
         return out.toString()
+    }
+
+    /** A number as Arabic writes it. */
+    private fun arabicNumber(number: Int): String {
+        val digits = "٠١٢٣٤٥٦٧٨٩"
+        return buildString {
+            for (c in number.toString()) append(if (c in '0'..'9') digits[c - '0'] else c)
+        }
     }
 
     private fun escape(text: String): String = xmlClean(text)

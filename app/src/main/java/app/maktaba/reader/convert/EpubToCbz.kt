@@ -13,8 +13,12 @@ import java.util.zip.ZipOutputStream
  */
 object EpubToCbz {
 
+    const val KEEPS = "يبقى: صور الكتاب بترتيب صفحاتها."
+
     const val LOSS = "يبقى ما في الكتاب من صور بترتيب صفحاتها. يضيف: كل نص الكتاب يضيع، " +
         "فـCBZ صور لا نص، والكتاب الذي لا صور فيه لا يخرج منه ملف."
+
+    const val LIMIT = "وما لا تحمله الصيغة: النصّ، فـCBZ صور لا نصّ."
 
     fun convert(file: File, title: String): Result<ByteArray> = runCatching {
         val pages = pages(file)

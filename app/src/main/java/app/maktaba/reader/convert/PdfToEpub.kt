@@ -11,11 +11,10 @@ import java.io.File
  */
 object PdfToEpub {
 
-    const val KEEPS = "يبقى: النصّ الذي في الملف مرتّبًا في فصول، والعناوين، والصور المدمجة في مكانها."
+    const val KEEPS = "يبقى: النصّ الذي في الملف مرتّبًا في فصول، والعناوين المكتشفة بحجم خطّها، " +
+        "والصور المدمجة في مكانها."
 
-    const val LOSS = "يضيع: شكل الصفحة ومقاسها، والجداول تصير نصًّا، والهوامش تُدمج في النصّ، " +
-        "والصور المرسومة رسمًا متجهًا أو المقصوصة أو المضغوطة بـJPEG2000 لا تُستخرج فيُقال عددها، " +
-        "والصفحات المصوّرة بلا طبقة نصّ لا تُقرأ فتُسقط ويُقال عددها."
+    const val LOSS = "يضيع: شكل الصفحة ومقاسها، والحواشي تُدمج في النصّ."
 
     class Outcome(
         val bytes: ByteArray,
@@ -24,6 +23,9 @@ object PdfToEpub {
         val images: Int,
         val skipped: Int,
     )
+
+    const val LIMIT = "وما لا تحمله الصيغة: الجدول (يُكتب نصًّا)، والرسم المتجه، وصورة JPEG2000 " +
+        "(تُعدّ ولا تُستخرج)، والصفحة المصوّرة بلا طبقة نصّ (تُسقط ويُقال عددها)."
 
     fun convert(file: File, title: String, onProgress: (Float) -> Unit = {}): Result<Outcome> = runCatching {
         val pdf = PdfFile.open(file) ?: error("تعذّر فتح الملف")
@@ -52,21 +54,36 @@ object PdfToEpub {
                         html.append("<p><img src=\"../images/").append(name).append("\"/></p>\n")
                         kept++
                     }
-                    builder.chapter("p$index.xhtml", html.toString(), "الصفحة ${page + 1}")
+                    builder.chapter("p$index.xhtml", html.toString(), title ?: "الصفحة ${page + 1}")
                 }
                 continue
             }
-            val lines = read.lines.filter { it.isNotBlank() }
-            if (lines.isEmpty()) {
+            val linesAt = read.lines.indices.filter { read.lines[it].isNotBlank() }
+            if (linesAt.isEmpty()) {
                 empty++
                 continue
             }
             index++
             val html = StringBuilder()
             // A line that ends a sentence ends a paragraph; a line that breaks mid-sentence is
-            // joined to the one after it, because a page's line is not a paragraph.
+            // joined to the one after it, because a page's line is not a paragraph. A line drawn
+            // taller than the body of the page is a heading, and keeps its level.
+            val body = modeSize(linesAt.map { read.sizes.getOrNull(it) ?: 0f })
             val paragraph = StringBuilder()
-            for (line in lines) {
+            var title: String? = null
+            for (i in linesAt) {
+                val line = read.lines[i]
+                val level = headingLevel(read.sizes.getOrNull(i) ?: 0f, body, line)
+                if (level > 0) {
+                    if (paragraph.isNotEmpty()) {
+                        html.append("<p>").append(xmlEscape(paragraph.toString())).append("</p>\n")
+                        paragraph.setLength(0)
+                    }
+                    html.append("<h").append(level).append(">").append(xmlEscape(line.trim()))
+                        .append("</h").append(level).append(">\n")
+                    if (title == null) title = line.trim()
+                    continue
+                }
                 if (paragraph.isNotEmpty()) paragraph.append(' ')
                 paragraph.append(line)
                 if (line.trimEnd().lastOrNull() in ENDS) {
@@ -83,10 +100,29 @@ object PdfToEpub {
                 html.append("<p><img src=\"../images/").append(name).append("\"/></p>\n")
                 kept++
             }
-            builder.chapter("p$index.xhtml", html.toString(), "الصفحة ${page + 1}")
+            builder.chapter("p$index.xhtml", html.toString(), title ?: "الصفحة ${page + 1}")
         }
         if (index == 0) error("لا نصّ في هذا الملف؛ صفحاته صور، ويحتاج قراءةً بالصورة لا تحويلًا")
         Outcome(builder.build(), pages, empty, kept, skipped)
+    }
+
+    /** The size most of the page is drawn at: the body of this page. */
+    private fun modeSize(sizes: List<Float>): Float {
+        val counts = sizes.filter { it > 0f }.groupingBy { (it * 2).toInt() }.eachCount()
+        val best = counts.maxByOrNull { it.value } ?: return 0f
+        return best.key / 2f
+    }
+
+    /** A heading stands taller than the body and is short enough to be one line of a title. */
+    private fun headingLevel(size: Float, body: Float, line: String): Int {
+        if (body <= 0f || size <= 0f) return 0
+        val ratio = size / body
+        if (ratio < 1.18f || line.trim().length > 70) return 0
+        return when {
+            ratio >= 1.7f -> 1
+            ratio >= 1.4f -> 2
+            else -> 3
+        }
     }
 
     private val ENDS = setOf('،', '.', '!', '?', ':', '؛', '…', '»', ')', ']')
