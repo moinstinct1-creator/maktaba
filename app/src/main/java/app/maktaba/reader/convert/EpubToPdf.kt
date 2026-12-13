@@ -51,6 +51,9 @@ object EpubToPdf {
      */
     private val building = Any()
 
+    /** A book longer than this is not a book any more, and a runaway build must stop somewhere. */
+    private const val MAX_PAGES = 4000
+
     internal sealed interface Block
     internal class Para(
         val text: String,
@@ -158,18 +161,12 @@ object EpubToPdf {
             require(contentW >= 60f) { "الهوامش تترك للصفحة ${contentW.toInt()} نقطة، لا تكفي سطرًا" }
             val contentH = pageH - 2 * look.marginPt
             require(contentH >= 60f) { "الهوامش تترك للصفحة ${contentH.toInt()} نقطة في الارتفاع" }
-            var number = 1
-            var page = document.startPage(info(pageW, pageH, number))
-            var canvas = page.canvas
-            var y = look.marginPt
-            var pagesWritten = 0
-            var stopped = false
 
-            // The notes that belong to the page being written, and the room they take at its foot.
+            val noteGap = look.sizePt * 0.5f
+            // The whole book is placed before a line is drawn: the pager decides, the canvas obeys.
+            val pager = Pager(pageH.toFloat(), look.marginPt, noteGap)
             val notesById = LinkedHashMap<String, String>()
-            val pageNotes = LinkedHashSet<String>()
             val noteLayouts = HashMap<String, StaticLayout>()
-            var notesHeight = 0f
 
             fun noteLayout(text: String): StaticLayout {
                 val small = TextPaint(paint)
@@ -181,37 +178,48 @@ object EpubToPdf {
                     .build()
             }
 
-            /** The notes of this page, at its foot, under a hairline — the way a book prints them. */
-            fun drawNotes() {
-                if (pageNotes.isEmpty()) return
-                var at = pageH - look.marginPt - notesHeight
+            var drawnPage = 0
+            var page = document.startPage(info(pageW, pageH, 1))
+            var canvas = page.canvas
+            var pagesWritten = 0
+            var stopped = false
+
+            /** The notes of a page, at its foot, under a hairline — the way a book prints them. */
+            fun drawNotes(which: Int) {
+                val ids = pager.notesOf(which)
+                if (ids.isEmpty()) return
+                var total = 0f
+                for (id in ids) total += (noteLayouts[id]?.height?.toFloat() ?: 0f) + noteGap
+                var at = pageH - look.marginPt - total
                 val rule = Paint().apply { color = 0x66000000; strokeWidth = 0.6f }
-                canvas.drawLine(look.marginPt, at - look.sizePt * 0.45f, look.marginPt + contentW, at - look.sizePt * 0.45f, rule)
-                for (id in pageNotes) {
+                canvas.drawLine(
+                    look.marginPt, at - look.sizePt * 0.45f,
+                    look.marginPt + contentW, at - look.sizePt * 0.45f, rule,
+                )
+                for (id in ids) {
                     val layout = noteLayouts[id] ?: continue
                     canvas.save()
                     canvas.translate(look.marginPt, at)
                     layout.draw(canvas)
                     canvas.restore()
-                    at += layout.height + look.sizePt * 0.5f
+                    at += layout.height + noteGap
                 }
             }
 
-            fun newPage() {
-                drawNotes()
-                pageNotes.clear()
-                noteLayouts.clear()
-                notesHeight = 0f
-                document.finishPage(page)
-                number++
-                pagesWritten++
-                if (pagesWritten >= limit || pagesWritten >= MAX_PAGES) {
-                    stopped = true
-                    return
+            /** Finishes the page being drawn and opens the pages up to the one the plan asks for. */
+            fun goTo(target: Int) {
+                while (!stopped && drawnPage < target) {
+                    drawNotes(drawnPage)
+                    document.finishPage(page)
+                    pagesWritten++
+                    drawnPage++
+                    if (pagesWritten >= limit || pagesWritten >= MAX_PAGES) {
+                        stopped = true
+                        return
+                    }
+                    page = document.startPage(info(pageW, pageH, drawnPage + 1))
+                    canvas = page.canvas
                 }
-                page = document.startPage(info(pageW, pageH, number))
-                canvas = page.canvas
-                y = look.marginPt
             }
 
             ZipFile(file).use { zip ->
@@ -235,74 +243,59 @@ object EpubToPdf {
                         if (stopped) return@forEach
                         when (block) {
                             is Para -> {
-                                // A chapter starts on a page of its own: a heading that follows
-                                // text opens a new page rather than continuing the one before it.
-                                if (block.heading in 1..6 && y > look.marginPt + 1f && !stopped) {
-                                    newPage()
+                                val layout = layoutOf(block, paint, contentW, look, align, justify)
+                                val gap = if (block.heading > 0) look.sizePt * 0.8f else look.sizePt * 0.35f
+                                if (layout.lineCount == 0) {
+                                    pager.advance(gap)
+                                    return@forEach
                                 }
-                                // The room the notes of this paragraph will take is taken before
-                                // the paragraph is drawn, so the note never has to move.
+                                // Each line's own height, measured from the layout that will be
+                                // drawn, so a line is placed only where it fits whole.
+                                val heights = FloatArray(layout.lineCount) {
+                                    (layout.getLineBottom(it) - layout.getLineTop(it)).toFloat()
+                                }
+                                val notes = ArrayList<Pair<String, Float>>()
                                 for (id in block.notes) {
                                     val text = notesById[id] ?: continue
-                                    if (!pageNotes.add(id)) continue
-                                    val layout = noteLayout(text)
-                                    noteLayouts[id] = layout
-                                    notesHeight += layout.height + look.sizePt * 0.5f
+                                    val note = noteLayout(text)
+                                    noteLayouts[id] = note
+                                    notes += id to note.height.toFloat()
                                 }
-                                val layout = layoutOf(block, paint, contentW, look, align, justify)
-                                var line = 0
-                                while (line < layout.lineCount) {
+                                // A heading opens a page of its own; a bold word inside a
+                                // sentence does not, because it is not a heading.
+                                val slices = pager.placeParagraph(heights, notes, block.heading in 1..6)
+                                for (slice in slices) {
+                                    goTo(slice.page)
                                     if (stopped) break
-                                    val room = pageH - look.marginPt - y - notesHeight
-                                    if (room <= look.sizePt && y > look.marginPt) {
-                                        newPage()
-                                        if (stopped) break
-                                        continue
-                                    }
-                                    var last = line
-                                    while (last < layout.lineCount &&
-                                        layout.getLineBottom(last) - layout.getLineTop(line) <= room
-                                    ) {
-                                        last++
-                                    }
-                                    if (last == line) last = line + 1
                                     canvas.save()
-                                    canvas.translate(look.marginPt, y)
-                                    canvas.clipRect(0f, 0f, contentW, room)
-                                    canvas.translate(0f, -layout.getLineTop(line).toFloat())
+                                    canvas.translate(look.marginPt, slice.top)
+                                    canvas.clipRect(0f, 0f, contentW, slice.height)
+                                    canvas.translate(0f, -layout.getLineTop(slice.first).toFloat())
                                     layout.draw(canvas)
                                     canvas.restore()
-                                    y += (layout.getLineBottom(last - 1) - layout.getLineTop(line)).toFloat()
-                                    line = last
-                                    // A page already finished must never be finished again, and a
-                                    // build that has reached its last page stops drawing here.
-                                    if (line < layout.lineCount && !stopped) {
-                                        newPage()
-                                    }
                                 }
-                                y += if (block.heading > 0) look.sizePt * 0.8f else look.sizePt * 0.35f
+                                pager.advance(gap)
                             }
                             is Note -> Unit
                             is Pic -> {
-                                val maxH = pageH - 2 * look.marginPt
-                                var w = contentW
+                                val maxH = contentH.toFloat()
+                                var w = contentW.toFloat()
                                 var h = w * block.bitmap.height / block.bitmap.width
                                 if (h > maxH) {
                                     h = maxH
                                     w = h * block.bitmap.width / block.bitmap.height
                                 }
-                                if (y + h > pageH - look.marginPt && y > look.marginPt) {
-                                    newPage()
-                                    if (stopped) return@forEach
-                                }
+                                val top = pager.placePicture(h)
+                                goTo(pager.page)
+                                if (stopped) return@forEach
                                 val left = look.marginPt + (contentW - w) / 2f
                                 canvas.drawBitmap(
                                     block.bitmap,
                                     null,
-                                    RectF(left, y, left + w, y + h),
+                                    RectF(left, top, left + w, top + h),
                                     Paint(Paint.FILTER_BITMAP_FLAG),
                                 )
-                                y += h + look.sizePt * 0.6f
+                                pager.advance(look.sizePt * 0.6f)
                             }
                         }
                     }
@@ -310,17 +303,13 @@ object EpubToPdf {
                 }
             }
             if (!stopped) {
-                drawNotes()
-                pageNotes.clear()
+                drawNotes(pager.page)
                 document.finishPage(page)
                 pagesWritten++
             }
         }
         return document
     }
-
-    /** A stop that keeps a runaway layout from eating the phone: no book is this long. */
-    private const val MAX_PAGES = 4000
 
     private fun info(width: Int, height: Int, number: Int): PdfDocument.PageInfo =
         PdfDocument.PageInfo.Builder(width, height, number).create()
