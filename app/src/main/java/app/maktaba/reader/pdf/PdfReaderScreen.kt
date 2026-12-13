@@ -428,7 +428,6 @@ fun PdfReaderScreen(
     // A note made by hand on a page whose text cannot be selected: he arms it, drags a rectangle
     // over the picture, and types what he wants to say. Nothing happens until he arms it.
     var noteArmed by remember { mutableStateOf(false) }
-    var noteBox by remember { mutableStateOf<FloatArray?>(null) }
     var marqueeStart by remember { mutableStateOf<InkPoint?>(null) }
     /** The last place his finger was while he drew a selection, which the magnifier enlarges. */
     var selectAt by remember { mutableStateOf<InkPoint?>(null) }
@@ -1655,34 +1654,36 @@ fun PdfReaderScreen(
     ) {
         if (noteArmed) {
             // The page keeps its own gestures; this layer only exists while he has asked for a note,
-            // so a drag here draws a rectangle and nothing else, and it is gone the moment the note
-            // is written or the arming is cancelled.
+            // so a drag here draws a rectangle and nothing else. The rectangle is the same one the
+            // page already draws for a selection, so he sees it while his finger is moving, and the
+            // point is mapped by the page's own fit, so a drag in the margin lands nowhere and a
+            // drag across the edge stops at the paper.
             Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
-                        val width = size.width.toFloat().coerceAtLeast(1f)
-                        val height = size.height.toFloat().coerceAtLeast(1f)
+                    .pointerInput(noteArmed, fitted, zoom, pan) {
+                        var start: InkPoint? = null
                         detectDragGestures(
                             onDragStart = { at ->
-                                val x = (at.x / width).coerceIn(0f, 1f)
-                                val y = (at.y / height).coerceIn(0f, 1f)
-                                noteBox = floatArrayOf(x, y, x, y)
+                                start = onPage(at)
+                                marquee = start?.let { point ->
+                                    floatArrayOf(point.x, point.y, point.x, point.y)
+                                }
                             },
                             onDrag = { change, _ ->
                                 change.consume()
-                                val box = noteBox ?: return@detectDragGestures
-                                val x = (change.position.x / width).coerceIn(0f, 1f)
-                                val y = (change.position.y / height).coerceIn(0f, 1f)
-                                noteBox = floatArrayOf(
-                                    minOf(box[0], x), minOf(box[1], y),
-                                    maxOf(box[0], x), maxOf(box[1], y),
+                                val from = start ?: return@detectDragGestures
+                                val to = onPage(change.position) ?: return@detectDragGestures
+                                marquee = floatArrayOf(
+                                    minOf(from.x, to.x), minOf(from.y, to.y),
+                                    maxOf(from.x, to.x), maxOf(from.y, to.y),
                                 )
                             },
                             onDragEnd = {
-                                val box = noteBox
+                                val box = marquee
+                                marquee = null
                                 noteArmed = false
-                                noteBox = null
+                                start = null
                                 if (box != null && box[2] - box[0] > 0.02f && box[3] - box[1] > 0.02f) {
                                     notes.startNote(
                                         PdfMarks.cfiOf(page, listOf(box)),
@@ -1691,7 +1692,10 @@ fun PdfReaderScreen(
                                     )
                                 }
                             },
-                            onDragCancel = { noteBox = null },
+                            onDragCancel = {
+                                marquee = null
+                                start = null
+                            },
                         )
                     },
             )
@@ -2579,7 +2583,7 @@ fun PdfReaderScreen(
                             )
                         }
                     }
-                    IconButton(onClick = { noteArmed = !noteArmed; noteBox = null; bars.reveal() }) {
+                    IconButton(onClick = { noteArmed = !noteArmed; marquee = null; bars.reveal() }) {
                         Icon(
                             Icons.Filled.Add,
                             contentDescription = if (noteArmed) "إلغاء الملاحظة" else "ملاحظة على الصفحة",
