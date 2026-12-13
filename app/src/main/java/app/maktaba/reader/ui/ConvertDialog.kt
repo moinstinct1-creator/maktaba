@@ -109,6 +109,8 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
     var previewing by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
     var note by remember { mutableStateOf<String?>(null) }
+    // What the book gave the writer to break pages on, so a book with no titles at all can say so.
+    var noTitles by remember(book.id) { mutableStateOf(false) }
 
     val faces = listOf("amiri" to "أميري", "serif" to "نسخي", "sans" to "بلا زخرفة") +
         listOf("garamond" to GARAMOND, "inter" to INTER_LATIN) +
@@ -376,7 +378,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (busy) "جارٍ التحويل… ${(progress * 100).toInt()}٪" else "تحويل",
+                        if (busy) "الكتاب يُحوَّل… ${(progress * 100).toInt()}٪" else "تحويل",
                         fontSize = 14.sp,
                         color = Cream,
                         modifier = Modifier
@@ -436,12 +438,24 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                             }
                                             else -> EpubToPdf.convert(
                                                 context, library.bookFile(book), book.title, look,
-                                            ) { progress = it }
+                                                onProgress = { progress = it },
+                                                onCounts = { counts ->
+                                                    noTitles = counts.headings == 0 && counts.bold == 0
+                                                },
+                                            )
                                         }
                                     }
                                     busy = false
                                     note = result.fold(
-                                        onSuccess = { "تم التحويل، والملف في التنزيلات. " + loses },
+                                        onSuccess = {
+                                            "حُوِّل الكتابُ، وملفُّه في التنزيلات. " + loses +
+                                                if (noTitles) {
+                                                    " ولا عنوان ولا فقرة غليظة في هذا الكتاب، " +
+                                                        "فالصفحات لا تنكسر عند بداية باب."
+                                                } else {
+                                                    ""
+                                                }
+                                        },
                                         onFailure = { "تعذّر التحويل: ${it.message ?: "سبب غير معروف"}" },
                                     )
                                 }

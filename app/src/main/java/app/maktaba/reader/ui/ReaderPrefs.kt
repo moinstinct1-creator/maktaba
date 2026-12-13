@@ -158,7 +158,7 @@ class ReaderPrefs(context: Context) {
         prefs.edit().putBoolean("selectionFree", value).apply()
     }
 
-    /** «تضمين العناصر المحددة بصورة جزئية»: whether a mark the loop only clips comes with it. */
+    /** «تضمينُ العناصر المحددة جزئيًّا»: whether a mark the loop only clips comes with it. */
     var selectionPartial by mutableStateOf(prefs.getBoolean("selectionPartial", true))
 
     fun chooseSelectionPartial(value: Boolean) {

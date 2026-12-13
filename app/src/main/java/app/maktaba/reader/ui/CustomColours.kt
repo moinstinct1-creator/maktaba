@@ -310,7 +310,7 @@ internal fun ColourPickerDialog(
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
-                        "تمّ",
+                        "انتهى",
                         fontSize = 16.sp,
                         color = Accent,
                         modifier = Modifier

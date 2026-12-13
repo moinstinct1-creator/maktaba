@@ -373,7 +373,7 @@ fun PdfEditBar(
             ToolButton(EditTool.Select, tool == EditTool.Select, showHint, pickTool)
             ToolButton(EditTool.Laser, tool == EditTool.Laser, showHint, pickTool)
             MarkButton(Icons.Filled.Layers, "الطبقات", true, showHint, onClick = layersNow)
-            MarkButton(Icons.Filled.Check, "تمّ", true, showHint, onClick = doneNow)
+            MarkButton(Icons.Filled.Check, "انتهى", true, showHint, onClick = doneNow)
         }
 
         if (magnifier != null) {
@@ -878,7 +878,7 @@ private fun EditPanel(
         EditTool.Select -> {
             // His picture: the two ways of drawing a selection, then whether a clipped mark counts.
             SelectGlyphRow(selectFree, onSelectFree)
-            SwitchRow("تضمين العناصر المحددة بصورة جزئية", "تأتي معه العلامة التي يمسّها التحديد ولو بعضها", selectPartial, onSelectPartial)
+            SwitchRow("تضمينُ العناصر المحددة جزئيًّا", "تأتي معه العلامة التي يمسّها التحديد ولو بعضها", selectPartial, onSelectPartial)
             if (hasSelection) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
@@ -953,7 +953,7 @@ private fun EditPanel(
             ValueSlider(size, onSize, tint = Color(colour))
             ValueSlider(opacity, onOpacity, chequer = true, tint = Color(colour))
             SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
-            SwitchRow("ضبط سمك النص", "يجعل عرض التظليل على سمك الكتابة", textWeightOn, onTextWeightOn)
+            SwitchRow("ضبط سمك النص", "يجعل عرض التظليل بقدر سُمك الكتابة", textWeightOn, onTextWeightOn)
             TextWeightButtons(textWeight, onTextWeight)
             ColourRow(
                     colour = colour,
@@ -1290,7 +1290,7 @@ fun InkColourDialog(
                     )
                     Box(Modifier.width(1.dp).height(18.dp).background(Soft.copy(alpha = 0.35f)))
                     Text(
-                        "تمّ",
+                        "انتهى",
                         fontSize = 15.sp,
                         color = Accent,
                         modifier = Modifier
@@ -1395,7 +1395,7 @@ fun ColourSetsDialog(initial: Int, onApply: (Int) -> Unit, onClose: () -> Unit) 
                     )
                     Box(Modifier.width(1.dp).height(18.dp).background(Soft.copy(alpha = 0.35f)))
                     Text(
-                        "تمّ",
+                        "انتهى",
                         fontSize = 15.sp,
                         color = Accent,
                         modifier = Modifier
@@ -1478,7 +1478,7 @@ fun LayersDialog(
                         modifier = Modifier.clickable(onClick = onAdd).padding(8.dp),
                     )
                     Text(
-                        "تمّ",
+                        "انتهى",
                         fontSize = 14.sp,
                         color = Charcoal,
                         modifier = Modifier.clickable(onClick = onClose).padding(8.dp),

@@ -100,7 +100,7 @@ fun FontManagerDialog(
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(addLabel, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Charcoal)
-                Text("انقر على أي خط لإضافته إلى هذه الخانة.", fontSize = 12.sp, color = Soft)
+                Text("انقر أيَّ خطٍّ لإضافته إلى هذه الخانة.", fontSize = 12.sp, color = Soft)
                 Spacer(Modifier.height(4.dp))
                 val rest = available?.filterNot { it in shown }
                 if (rest == null) {

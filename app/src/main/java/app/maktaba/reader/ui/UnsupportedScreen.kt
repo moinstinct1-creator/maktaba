@@ -43,7 +43,7 @@ fun UnsupportedScreen(bookId: String, library: Library, onClose: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
             }
             Text(
-                "هذا الملف لا يُقرأ في المكتبة بعد. الكتاب باقٍ في مجلدك كما هو، ويمكنك تحويله إلى صيغةٍ تُقرأ ثم إضافته.",
+                "هذا الملف لا يُقرأ في المكتبة بعد. الكتاب باقٍ في مجلدك كما هو، ويمكن تحويله إلى صيغةٍ تُقرأ ثم إضافته.",
                 fontSize = 15.sp,
                 color = Soft,
                 lineHeight = 27.sp,

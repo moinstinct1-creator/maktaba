@@ -887,7 +887,7 @@ fun PdfReaderScreen(
                 draw(index, OCR_WIDTH, 1f, OCR_CAP, null, screen = true)
             }
             if (picture == null) {
-                lines += "التصيير: فشل" + (renderError?.let { " — $it" } ?: "")
+                lines += "التصيير: أخفق" + (renderError?.let { " — $it" } ?: "")
             } else {
                 lines += "التصيير: نجح — ${picture.bitmap.width}×${picture.bitmap.height}"
                 val outcome = engine.read(picture.bitmap, language)
@@ -1918,13 +1918,13 @@ fun PdfReaderScreen(
                             if (outcome.diagnosis.dark == 0) {
                                 readNote = "تعذّر تجهيز صورة الصفحة للقراءة"
                                 note(
-                                    "التصيير رجع فاضي في ${outcome.millis} م.ث",
+                                    "لم يُنتج التصيير شيئًا في ${outcome.millis} م.ث",
                                     TextReader.describe(outcome.diagnosis),
                                 )
                             } else {
-                                readNote = "عجزت عن التعرف على النص"
+                                readNote = "تعذّر التعرّف على النصّ"
                                 note(
-                                    "المحرك رجع فارغًا في ${outcome.millis} م.ث",
+                                    "لم يُرجع المحرّك نصًّا في ${outcome.millis} م.ث",
                                     TextReader.describe(outcome.diagnosis),
                                 )
                             }
@@ -2906,7 +2906,7 @@ fun PdfReaderScreen(
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(
-                            "تمّ",
+                            "انتهى",
                             fontSize = 16.sp,
                             color = Accent,
                             modifier = Modifier

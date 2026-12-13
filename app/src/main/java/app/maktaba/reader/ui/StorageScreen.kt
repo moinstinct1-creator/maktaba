@@ -86,7 +86,7 @@ fun StorageScreen(library: Library, onBack: () -> Unit, onCleared: () -> Unit) {
             )
             Spacer(Modifier.height(18.dp))
 
-            Text("يمكن إخلاؤه", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Charcoal)
+            Text("قابلٌ للإخلاء", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Charcoal)
             Spacer(Modifier.height(8.dp))
             StorageLine(
                 "نسخٌ للقراءة",
@@ -157,7 +157,7 @@ fun StorageScreen(library: Library, onBack: () -> Unit, onCleared: () -> Unit) {
                 Text(
                     when {
                         busy -> "يُخلى…"
-                        now.clearableCount == 0 -> "لا شيءَ يمكن إخلاؤه"
+                        now.clearableCount == 0 -> "لا يمكن إخلاء شيء"
                         else -> "إخلاءُ ما يمكن إخلاؤه (${humanSize(now.clearableBytes)})"
                     },
                     fontSize = 16.sp,
@@ -173,7 +173,7 @@ fun StorageScreen(library: Library, onBack: () -> Unit, onCleared: () -> Unit) {
                     if (done > 0) {
                         "أُخلي ${humanSize(done)}: كان ${humanSize(was)} فصار ${humanSize(report?.totalBytes ?: 0L)}."
                     } else {
-                        "لم يُخلَّ شيء: كلُّ ما هنا لا يمكن إخلاؤه بأمان."
+                        "لم يُخلَّ شيء: كلُّ ما هنا لا يُخلّى بأمان."
                     },
                     fontSize = 13.sp,
                     color = Soft,

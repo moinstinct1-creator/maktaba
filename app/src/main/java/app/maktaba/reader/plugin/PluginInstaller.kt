@@ -35,7 +35,7 @@ object PluginInstaller {
 
             ZipFile(temp).use { zip ->
                 val manifestEntry = zip.getEntry("plugin.json")
-                    ?: return Result.failure(IllegalArgumentException("الملف ليس إضافة: لا يوجد plugin.json"))
+                    ?: return Result.failure(IllegalArgumentException("الملف ليس إضافةً: ما من plugin.json"))
                 val manifest = zip.getInputStream(manifestEntry).use { it.readBytes().toString(Charsets.UTF_8) }
                 val json = JSONObject(manifest)
 
