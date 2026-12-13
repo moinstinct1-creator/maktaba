@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.Edit
 import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Bookmarks
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Lock
@@ -423,6 +425,10 @@ fun PdfReaderScreen(
     var laser by remember { mutableStateOf<List<Pair<Long, InkStroke>>>(emptyList()) }
     var laserNow by remember { mutableStateOf(0L) }
     var marquee by remember { mutableStateOf<FloatArray?>(null) }
+    // A note made by hand on a page whose text cannot be selected: he arms it, drags a rectangle
+    // over the picture, and types what he wants to say. Nothing happens until he arms it.
+    var noteArmed by remember { mutableStateOf(false) }
+    var noteBox by remember { mutableStateOf<FloatArray?>(null) }
     var marqueeStart by remember { mutableStateOf<InkPoint?>(null) }
     /** The last place his finger was while he drew a selection, which the magnifier enlarges. */
     var selectAt by remember { mutableStateOf<InkPoint?>(null) }
@@ -1647,6 +1653,50 @@ fun PdfReaderScreen(
                 }
             },
     ) {
+        if (noteArmed) {
+            // The page keeps its own gestures; this layer only exists while he has asked for a note,
+            // so a drag here draws a rectangle and nothing else, and it is gone the moment the note
+            // is written or the arming is cancelled.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        val height = size.height.toFloat().coerceAtLeast(1f)
+                        detectDragGestures(
+                            onDragStart = { at ->
+                                val x = (at.x / width).coerceIn(0f, 1f)
+                                val y = (at.y / height).coerceIn(0f, 1f)
+                                noteBox = floatArrayOf(x, y, x, y)
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val box = noteBox ?: return@detectDragGestures
+                                val x = (change.position.x / width).coerceIn(0f, 1f)
+                                val y = (change.position.y / height).coerceIn(0f, 1f)
+                                noteBox = floatArrayOf(
+                                    minOf(box[0], x), minOf(box[1], y),
+                                    maxOf(box[0], x), maxOf(box[1], y),
+                                )
+                            },
+                            onDragEnd = {
+                                val box = noteBox
+                                noteArmed = false
+                                noteBox = null
+                                if (box != null && box[2] - box[0] > 0.02f && box[3] - box[1] > 0.02f) {
+                                    notes.startNote(
+                                        PdfMarks.cfiOf(page, listOf(box)),
+                                        "",
+                                        "الصفحة ${page + 1}",
+                                    )
+                                }
+                            },
+                            onDragCancel = { noteBox = null },
+                        )
+                    },
+            )
+        }
+
         val problem = failure
         if (problem != null) {
             Text(
@@ -2528,6 +2578,13 @@ fun PdfReaderScreen(
                                 tint = if (editing) Accent else Charcoal,
                             )
                         }
+                    }
+                    IconButton(onClick = { noteArmed = !noteArmed; noteBox = null; bars.reveal() }) {
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = if (noteArmed) "إلغاء الملاحظة" else "ملاحظة على الصفحة",
+                            tint = if (noteArmed) Accent else Charcoal,
+                        )
                     }
                     IconButton(onClick = { searchOpen = true; bars.reveal() }) {
                         Icon(
