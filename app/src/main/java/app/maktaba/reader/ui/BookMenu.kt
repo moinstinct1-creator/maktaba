@@ -149,7 +149,9 @@ fun BookMenuHost(
                         // Only the directions this file can actually take are offered; a PDF has
                         // none, so the row is not there at all.
                         when (current.format.uppercase()) {
-                            "PDF", "UNSUPPORTED" -> Unit
+                            // A PDF converts too, now that its own text layer is read: the row is
+                            // there for every book the library can open.
+                            "UNSUPPORTED" -> Unit
                             "DOCX" -> {
                                 MenuRow("تحويل إلى EPUB", Icons.Outlined.Description) {
                                     converting = true
