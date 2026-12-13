@@ -378,7 +378,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (busy) "جارٍ التحويل… ${(progress * 100).toInt()}٪" else "تحويل",
+                        if (busy) "يُحوَّل الكتاب الآن… ${(progress * 100).toInt()}٪" else "تحويل",
                         fontSize = 14.sp,
                         color = Cream,
                         modifier = Modifier
@@ -448,7 +448,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                     busy = false
                                     note = result.fold(
                                         onSuccess = {
-                                            "تم التحويل، والملف في التنزيلات. " + loses +
+                                            "حُوِّل الكتابُ، وملفُّه في مجلد التنزيلات. " + loses +
                                                 if (noTitles) {
                                                     " ولا عنوان ولا فقرة غليظة في هذا الكتاب، " +
                                                         "فالصفحات لا تنكسر عند بداية باب."

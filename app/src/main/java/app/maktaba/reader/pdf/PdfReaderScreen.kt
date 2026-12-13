@@ -887,7 +887,7 @@ fun PdfReaderScreen(
                 draw(index, OCR_WIDTH, 1f, OCR_CAP, null, screen = true)
             }
             if (picture == null) {
-                lines += "التصيير: فشل" + (renderError?.let { " — $it" } ?: "")
+                lines += "التصيير: أخفق" + (renderError?.let { " — $it" } ?: "")
             } else {
                 lines += "التصيير: نجح — ${picture.bitmap.width}×${picture.bitmap.height}"
                 val outcome = engine.read(picture.bitmap, language)
@@ -2906,7 +2906,7 @@ fun PdfReaderScreen(
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(
-                            "تمّ",
+                            "انتهى",
                             fontSize = 16.sp,
                             color = Accent,
                             modifier = Modifier

@@ -115,7 +115,7 @@ fun CollectionsScreen(
         if (collections.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    "لا مجموعات بعد. اضغط + وسمِّ واحدة.",
+                    "لا مجموعات بعد. اضغط على + وسمِّ واحدة.",
                     fontSize = 15.sp,
                     color = Soft,
                     textAlign = TextAlign.Center,
