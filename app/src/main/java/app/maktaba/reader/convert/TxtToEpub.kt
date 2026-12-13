@@ -63,7 +63,7 @@ object TxtToEpub {
         return strict ?: String(bytes, charset("windows-1256"))
     }
 
-    private fun escape(text: String): String = text
+    private fun escape(text: String): String = xmlClean(text)
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")

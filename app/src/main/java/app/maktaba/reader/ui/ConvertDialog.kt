@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +24,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -29,7 +32,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +101,10 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
     // look, so the page he is shown is the writer's own first page; a DOCX turned into an EPUB
     // carries only the text, so he is shown the text as it will be laid out.
     var previewPage by remember { mutableStateOf<Bitmap?>(null) }
+    // The page can be brought closer inside the preview: a line of ten points cannot be judged on
+    // a thumbnail, and the whole point of the preview is to judge it.
+    var previewZoom by remember { mutableFloatStateOf(1f) }
+    var previewPan by remember { mutableStateOf(Offset.Zero) }
     var previewText by remember { mutableStateOf<String?>(null) }
     var previewing by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
@@ -104,6 +114,11 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
         listOf("garamond" to GARAMOND, "inter" to INTER_LATIN) +
         imported.map { "own:$it" to it } +
         system.map { "sys:$it" to it }
+
+    LaunchedEffect(previewPage) {
+        previewZoom = 1f
+        previewPan = Offset.Zero
+    }
 
     LaunchedEffect(direction, look, book.id) {
         previewPage = null
@@ -285,7 +300,37 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                             bitmap = page.asImageBitmap(),
                             contentDescription = "معاينة الصفحة الأولى",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer(
+                                    scaleX = previewZoom,
+                                    scaleY = previewZoom,
+                                    translationX = previewPan.x,
+                                    translationY = previewPan.y,
+                                )
+                                .pointerInput(page) {
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        val next = (previewZoom * zoom).coerceIn(1f, 6f)
+                                        previewZoom = next
+                                        previewPan = if (next <= 1.01f) {
+                                            Offset.Zero
+                                        } else {
+                                            previewPan + pan
+                                        }
+                                    }
+                                }
+                                .pointerInput(page) {
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            if (previewZoom > 1.05f) {
+                                                previewZoom = 1f
+                                                previewPan = Offset.Zero
+                                            } else {
+                                                previewZoom = 2.5f
+                                            }
+                                        },
+                                    )
+                                },
                         )
                         text != null -> Text(
                             text,
@@ -298,10 +343,12 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (direction == "epub") {
-                        "هكذا سيُقرأ النص بعد التحويل. الشكل والخط يختارهما القارئ بعد ذلك."
-                    } else {
-                        "هذه الصفحة الأولى كما ستخرج بالضبط. لم يُكتب شيء بعد."
+                    when {
+                        direction == "epub" ->
+                            "هكذا سيُقرأ النص بعد التحويل. الشكل والخط يختارهما القارئ بعد ذلك."
+                        previewPage != null ->
+                            "هذه الصفحة الأولى كما ستخرج بالضبط. قرّبها بإصبعين أو بضغطة مزدوجة لتحكم على الخط. لم يُكتب شيء بعد."
+                        else -> "هذه الصفحة الأولى كما ستخرج بالضبط. لم يُكتب شيء بعد."
                     },
                     fontSize = 11.sp,
                     color = Soft,
