@@ -105,6 +105,8 @@ object EpubToDocx {
                 "<w:footnoteReference w:id=\"" + number + "\"/></w:r>"
         }
 
+        var wroteSomething = false
+
         fun paragraph(block: EpubToPdf.Para) {
             val marker = block.marker
             val text = if (marker != null) marker + " " + block.text else block.text
@@ -127,6 +129,8 @@ object EpubToDocx {
             val line = (240 * look.lineSpacing).toInt().coerceIn(240, 960)
             body.append("<w:p><w:pPr>")
             body.append("<w:bidi/>")
+            // A chapter or a title set bold opens a page of its own, as it does in the PDF.
+            if ((heading in 1..6 || block.strong) && wroteSomething) body.append("<w:pageBreakBefore/>")
             body.append("<w:jc w:val=\"").append(align).append("\"/>")
             if (marker != null) body.append("<w:ind w:start=\"360\" w:hanging=\"360\"/>")
             body.append("<w:spacing w:line=\"").append(line)
@@ -146,6 +150,7 @@ object EpubToDocx {
             }
             if (at < text.length) body.append(textRun(text.substring(at), size, bold))
             body.append("</w:p>")
+            wroteSomething = true
         }
 
         /** A table as Word knows it: a grid of cells with borders, its first column on the right. */
@@ -170,6 +175,7 @@ object EpubToDocx {
                 body.append("</w:tr>")
             }
             body.append("</w:tbl>")
+            wroteSomething = true
         }
 
         fun picture(bitmap: Bitmap) {
@@ -201,6 +207,7 @@ object EpubToDocx {
                 .append("\" cy=\"").append(cy).append("\"/></a:xfrm>")
             body.append("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>")
             body.append("</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>")
+            wroteSomething = true
         }
 
         ZipFile(file).use { zip ->
