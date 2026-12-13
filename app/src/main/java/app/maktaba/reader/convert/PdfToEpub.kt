@@ -11,12 +11,19 @@ import java.io.File
  */
 object PdfToEpub {
 
-    const val KEEPS = "يبقى: النصّ الذي في الملف، مرتّبًا في فصول، والعناوين التي يُعرف أنها عناوين."
+    const val KEEPS = "يبقى: النصّ الذي في الملف مرتّبًا في فصول، والعناوين، والصور المدمجة في مكانها."
 
-    const val LOSS = "يضيع: شكل الصفحة ومقاسها، والصور والرسوم كلها (لا تُنقل)، والجداول تصير نصًّا، " +
-        "والهوامش تُدمج في النصّ، والصفحات المصوّرة بلا طبقة نصّ لا تُقرأ فتُسقط ويُقال عددها."
+    const val LOSS = "يضيع: شكل الصفحة ومقاسها، والجداول تصير نصًّا، والهوامش تُدمج في النصّ، " +
+        "والصور المرسومة رسمًا متجهًا أو المقصوصة أو المضغوطة بـJPEG2000 لا تُستخرج فيُقال عددها، " +
+        "والصفحات المصوّرة بلا طبقة نصّ لا تُقرأ فتُسقط ويُقال عددها."
 
-    class Outcome(val bytes: ByteArray, val pages: Int, val empty: Int)
+    class Outcome(
+        val bytes: ByteArray,
+        val pages: Int,
+        val empty: Int,
+        val images: Int,
+        val skipped: Int,
+    )
 
     fun convert(file: File, title: String, onProgress: (Float) -> Unit = {}): Result<Outcome> = runCatching {
         val pdf = PdfFile.open(file) ?: error("تعذّر فتح الملف")
@@ -25,11 +32,28 @@ object PdfToEpub {
         val builder = EpubBuilder(title = title.ifBlank { "كتاب" }, author = "", language = "ar")
         var empty = 0
         var index = 0
+        var kept = 0
+        var skipped = 0
         for (page in 0 until pages) {
             val read = PdfText.read(pdf, page)
+            val pictures = PdfImages.of(pdf, page)
+            skipped += pictures.skipped
             onProgress((page + 1).toFloat() / pages)
             if (read == null || read.lines.isEmpty()) {
                 empty++
+                if (pictures.images.isNotEmpty()) {
+                    // A page of pictures and no text is still a page of the book: its pictures are
+                    // put in a chapter of their own rather than lost with the page.
+                    index++
+                    val html = StringBuilder()
+                    for (picture in pictures.images) {
+                        val name = "p${page + 1}-${picture.name}.${picture.extension}"
+                        builder.image(name, picture.bytes)
+                        html.append("<p><img src=\"../images/").append(name).append("\"/></p>\n")
+                        kept++
+                    }
+                    builder.chapter("p$index.xhtml", html.toString(), "الصفحة ${page + 1}")
+                }
                 continue
             }
             val lines = read.lines.filter { it.isNotBlank() }
@@ -53,10 +77,16 @@ object PdfToEpub {
             if (paragraph.isNotEmpty()) {
                 html.append("<p>").append(xmlEscape(paragraph.toString())).append("</p>\n")
             }
+            for (picture in pictures.images) {
+                val name = "p${page + 1}-${picture.name}.${picture.extension}"
+                builder.image(name, picture.bytes)
+                html.append("<p><img src=\"../images/").append(name).append("\"/></p>\n")
+                kept++
+            }
             builder.chapter("p$index.xhtml", html.toString(), "الصفحة ${page + 1}")
         }
         if (index == 0) error("لا نصّ في هذا الملف؛ صفحاته صور، ويحتاج قراءةً بالصورة لا تحويلًا")
-        Outcome(builder.build(), pages, empty)
+        Outcome(builder.build(), pages, empty, kept, skipped)
     }
 
     private val ENDS = setOf('،', '.', '!', '?', ':', '؛', '…', '»', ')', ']')

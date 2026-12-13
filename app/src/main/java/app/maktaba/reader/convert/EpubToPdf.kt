@@ -52,8 +52,17 @@ object EpubToPdf {
     private val building = Any()
 
     internal sealed interface Block
-    internal class Para(val text: String, val heading: Int) : Block
+    internal class Para(
+        val text: String,
+        val heading: Int,
+        /** The notes this paragraph's marker points at, in the order they are marked. */
+        val notes: List<String> = emptyList(),
+    ) : Block
+
     internal class Pic(val bitmap: Bitmap) : Block
+
+    /** A note as the book holds it: its own text, kept to be printed under the page it belongs to. */
+    internal class Note(val id: String, val text: String) : Block
 
     fun convert(
         context: Context,
@@ -156,7 +165,43 @@ object EpubToPdf {
             var pagesWritten = 0
             var stopped = false
 
+            // The notes that belong to the page being written, and the room they take at its foot.
+            val notesById = LinkedHashMap<String, String>()
+            val pageNotes = LinkedHashSet<String>()
+            val noteLayouts = HashMap<String, StaticLayout>()
+            var notesHeight = 0f
+
+            fun noteLayout(text: String): StaticLayout {
+                val small = TextPaint(paint)
+                small.textSize = look.sizePt * 0.72f
+                return StaticLayout.Builder
+                    .obtain("$text", 0, text.length, small, contentW.toInt())
+                    .setLineSpacing(0f, 1.25f)
+                    .setIncludePad(false)
+                    .build()
+            }
+
+            /** The notes of this page, at its foot, under a hairline — the way a book prints them. */
+            fun drawNotes() {
+                if (pageNotes.isEmpty()) return
+                var at = pageH - look.marginPt - notesHeight
+                val rule = Paint().apply { color = 0x66000000; strokeWidth = 0.6f }
+                canvas.drawLine(look.marginPt, at - look.sizePt * 0.45f, look.marginPt + contentW, at - look.sizePt * 0.45f, rule)
+                for (id in pageNotes) {
+                    val layout = noteLayouts[id] ?: continue
+                    canvas.save()
+                    canvas.translate(look.marginPt, at)
+                    layout.draw(canvas)
+                    canvas.restore()
+                    at += layout.height + look.sizePt * 0.5f
+                }
+            }
+
             fun newPage() {
+                drawNotes()
+                pageNotes.clear()
+                noteLayouts.clear()
+                notesHeight = 0f
                 document.finishPage(page)
                 number++
                 pagesWritten++
@@ -170,6 +215,16 @@ object EpubToPdf {
             }
 
             ZipFile(file).use { zip ->
+                // Notes first: a note is printed on the page its marker is on, so every note has to
+                // be known before the first page is laid out.
+                for (entry in pages) {
+                    val html = runCatching {
+                        zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
+                    }.getOrNull() ?: continue
+                    for (block in blocks(html, entry.name.substringBeforeLast('/', ""), zip)) {
+                        if (block is Note) notesById[block.id] = block.text
+                    }
+                }
                 pages.forEachIndexed { index, entry ->
                     if (stopped) return@forEachIndexed
                     val html = runCatching {
@@ -180,11 +235,25 @@ object EpubToPdf {
                         if (stopped) return@forEach
                         when (block) {
                             is Para -> {
+                                // A chapter starts on a page of its own: a heading that follows
+                                // text opens a new page rather than continuing the one before it.
+                                if (block.heading in 1..6 && y > look.marginPt + 1f && !stopped) {
+                                    newPage()
+                                }
+                                // The room the notes of this paragraph will take is taken before
+                                // the paragraph is drawn, so the note never has to move.
+                                for (id in block.notes) {
+                                    val text = notesById[id] ?: continue
+                                    if (!pageNotes.add(id)) continue
+                                    val layout = noteLayout(text)
+                                    noteLayouts[id] = layout
+                                    notesHeight += layout.height + look.sizePt * 0.5f
+                                }
                                 val layout = layoutOf(block, paint, contentW, look, align, justify)
                                 var line = 0
                                 while (line < layout.lineCount) {
                                     if (stopped) break
-                                    val room = pageH - look.marginPt - y
+                                    val room = pageH - look.marginPt - y - notesHeight
                                     if (room <= look.sizePt && y > look.marginPt) {
                                         newPage()
                                         if (stopped) break
@@ -213,6 +282,7 @@ object EpubToPdf {
                                 }
                                 y += if (block.heading > 0) look.sizePt * 0.8f else look.sizePt * 0.35f
                             }
+                            is Note -> Unit
                             is Pic -> {
                                 val maxH = pageH - 2 * look.marginPt
                                 var w = contentW
@@ -240,6 +310,8 @@ object EpubToPdf {
                 }
             }
             if (!stopped) {
+                drawNotes()
+                pageNotes.clear()
                 document.finishPage(page)
                 pagesWritten++
             }
@@ -391,18 +463,31 @@ object EpubToPdf {
 
     internal fun blocks(html: String, base: String, zip: ZipFile): List<Block> {
         val out = ArrayList<Block>()
-        val body = html
+        // A note is taken out of the running text first, and its place is kept: the marker in the
+        // text will point at it, and it will be printed under the page that carries the marker.
+        val notes = LinkedHashMap<String, String>()
+        var body = html
             .replace(Regex("(?is)<head.*?</head>"), " ")
             .replace(Regex("(?is)<script.*?</script>"), " ")
             .replace(Regex("(?is)<style.*?</style>"), " ")
             .replace(Regex("(?is)<!--.*?-->"), " ")
+        for (pattern in listOf(NOTE_ASIDE, NOTE_DIV)) {
+            body = pattern.replace(body) { match ->
+                val id = attr(match.groupValues[1], "id").orEmpty()
+                val text = clean(match.groupValues[2])
+                if (id.isNotEmpty() && text.isNotEmpty()) notes[id] = text
+                " "
+            }
+        }
         val buffer = StringBuilder()
         var heading = 0
+        val referenced = ArrayList<String>()
 
         fun flush() {
             val text = clean(buffer.toString())
             buffer.setLength(0)
-            if (text.isNotEmpty()) out += Para(text, heading)
+            if (text.isNotEmpty()) out += Para(text, heading, referenced.toList())
+            referenced.clear()
         }
 
         val tagPattern = Regex("(?s)<[^>]*>")
@@ -427,18 +512,39 @@ object EpubToPdf {
                     }
                     if (bitmap != null) out += Pic(bitmap)
                 }
+                "a" -> {
+                    // A note's marker: its own number stays where it was, and the note it names is
+                    // remembered for the page that carries it.
+                    val href = attr(tag, "href").orEmpty()
+                    val kind = attr(tag, "epub:type").orEmpty() + " " + attr(tag, "class").orEmpty()
+                    val id = href.removePrefix("#")
+                    if (href.startsWith("#") && notes.containsKey(id) &&
+                        (kind.contains("note") || kind.contains("ref"))
+                    ) {
+                        if (closing) {
+                            if (id !in referenced) referenced += id
+                        }
+                    }
+                }
                 "br", "p", "div", "li", "tr", "blockquote", "section", "article" -> flush()
                 "h1", "h2", "h3", "h4", "h5", "h6" -> {
                     flush()
-                    heading = if (closing) 0 else (name.substring(1).toIntOrNull() ?: 1).coerceAtMost(3)
+                    heading = if (closing) 0 else (name.substring(1).toIntOrNull() ?: 1).coerceIn(1, 6)
                 }
                 else -> Unit
             }
         }
         buffer.append(body.substring(cursor))
         flush()
+        for ((id, text) in notes) out += Note(id, text)
         return out
     }
+
+    /** The elements that hold a note: an aside, or a div the book itself marks as a note. */
+    private val NOTE_ASIDE = Regex("(?is)<aside\\b([^>]*)>(.*?)</aside>")
+    private val NOTE_DIV = Regex(
+        "(?is)<div\\b([^>]*class\\s*=\\s*\"[^\"]*(?:footnote|endnote|note)[^\"]*\"[^>]*)>(.*?)</div>",
+    )
 
     private fun clean(raw: String): String = raw
         .replace(Regex("(?s)<[^>]*>"), " ")

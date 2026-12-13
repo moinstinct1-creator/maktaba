@@ -136,6 +136,7 @@ object EpubToDocx {
                     EpubToPdf.blocks(html, base, zip).forEach { block ->
                         when (block) {
                             is EpubToPdf.Para -> paragraph(block.text, block.heading)
+                            is EpubToPdf.Note -> Unit
                             is EpubToPdf.Pic -> picture(block.bitmap)
                         }
                     }
