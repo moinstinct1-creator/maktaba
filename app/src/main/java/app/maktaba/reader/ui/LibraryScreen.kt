@@ -526,7 +526,7 @@ internal fun BookRow(
 ) {
     val percent = (book.fraction.coerceIn(0f, 1f) * 100f).toInt()
     val where = when {
-        book.finished -> "أُتِمَّ"
+        book.finished -> "بلغ آخره"
         book.totalPages > 0 -> "الصفحة ${(book.page + 1).coerceAtMost(book.totalPages)} من ${book.totalPages}"
         book.fraction > 0f -> "$percent٪"
         else -> "في أوّله"

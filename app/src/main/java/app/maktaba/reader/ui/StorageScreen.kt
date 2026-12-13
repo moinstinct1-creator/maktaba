@@ -79,7 +79,7 @@ fun StorageScreen(library: Library, onBack: () -> Unit, onCleared: () -> Unit) {
             }
 
             Text(
-                "يحفظ التطبيقُ الآن ${humanSize(now.totalBytes)}، منها ${humanSize(now.clearableBytes)} قابلةٌ للإخلاء.",
+                "يحفظ التطبيقُ الآن ${humanSize(now.totalBytes)}، منها ${humanSize(now.clearableBytes)} يمكن إخلاؤها.",
                 fontSize = 15.sp,
                 color = Charcoal,
                 lineHeight = 26.sp,
@@ -157,8 +157,8 @@ fun StorageScreen(library: Library, onBack: () -> Unit, onCleared: () -> Unit) {
                 Text(
                     when {
                         busy -> "يُخلى…"
-                        now.clearableCount == 0 -> "ليس شيءٌ قابلًا للإخلاء"
-                        else -> "إخلاءُ ما يقبل الإخلاء (${humanSize(now.clearableBytes)})"
+                        now.clearableCount == 0 -> "لا يمكن إخلاء شيء"
+                        else -> "إخلاءُ ما يمكن إخلاؤه (${humanSize(now.clearableBytes)})"
                     },
                     fontSize = 16.sp,
                     color = if (canClear) Cream else Charcoal,

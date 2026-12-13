@@ -466,7 +466,7 @@ fun ReadiumReaderScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        note.text.ifBlank { "لم يُقرأ نصّ الهامش." },
+                        note.text.ifBlank { "لم يُقرأ نصّ الحاشية." },
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
                     )

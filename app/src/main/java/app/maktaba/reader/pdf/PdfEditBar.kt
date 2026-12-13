@@ -953,7 +953,7 @@ private fun EditPanel(
             ValueSlider(size, onSize, tint = Color(colour))
             ValueSlider(opacity, onOpacity, chequer = true, tint = Color(colour))
             SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
-            SwitchRow("ضبط سمك النص", "يجعل عرض التظليل على سمك الكتابة", textWeightOn, onTextWeightOn)
+            SwitchRow("ضبط سمك النص", "يجعل عرض التظليل بقدر سُمك الكتابة", textWeightOn, onTextWeightOn)
             TextWeightButtons(textWeight, onTextWeight)
             ColourRow(
                     colour = colour,
