@@ -64,7 +64,15 @@ object EpubToPdf {
         val marks: List<Int> = emptyList(),
         /** The list marker this paragraph is an item of, when it is one: "•" or "١.". */
         val marker: String? = null,
+        /** True when the whole paragraph is bold: a title set that way instead of a heading tag. */
+        val strong: Boolean = false,
     ) : Block
+
+    /** What the book gave the writer to break pages on: headings, and titles set bold. */
+    class Counts {
+        var headings = 0
+        var bold = 0
+    }
 
     /** A table as the book holds it: rows of cells, each cell its own text. */
     internal class Table(val rows: List<List<String>>) : Block
@@ -88,9 +96,12 @@ object EpubToPdf {
         title: String,
         look: PdfLook,
         onProgress: (Float) -> Unit = {},
+        onCounts: (Counts) -> Unit = {},
     ): Result<Uri> = runCatching {
         synchronized(building) {
-        val document = build(context, file, look, Int.MAX_VALUE, onProgress)
+        val counts = Counts()
+        val document = build(context, file, look, Int.MAX_VALUE, onProgress, counts)
+        onCounts(counts)
         try {
             save(context, document, name(title))
         } finally {
@@ -112,7 +123,7 @@ object EpubToPdf {
         // A name of its own per preview: a file another preview is still reading must never be
         // written over, which is how a picture of a half-written page used to come back.
         val out = File(context.cacheDir, "convert-preview-${System.nanoTime()}.pdf")
-        val document = build(context, file, look, 1) {}
+        val document = build(context, file, look, 1, {})
         try {
             java.io.FileOutputStream(out).use { document.writeTo(it) }
             android.graphics.pdf.PdfRenderer(
@@ -150,6 +161,7 @@ object EpubToPdf {
         look: PdfLook,
         limit: Int,
         onProgress: (Float) -> Unit,
+        counts: Counts = Counts(),
     ): PdfDocument {
         val typeface = typeface(context, look)
         val document = PdfDocument()
@@ -283,7 +295,11 @@ object EpubToPdf {
                                 }
                                 // A heading opens a page of its own; a bold word inside a
                                 // sentence does not, because it is not a heading.
-                                val slices = pager.placeParagraph(heights, notes, block.heading in 1..6)
+                                val startsPage = block.heading in 1..6 || block.strong
+                                if (startsPage) {
+                                    if (block.heading in 1..6) counts.headings++ else counts.bold++
+                                }
+                                val slices = pager.placeParagraph(heights, notes, startsPage)
                                 for (slice in slices) {
                                     goTo(slice.page)
                                     if (stopped) break
@@ -393,6 +409,7 @@ object EpubToPdf {
             3 -> look.sizePt * 1.15f
             else -> look.sizePt
         }
+        if (para.strong) face.isFakeBoldText = true
         val builder = StaticLayout.Builder
             .obtain(para.text, 0, para.text.length, face, contentW.toInt())
             .setAlignment(align)
@@ -537,6 +554,9 @@ object EpubToPdf {
         val referenced = ArrayList<String>()
         var markStart = -1
         var markId = ""
+        var boldDepth = 0
+        var plainChars = 0
+        var anyBold = false
 
         var table: MutableList<MutableList<String>>? = null
         var row: MutableList<String>? = null
@@ -572,15 +592,23 @@ object EpubToPdf {
                 if (c == MARK) marks += text.length else text.append(c)
             }
             if (text.isNotEmpty()) {
-                out += Para(text.toString(), heading, referenced.toList(), marks, marker)
+                // Whole and bold, with no ordinary word in it: the book is saying "this is a
+                // title", and it is treated as one. A bold word inside a sentence is not.
+                val strong = anyBold && plainChars == 0 && heading == 0
+                out += Para(text.toString(), heading, referenced.toList(), marks, marker, strong)
             }
+            boldDepth = 0
+            plainChars = 0
+            anyBold = false
             referenced.clear()
         }
 
         val tagPattern = Regex("(?s)<[^>]*>")
         var cursor = 0
         tagPattern.findAll(body).forEach { match ->
-            buffer.append(body.substring(cursor, match.range.first))
+            val piece = body.substring(cursor, match.range.first)
+            buffer.append(piece)
+            if (boldDepth == 0) plainChars += piece.count { !it.isWhitespace() }
             cursor = match.range.last + 1
             val tag = match.value
             val name = Regex("<\\s*/?\\s*([a-zA-Z0-9]+)").find(tag)?.groupValues?.get(1)?.lowercase()
@@ -669,6 +697,10 @@ object EpubToPdf {
                         buffer.setLength(0)
                         cellOpen = true
                     }
+                }
+                "strong", "b" -> {
+                    boldDepth = if (closing) (boldDepth - 1).coerceAtLeast(0) else boldDepth + 1
+                    if (!closing) anyBold = true
                 }
                 "br", "p", "div", "blockquote", "section", "article" -> flush()
                 "h1", "h2", "h3", "h4", "h5", "h6" -> {

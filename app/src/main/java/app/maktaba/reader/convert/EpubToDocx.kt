@@ -117,7 +117,7 @@ object EpubToDocx {
                 3 -> (base * 1.18f).toInt()
                 else -> base
             }
-            val bold = heading > 0 || look.bold
+            val bold = heading > 0 || look.bold || block.strong
             val align = when {
                 heading > 0 -> "both"
                 look.align == "center" -> "center"
