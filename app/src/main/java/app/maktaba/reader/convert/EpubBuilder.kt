@@ -50,7 +50,7 @@ class EpubBuilder(
 
             fun write(name: String, text: String) {
                 zip.putNextEntry(ZipEntry(name))
-                zip.write(text.toByteArray(Charsets.UTF_8))
+                zip.write(checked(name, text).toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
             }
 
@@ -78,6 +78,28 @@ class EpubBuilder(
             write("OEBPS/toc.ncx", ncx())
         }
         return out.toByteArray()
+    }
+
+    /**
+     * A file the reader cannot open is worse than a conversion that says it failed: every XML part
+     * is read back by a real parser before it goes into the zip, and a part that will not parse
+     * stops the conversion with the reason and the place, instead of shipping a broken book.
+     */
+    private fun checked(name: String, text: String): String {
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+        runCatching { factory.isNamespaceAware = true }
+        runCatching { factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        runCatching { factory.setFeature("http://xml.org/sax/features/external-general-entities", false) }
+        runCatching { factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        try {
+            factory.newDocumentBuilder().parse(org.xml.sax.InputSource(java.io.StringReader(text)))
+        } catch (e: Throwable) {
+            val where = (e as? org.xml.sax.SAXParseException)?.let {
+                " عند السطر ${it.lineNumber}، العمود ${it.columnNumber}"
+            }.orEmpty()
+            throw IllegalStateException("الملف الناتج غير صالح في $name$where")
+        }
+        return text
     }
 
     private fun page(body: String): String = """<?xml version="1.0" encoding="utf-8"?>
@@ -160,7 +182,7 @@ $points
             .format(java.util.Date())
 
     companion object {
-        fun escape(text: String): String = text
+        fun escape(text: String): String = xmlClean(text)
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")

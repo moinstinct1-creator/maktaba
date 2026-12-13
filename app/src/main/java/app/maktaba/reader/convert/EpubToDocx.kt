@@ -233,7 +233,7 @@ object EpubToDocx {
     private fun pageTwips(page: String): Pair<Int, Int> =
         if (page == "a4") 11906 to 16838 else 8391 to 11906
 
-    private fun esc(text: String): String = text
+    private fun esc(text: String): String = xmlClean(text)
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")

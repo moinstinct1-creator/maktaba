@@ -794,7 +794,7 @@ object DocxToEpub {
         }
     }
 
-    private fun esc(text: String): String = text
+    private fun esc(text: String): String = xmlClean(text)
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")

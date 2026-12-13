@@ -393,7 +393,7 @@ object EpubToFb2 {
         return out.toString()
     }
 
-    private fun escape(text: String): String = text
+    private fun escape(text: String): String = xmlClean(text)
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
