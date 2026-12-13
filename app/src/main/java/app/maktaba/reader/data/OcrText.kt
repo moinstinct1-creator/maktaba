@@ -112,6 +112,14 @@ object OcrText {
     /** The page as one line of text, in the order it was read. */
     fun text(words: List<Word>): String = words.joinToString(" ") { it.text }
 
+    /** The pages of this book that have been read, in order: what an export can be made of. */
+    fun pagesRead(context: Context, bookId: String): List<Int> =
+        folder(context, bookId).listFiles()
+            ?.mapNotNull { it.name.removeSuffix(".json").toIntOrNull() }
+            ?.distinct()
+            ?.sorted()
+            .orEmpty()
+
     /** True when a page has been read already, so a second look costs nothing. */
     fun has(context: Context, bookId: String, page: Int): Boolean = file(context, bookId, page).isFile
 }

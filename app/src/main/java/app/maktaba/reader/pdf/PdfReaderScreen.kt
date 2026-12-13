@@ -79,6 +79,7 @@ import app.maktaba.reader.data.OcrModels
 import app.maktaba.reader.data.OcrText
 import app.maktaba.reader.data.PdfMarks
 import app.maktaba.reader.ocr.OcrEngine
+import app.maktaba.reader.ocr.OcrExport
 import app.maktaba.reader.pdf.PdfFile
 import app.maktaba.reader.pdf.PdfOutline
 import app.maktaba.reader.pdf.PdfTextPage
@@ -2068,12 +2069,73 @@ fun PdfReaderScreen(
                             .align(Alignment.TopCenter)
                             .padding(top = 12.dp),
                     ) {
-                        Text(
-                            if (reading) "يُقرأ النصّ…" else readNote.orEmpty(),
-                            fontSize = 12.sp,
-                            color = Charcoal,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text(
+                                if (reading) "يُقرأ النصّ…" else readNote.orEmpty(),
+                                fontSize = 12.sp,
+                                color = Charcoal,
+                            )
+                            // What the read page can become once it has words: a note on the page
+                            // itself, and a text file he keeps. Both come from the same words the
+                            // selection already uses, so nothing new is read to make them.
+                            if (!reading) {
+                                val pageWordsNow = wordsOf(page).orEmpty()
+                                if (pageWordsNow.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        Text(
+                                            "اجعله ملاحظة",
+                                            fontSize = 12.sp,
+                                            color = Accent,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    // The note is anchored to the block the words
+                                                    // fill, not to a box drawn by hand; and it is
+                                                    // not written at all when the page has no
+                                                    // usable text or no usable geometry.
+                                                    val box = OcrExport.blockBox(pageWordsNow)
+                                                    val quote = OcrExport.pageText(pageWordsNow)
+                                                    readNote = if (box == null || quote.isBlank()) {
+                                                        "لا نصّ صالحًا في هذه الصفحة ليُجعل ملاحظة."
+                                                    } else {
+                                                        putMark(
+                                                            id = null,
+                                                            atPage = page,
+                                                            boxes = listOf(box),
+                                                            quote = quote,
+                                                            text = "",
+                                                            colour = notes.colours.firstOrNull()
+                                                                ?: HIGHLIGHT_COLOUR,
+                                                        )
+                                                        "صُنعت ملاحظة على الصفحة ${page + 1}."
+                                                    }
+                                                }
+                                                .padding(vertical = 4.dp),
+                                        )
+                                        Text(
+                                            "صدّر النصّ ملفًّا",
+                                            fontSize = 12.sp,
+                                            color = Accent,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    scope.launch {
+                                                        val done = withContext(Dispatchers.IO) {
+                                                            OcrExport.exportPage(
+                                                                context, loaded.title, page, pageWordsNow,
+                                                            )
+                                                        }
+                                                        readNote = done.fold(
+                                                            onSuccess = { "صُدِّر النصّ إلى التنزيلات." },
+                                                            onFailure = { "تعذّر التصدير: ${it.message}" },
+                                                        )
+                                                    }
+                                                }
+                                                .padding(vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
