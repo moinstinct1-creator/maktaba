@@ -17,6 +17,9 @@ object OdtToEpub {
     const val LOSS = "يضيع: مقاس الصفحة وهوامشها، وألوان النصّ وخلفياته، والخطوط المضمّنة، " +
         "وتخطيط الصفحات المتعددة الأعمدة؛ فالقارئ يعيد ترتيب النص على شاشته."
 
+    const val LIMIT = "وما لا تحمله الصيغة: مقاس الصفحة وهوامشها وتخطيط الأعمدة، " +
+        "فالقارئ يعيد ترتيب النصّ على شاشته."
+
     fun convert(bytes: ByteArray, title: String): Result<ByteArray> = runCatching {
         val entries = LinkedHashMap<String, ByteArray>()
         ZipInputStream(bytes.inputStream()).use { zip ->

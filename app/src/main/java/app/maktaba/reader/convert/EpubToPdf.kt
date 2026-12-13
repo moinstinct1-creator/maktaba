@@ -74,6 +74,14 @@ object EpubToPdf {
     /** A note as the book holds it: its own text, kept to be printed under the page it belongs to. */
     internal class Note(val id: String, val text: String) : Block
 
+    const val KEEPS = "يبقى: النصّ، والعناوين بمستوياتها، والتشديد، والجداول شبكةً بحدود، " +
+        "والقوائم بعلامتها وترقيمها، والصور، والحواشي أسفل الصفحة التي تحمل علامتها."
+
+    const val LOSS = "يضيع: شكل الكتاب كما صمّمه ناشره من الخطوط والألوان والهوامش، " +
+        "فالصفحة تُبنى بالخطّ والحجم والهوامش التي تختارها الآن."
+
+    const val LIMIT = "وما لا تحمله الصيغة: الرسم المتجه يخرج صورةً نقطية، فلا يبقى منه إلا شكله."
+
     fun convert(
         context: Context,
         file: File,

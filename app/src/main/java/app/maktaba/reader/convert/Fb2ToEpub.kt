@@ -14,6 +14,12 @@ object Fb2ToEpub {
         return head.contains("FictionBook", ignoreCase = true)
     }
 
+    const val KEEPS = "يبقى: النصّ، والعناوين بستة مستويات، والصور."
+
+    const val LOSS = "يضيع: شكل الكتاب، والتشديد المائل (لا يُقرأ من FB2)."
+
+    const val LIMIT = ""
+
     fun convert(bytes: ByteArray): ByteArray? = runCatching {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)

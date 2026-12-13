@@ -11,11 +11,10 @@ import java.io.File
  */
 object PdfToEpub {
 
-    const val KEEPS = "يبقى: النصّ الذي في الملف مرتّبًا في فصول، والعناوين، والصور المدمجة في مكانها."
+    const val KEEPS = "يبقى: النصّ الذي في الملف مرتّبًا في فصول، والعناوين المكتشفة بحجم خطّها، " +
+        "والصور المدمجة في مكانها."
 
-    const val LOSS = "يضيع: شكل الصفحة ومقاسها، والجداول تصير نصًّا، والهوامش تُدمج في النصّ، " +
-        "والصور المرسومة رسمًا متجهًا أو المقصوصة أو المضغوطة بـJPEG2000 لا تُستخرج فيُقال عددها، " +
-        "والصفحات المصوّرة بلا طبقة نصّ لا تُقرأ فتُسقط ويُقال عددها."
+    const val LOSS = "يضيع: شكل الصفحة ومقاسها، والحواشي تُدمج في النصّ."
 
     class Outcome(
         val bytes: ByteArray,
@@ -24,6 +23,9 @@ object PdfToEpub {
         val images: Int,
         val skipped: Int,
     )
+
+    const val LIMIT = "وما لا تحمله الصيغة: الجدول (يُكتب نصًّا)، والرسم المتجه، وصورة JPEG2000 " +
+        "(تُعدّ ولا تُستخرج)، والصفحة المصوّرة بلا طبقة نصّ (تُسقط ويُقال عددها)."
 
     fun convert(file: File, title: String, onProgress: (Float) -> Unit = {}): Result<Outcome> = runCatching {
         val pdf = PdfFile.open(file) ?: error("تعذّر فتح الملف")

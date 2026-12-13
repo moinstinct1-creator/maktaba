@@ -12,6 +12,12 @@ object CbzToEpub {
 
     private val PAGES = Regex("(?i).*\\.(jpe?g|png|webp|gif|bmp)$")
 
+    const val KEEPS = "يبقى: كل ما في الملف من صور، كل صفحة صورة."
+
+    const val LOSS = ""
+
+    const val LIMIT = "وما لا تحمله الصيغة: لا نصّ في الملف ليُحفظ."
+
     fun convert(bytes: ByteArray): ByteArray? = runCatching {
         val pages = ArrayList<Pair<String, ByteArray>>()
         ZipInputStream(bytes.inputStream()).use { zip ->

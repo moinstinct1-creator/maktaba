@@ -19,6 +19,8 @@ object EpubToOdt {
     const val LOSS = "يضيع: شكل الكتاب كما صمّمه ناشره (الخطوط والألوان والتخطيط)، " +
         "والقوائم تصير سطورًا بعلامتها، والشعر يصير فقرات، والحواشي تصير نصًّا في موضعها."
 
+    const val LIMIT = "وما لا تحمله الصيغة: تصميم الكتاب كما نشره ناشره (الخطوط والألوان والتخطيط)."
+
     fun convert(file: File, title: String): Result<ByteArray> = runCatching {
         val entries = LinkedHashMap<String, ByteArray>()
         ZipInputStream(file.inputStream()).use { zip ->

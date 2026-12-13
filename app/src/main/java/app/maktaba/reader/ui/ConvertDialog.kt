@@ -193,25 +193,36 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                 }
                 // What stays and what goes, before anything is written: he asked for the whole
                 // picture, not only the bill.
+                // One text per direction, and the same text is used before the conversion and
+                // after it: a warning that says one thing before and another after is worse than
+                // none, because it teaches him not to trust either.
                 val (keeps, loses) = when (direction) {
                     "fb2" -> EpubToFb2.KEEPS to EpubToFb2.LOSS
-                    "cbz" -> "يبقى: صور الكتاب بترتيب صفحاتها." to EpubToCbz.LOSS
+                    "cbz" -> EpubToCbz.KEEPS to EpubToCbz.LOSS
                     "odt" -> EpubToOdt.KEEPS to EpubToOdt.LOSS
                     "epub" -> if (book.format.uppercase() == "PDF") {
                         PdfToEpub.KEEPS to PdfToEpub.LOSS
                     } else {
-                        "يبقى: نصّ مستند Word وعناوينه." to "يضيع: تنسيق المستند."
+                        DocxToEpub.KEEPS to DocxToEpub.LOSS
                     }
                     "docx" -> if (book.format.uppercase() == "PDF") {
-                        PdfToEpub.KEEPS to PdfToEpub.LOSS
+                        PdfToDocx.KEEPS to PdfToDocx.LOSS
                     } else {
-                        "يبقى: النصّ والعناوين والصور والتشديد." to "يضيع: تنسيق الكتاب."
+                        EpubToDocx.KEEPS to EpubToDocx.LOSS
                     }
-                    else -> "يبقى: النصّ والعناوين." to
-                        "يضيع: شكل الصفحة عند ناشره، ويُبنى PDF بالشكل الذي تختاره الآن."
+                    else -> EpubToPdf.KEEPS to EpubToPdf.LOSS
+                }
+                val limit = when (direction) {
+                    "fb2" -> EpubToFb2.LIMIT
+                    "cbz" -> EpubToCbz.LIMIT
+                    "odt" -> EpubToOdt.LIMIT
+                    "epub" -> if (book.format.uppercase() == "PDF") PdfToEpub.LIMIT else DocxToEpub.LIMIT
+                    "docx" -> if (book.format.uppercase() == "PDF") PdfToDocx.LIMIT else EpubToDocx.LIMIT
+                    else -> EpubToPdf.LIMIT
                 }
                 Text(keeps, fontSize = 11.sp, color = Charcoal)
-                Text(loses, fontSize = 11.sp, color = Soft)
+                if (loses.isNotEmpty()) Text(loses, fontSize = 11.sp, color = Soft)
+                if (limit.isNotEmpty()) Text(limit, fontSize = 11.sp, color = Soft)
                 Spacer(Modifier.height(6.dp))
 
                 if (direction != "epub") {
@@ -430,15 +441,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                     }
                                     busy = false
                                     note = result.fold(
-                                        onSuccess = {
-                                            "تم التحويل، والملف في التنزيلات. " + when (direction) {
-                                                "fb2" -> "ما ضاع: التنسيق والخطوط، وموضع الصور داخل السطر، والجداول."
-                                                "cbz" -> "ما ضاع: نصّ الكتاب كلّه؛ بقي ما فيه من صور."
-                                                "docx" -> "ما ضاع: تنسيق الكتاب."
-                                                "epub" -> "ما ضاع: تنسيق مستند Word."
-                                                else -> ""
-                                            }
-                                        },
+                                        onSuccess = { "تم التحويل، والملف في التنزيلات. " + loses },
                                         onFailure = { "تعذّر التحويل: ${it.message ?: "سبب غير معروف"}" },
                                     )
                                 }
