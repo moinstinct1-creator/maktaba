@@ -44,6 +44,13 @@ data class PdfLook(
  */
 object EpubToPdf {
 
+    /**
+     * One build at a time. The preview is rebuilt on every change of a setting, and a slider sends
+     * many changes a second; two builds at once mean two documents and two pictures in memory, and
+     * on a phone that is a dead app rather than a slow one.
+     */
+    private val building = Any()
+
     internal sealed interface Block
     internal class Para(val text: String, val heading: Int) : Block
     internal class Pic(val bitmap: Bitmap) : Block
@@ -55,11 +62,13 @@ object EpubToPdf {
         look: PdfLook,
         onProgress: (Float) -> Unit = {},
     ): Result<Uri> = runCatching {
+        synchronized(building) {
         val document = build(context, file, look, Int.MAX_VALUE, onProgress)
         try {
             save(context, document, name(title))
         } finally {
             document.close()
+        }
         }
     }
 
@@ -69,9 +78,15 @@ object EpubToPdf {
      * rather than an imitation of it.
      */
     fun preview(context: Context, file: File, look: PdfLook): Bitmap? = runCatching {
+        synchronized(building) { previewOnce(context, file, look) }
+    }.getOrNull()
+
+    private fun previewOnce(context: Context, file: File, look: PdfLook): Bitmap? {
+        // A name of its own per preview: a file another preview is still reading must never be
+        // written over, which is how a picture of a half-written page used to come back.
+        val out = File(context.cacheDir, "convert-preview-${System.nanoTime()}.pdf")
         val document = build(context, file, look, 1) {}
         try {
-            val out = File(context.cacheDir, "convert-preview.pdf")
             java.io.FileOutputStream(out).use { document.writeTo(it) }
             android.graphics.pdf.PdfRenderer(
                 android.os.ParcelFileDescriptor.open(
@@ -92,13 +107,14 @@ object EpubToPdf {
                         null,
                         android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
                     )
-                    bitmap
+                    return bitmap
                 }
             }
         } finally {
             document.close()
+            runCatching { out.delete() }
         }
-    }.getOrNull()
+    }
 
     /** The pages themselves, built by the writer. [limit] stops it after that many pages. */
     private fun build(
@@ -127,7 +143,12 @@ object EpubToPdf {
                 "a4" -> 595 to 842
                 else -> 420 to 595
             }
-            val contentW = (pageW - 2 * look.marginPt).coerceAtLeast(60f)
+            // The margins are the reader's to choose, and a margin that leaves no room is refused
+            // rather than quietly squeezed: a page of nothing is worse than a word of explanation.
+            val contentW = pageW - 2 * look.marginPt
+            require(contentW >= 60f) { "الهوامش تترك للصفحة ${contentW.toInt()} نقطة، لا تكفي سطرًا" }
+            val contentH = pageH - 2 * look.marginPt
+            require(contentH >= 60f) { "الهوامش تترك للصفحة ${contentH.toInt()} نقطة في الارتفاع" }
             var number = 1
             var page = document.startPage(info(pageW, pageH, number))
             var canvas = page.canvas
@@ -139,7 +160,7 @@ object EpubToPdf {
                 document.finishPage(page)
                 number++
                 pagesWritten++
-                if (pagesWritten >= limit) {
+                if (pagesWritten >= limit || pagesWritten >= MAX_PAGES) {
                     stopped = true
                     return
                 }
@@ -162,6 +183,7 @@ object EpubToPdf {
                                 val layout = layoutOf(block, paint, contentW, look, align, justify)
                                 var line = 0
                                 while (line < layout.lineCount) {
+                                    if (stopped) break
                                     val room = pageH - look.marginPt - y
                                     if (room <= look.sizePt && y > look.marginPt) {
                                         newPage()
@@ -183,9 +205,10 @@ object EpubToPdf {
                                     canvas.restore()
                                     y += (layout.getLineBottom(last - 1) - layout.getLineTop(line)).toFloat()
                                     line = last
-                                    if (line < layout.lineCount) {
+                                    // A page already finished must never be finished again, and a
+                                    // build that has reached its last page stops drawing here.
+                                    if (line < layout.lineCount && !stopped) {
                                         newPage()
-                                        if (stopped) break
                                     }
                                 }
                                 y += if (block.heading > 0) look.sizePt * 0.8f else look.sizePt * 0.35f
@@ -223,6 +246,9 @@ object EpubToPdf {
         }
         return document
     }
+
+    /** A stop that keeps a runaway layout from eating the phone: no book is this long. */
+    private const val MAX_PAGES = 4000
 
     private fun info(width: Int, height: Int, number: Int): PdfDocument.PageInfo =
         PdfDocument.PageInfo.Builder(width, height, number).create()
