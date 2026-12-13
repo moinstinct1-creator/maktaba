@@ -53,6 +53,7 @@ import app.maktaba.reader.data.isArabicScript
 import app.maktaba.reader.readium.GARAMOND
 import app.maktaba.reader.readium.INTER_LATIN
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import java.io.File
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,6 +115,9 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
             previewing = false
             return@LaunchedEffect
         }
+        // A slider sends a change with every finger movement, and every change used to start a
+        // whole page build. The build waits for the finger to rest, so one look makes one preview.
+        delay(320)
         // A book the library turned into an EPUB has no Word document in hand any more: the file it
         // holds is the built book. Converting it again needs the document he brought.
         if (direction == "epub" && !library.hasSource(book)) {
@@ -121,7 +125,8 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
             previewing = false
             return@LaunchedEffect
         }
-        val built = withContext(Dispatchers.IO) {
+        val built = try {
+            withContext(Dispatchers.IO) {
             runCatching {
                 if (direction == "epub") {
                     val source = library.sourceFile(book) ?: return@runCatching null
@@ -131,6 +136,10 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                     EpubToPdf.preview(context, library.bookFile(book), look)
                 }
             }.getOrNull()
+            }
+        } catch (failure: Throwable) {
+            // A preview that cannot be built is a sentence, never a dead app.
+            null
         }
         if (direction == "epub") previewText = built as? String else previewPage = built as? Bitmap
         previewing = false
