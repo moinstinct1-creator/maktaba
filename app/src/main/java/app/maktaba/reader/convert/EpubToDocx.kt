@@ -46,6 +46,23 @@ object EpubToDocx {
         look: PdfLook,
         onProgress: (Float) -> Unit = {},
     ): Result<Uri> = runCatching {
+        val bytes = bytes(file, title, look, onProgress)
+        val target = File(context.cacheDir, "convert-${System.nanoTime()}.docx")
+        try {
+            target.writeBytes(bytes)
+            save(context, target, name(title))
+        } finally {
+            target.delete()
+        }
+    }
+
+    /** The document as bytes, with nothing written to a phone: what the tests hold on to. */
+    internal fun bytes(
+        file: File,
+        title: String,
+        look: PdfLook,
+        onProgress: (Float) -> Unit = {},
+    ): ByteArray {
         val font = family(look.font)
         val media = ArrayList<Pair<String, ByteArray>>()
         val body = StringBuilder()
@@ -62,7 +79,29 @@ object EpubToDocx {
             append("</w:rPr>")
         }
 
-        fun paragraph(text: String, heading: Int) {
+        val notesById = LinkedHashMap<String, String>()
+        val footnotes = ArrayList<Pair<Int, String>>()
+        var nextNote = 1
+
+        fun textRun(text: String, size: Int, bold: Boolean): String =
+            "<w:r>" + runProps(size, bold) + "<w:t xml:space=\"preserve\">" + esc(text) + "</w:t></w:r>"
+
+        /** A note as Word keeps it: a reference where the marker stood, the text at the page foot. */
+        fun noteReference(id: String, size: Int): String {
+            val text = notesById[id] ?: return ""
+            val number = nextNote++
+            footnotes += number to text
+            return "<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/>" +
+                "<w:vertAlign w:val=\"superscript\"/><w:sz w:val=\"" + size + "\"/>" +
+                "<w:szCs w:val=\"" + size + "\"/></w:rPr>" +
+                "<w:footnoteReference w:id=\"" + number + "\"/></w:r>"
+        }
+
+        fun paragraph(block: EpubToPdf.Para) {
+            val marker = block.marker
+            val text = if (marker != null) marker + " " + block.text else block.text
+            val shift = text.length - block.text.length
+            val heading = block.heading
             val base = (look.sizePt * 2).toInt().coerceAtLeast(2)
             val size = when (heading) {
                 1 -> (base * 1.6f).toInt()
@@ -81,15 +120,48 @@ object EpubToDocx {
             body.append("<w:p><w:pPr>")
             body.append("<w:bidi/>")
             body.append("<w:jc w:val=\"").append(align).append("\"/>")
+            if (marker != null) body.append("<w:ind w:start=\"360\" w:hanging=\"360\"/>")
             body.append("<w:spacing w:line=\"").append(line)
                 .append("\" w:lineRule=\"auto\" w:before=\"")
                 .append(if (heading > 0) 320 else 0)
                 .append("\" w:after=\"").append(if (heading > 0) 160 else 120).append("\"/>")
             body.append(runProps(size, bold))
             body.append("</w:pPr>")
-            body.append("<w:r>").append(runProps(size, bold))
-            body.append("<w:t xml:space=\"preserve\">").append(esc(text)).append("</w:t></w:r>")
+            var at = 0
+            block.marks.forEachIndexed { index, offset ->
+                val mark = offset + shift
+                val id = block.notes.getOrNull(index)
+                if (id == null || mark < at || mark > text.length) return@forEachIndexed
+                if (mark > at) body.append(textRun(text.substring(at, mark), size, bold))
+                body.append(noteReference(id, size))
+                at = mark
+            }
+            if (at < text.length) body.append(textRun(text.substring(at), size, bold))
             body.append("</w:p>")
+        }
+
+        /** A table as Word knows it: a grid of cells with borders, its first column on the right. */
+        fun table(block: EpubToPdf.Table) {
+            val columns = block.rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+            val size = (look.sizePt * 2).toInt().coerceAtLeast(2)
+            body.append("<w:tbl><w:tblPr><w:bidiVisual/>")
+            body.append("<w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>")
+            for (edge in listOf("top", "start", "bottom", "end", "insideH", "insideV")) {
+                body.append("<w:").append(edge)
+                    .append(" w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"000000\"/>")
+            }
+            body.append("</w:tblBorders></w:tblPr>")
+            for (cells in block.rows) {
+                body.append("<w:tr>")
+                for (column in 0 until columns) {
+                    body.append("<w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/></w:tcPr>")
+                    body.append("<w:p><w:pPr><w:bidi/><w:jc w:val=\"both\"/></w:pPr>")
+                    body.append(textRun(cells.getOrNull(column).orEmpty(), size, false))
+                    body.append("</w:p></w:tc>")
+                }
+                body.append("</w:tr>")
+            }
+            body.append("</w:tbl>")
         }
 
         fun picture(bitmap: Bitmap) {
@@ -133,10 +205,17 @@ object EpubToDocx {
                 }.getOrNull()
                 if (html != null) {
                     val base = entry.name.substringBeforeLast('/', "")
-                    EpubToPdf.blocks(html, base, zip).forEach { block ->
+                    val blocks = EpubToPdf.blocks(html, base, zip)
+                    // The notes of a chapter are known before its paragraphs are written, so a
+                    // paragraph can point at the note it carries.
+                    for (block in blocks) {
+                        if (block is EpubToPdf.Note) notesById[block.id] = block.text
+                    }
+                    for (block in blocks) {
                         when (block) {
-                            is EpubToPdf.Para -> paragraph(block.text, block.heading)
+                            is EpubToPdf.Para -> paragraph(block)
                             is EpubToPdf.Note -> Unit
+                            is EpubToPdf.Table -> table(block)
                             is EpubToPdf.Pic -> picture(block.bitmap)
                         }
                     }
@@ -166,8 +245,28 @@ object EpubToDocx {
             append("<w:bidi/></w:sectPr></w:body></w:document>")
         }
 
-        val target = File(context.cacheDir, "convert-${System.nanoTime()}.docx")
-        ZipOutputStream(target.outputStream().buffered()).use { out ->
+        val footnotesXml = buildString {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
+            append("<w:footnotes xmlns:w=\"").append(NS_W).append("\">")
+            append("<w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:pPr>")
+            append("<w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr>")
+            append("<w:r><w:separator/></w:r></w:p></w:footnote>")
+            append("<w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:pPr>")
+            append("<w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr>")
+            append("<w:r><w:continuationSeparator/></w:r></w:p></w:footnote>")
+            for ((number, text) in footnotes) {
+                append("<w:footnote w:id=\"").append(number).append("\"><w:p><w:pPr><w:bidi/>")
+                append("<w:spacing w:line=\"240\" w:lineRule=\"auto\"/><w:jc w:val=\"both\"/></w:pPr>")
+                append("<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/>")
+                append("<w:vertAlign w:val=\"superscript\"/></w:rPr><w:footnoteRef/></w:r>")
+                append("<w:r><w:t xml:space=\"preserve\"> ").append(esc(text))
+                append("</w:t></w:r></w:p></w:footnote>")
+            }
+            append("</w:footnotes>")
+        }
+
+        val zipBytes = ByteArrayOutputStream()
+        ZipOutputStream(zipBytes.buffered()).use { out ->
             fun put(name: String, text: String) {
                 out.putNextEntry(ZipEntry(name))
                 out.write(text.toByteArray(Charsets.UTF_8))
@@ -189,6 +288,7 @@ object EpubToDocx {
                     "<Default Extension=\"png\" ContentType=\"image/png\"/>" +
                     "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>" +
                     "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>" +
+                    "<Override PartName=\"/word/footnotes.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml\"/>" +
                     "</Types>",
             )
             put(
@@ -202,6 +302,7 @@ object EpubToDocx {
                 append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>")
                 append("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">")
                 append("<Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>")
+                append("<Relationship Id=\"rIdFootnotes\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/>")
                 media.forEachIndexed { i, (name, _) ->
                     append("<Relationship Id=\"rIdImg").append(i + 1)
                         .append("\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/")
@@ -211,6 +312,7 @@ object EpubToDocx {
             }
             put("word/_rels/document.xml.rels", rels)
             put("word/document.xml", document)
+            put("word/footnotes.xml", footnotesXml)
             put(
                 "word/styles.xml",
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
@@ -218,16 +320,19 @@ object EpubToDocx {
                     "<w:rFonts w:ascii=\"" + esc(font) + "\" w:hAnsi=\"" + esc(font) + "\" w:cs=\"" + esc(font) + "\"/>" +
                     "<w:sz w:val=\"" + (look.sizePt * 2).toInt() + "\"/>" +
                     "<w:szCs w:val=\"" + (look.sizePt * 2).toInt() + "\"/>" +
-                    "</w:rPr></w:rPrDefault></w:docDefaults></w:styles>",
+                    "</w:rPr></w:rPrDefault></w:docDefaults>" +
+                    "<w:style w:type=\"character\" w:styleId=\"FootnoteReference\">" +
+                    "<w:name w:val=\"footnote reference\"/><w:rPr>" +
+                    "<w:vertAlign w:val=\"superscript\"/></w:rPr></w:style>" +
+                    "<w:style w:type=\"paragraph\" w:styleId=\"FootnoteText\">" +
+                    "<w:name w:val=\"footnote text\"/><w:pPr>" +
+                    "<w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr>" +
+                    "<w:rPr><w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/></w:rPr></w:style>" +
+                    "</w:styles>",
             )
             media.forEach { (name, bytes) -> putBytes("word/media/$name", bytes) }
         }
-
-        try {
-            save(context, target, name(title))
-        } finally {
-            target.delete()
-        }
+        return zipBytes.toByteArray()
     }
 
     private fun pageTwips(page: String): Pair<Int, Int> =
