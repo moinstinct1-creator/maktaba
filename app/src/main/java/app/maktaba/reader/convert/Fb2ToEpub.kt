@@ -105,11 +105,19 @@ object Fb2ToEpub {
                         name == "title" && inBody -> {
                             inTitle = false
                             val text = currentTitle.toString().trim()
+                            // The depth of the section is the level of the title: FB2 nests its
+                            // sections instead of numbering its headings, so the nesting carries
+                            // six levels as EPUB does.
+                            val level = depth.coerceIn(1, 6)
                             if (depth <= 1 && chapterTitle.isEmpty()) {
                                 chapterTitle = text
-                                body.append("<h1>").append(EpubBuilder.escape(text)).append("</h1>\n")
+                                body.append("<h").append(level).append(">")
+                                    .append(EpubBuilder.escape(text))
+                                    .append("</h").append(level).append(">\n")
                             } else if (text.isNotEmpty()) {
-                                body.append("<h2>").append(EpubBuilder.escape(text)).append("</h2>\n")
+                                body.append("<h").append(level).append(">")
+                                    .append(EpubBuilder.escape(text))
+                                    .append("</h").append(level).append(">\n")
                             }
                         }
                         name == "section" && inBody -> depth--

@@ -12,7 +12,14 @@ object PdfText {
 
     data class Word(val text: String, val left: Float, val top: Float, val right: Float, val bottom: Float)
 
-    data class Page(val lines: List<String>, val words: List<Word>, val width: Float, val height: Float) {
+    data class Page(
+        val lines: List<String>,
+        val words: List<Word>,
+        val width: Float,
+        val height: Float,
+        /** The size the line is drawn at, so a heading can be told from the body by its height. */
+        val sizes: List<Float> = emptyList(),
+    ) {
         val text: String get() = lines.joinToString("\n")
     }
 
@@ -68,6 +75,7 @@ object PdfText {
             }
         }
         val texts = ArrayList<String>(lines.size)
+        val sizes = ArrayList<Float>(lines.size)
         val words = ArrayList<Word>()
         for (line in lines) {
             val ordered = readingOrder(line)
@@ -78,9 +86,10 @@ object PdfText {
             val text = lineWords.joinToString(" ") { it.text }
             if (text.isBlank()) continue
             texts += text
+            sizes += line.maxOf { it.size }
             words += lineWords
         }
-        return Page(texts, words, width, height)
+        return Page(texts, words, width, height, sizes)
     }
 
     private fun isArabic(ch: Char): Boolean =
