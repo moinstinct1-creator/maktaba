@@ -201,6 +201,8 @@ private fun PickedBars(
     open: Boolean,
     onHighlight: () -> Unit,
     onNote: () -> Unit,
+    /** «نسخ»: the words he selected, put on the clipboard. */
+    onCopy: () -> Unit = {},
     onMeaning: () -> Unit,
     onDelete: () -> Unit,
     onEraseHighlight: () -> Unit = {},
@@ -227,6 +229,7 @@ private fun PickedBars(
                     TextButton(onClick = onDelete) {
                         Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                     }
+                    TextButton(onClick = onCopy) { Text("نسخ") }
                     TextButton(onClick = onEdit) { Text("تعديل") }
                     TextButton(onClick = onEraseHighlight) {
                         Text("مسح التظليل", color = MaterialTheme.colorScheme.error)
@@ -348,6 +351,7 @@ fun PdfReaderScreen(
     val rtl = isRightToLeft(prefs.direction)
     val scrolling = prefs.pdfVertical
     val scope = rememberCoroutineScope()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
     var book by remember(bookId) { mutableStateOf<Book?>(null) }
     LaunchedEffect(bookId) {
@@ -1746,6 +1750,7 @@ fun PdfReaderScreen(
                             paper = ground,
                             filter = filter,
                             marks = Marks(layersOf(index)),
+                            washAlpha = prefs.highlightAlpha / 255f,
                             edge = sheetEdge,
                             sharp = renderZoom,
                             words = wordsOf(index),
@@ -1800,6 +1805,11 @@ fun PdfReaderScreen(
                     picked = pickedScroll,
                     open = openMark != null,
                     onHighlight = { saveMark("", notes.colours.firstOrNull() ?: HIGHLIGHT_COLOUR) },
+                    onCopy = {
+                        if (pickedScroll.isNotBlank()) {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(pickedScroll))
+                        }
+                    },
                     onNote = {
                         notes.startNote(
                             PdfMarks.cfiOf(page, pickedBoxes(wordsOf(page), pick)),
@@ -2016,6 +2026,7 @@ fun PdfReaderScreen(
 
                 if (sheet != null && fitted.x > 0f) {
                     OcrOverlay(
+                        washAlpha = prefs.highlightAlpha / 255f,
                         words = pageWords,
                         marks = marks.filter { it.page == page },
                         selected = pick,
@@ -2158,6 +2169,11 @@ fun PdfReaderScreen(
                     picked = picked,
                     open = openMark != null,
                     onHighlight = { saveMark("", notes.colours.firstOrNull() ?: HIGHLIGHT_COLOUR) },
+                    onCopy = {
+                        if (picked.isNotBlank()) {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(picked))
+                        }
+                    },
                     onNote = {
                         notes.startNote(
                             PdfMarks.cfiOf(page, pickedBoxes(pageWords, pick)),
@@ -3065,6 +3081,7 @@ private const val FIRST_LAYER = "layer-1"
 @Composable
 private fun ScrolledPage(
     index: Int,
+    washAlpha: Float = 0.34f,
     width: Int,
     paper: Color,
     filter: androidx.compose.ui.graphics.ColorFilter?,
@@ -3133,6 +3150,7 @@ private fun ScrolledPage(
                     // The column shares the gesture with its scroller, so a selection's own release
                     // must not be read as a tap that lets it go.
                     holdSelection = true,
+                    washAlpha = washAlpha,
                     words = words,
                     marks = pageMarks,
                     selected = selected,

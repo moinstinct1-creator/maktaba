@@ -46,6 +46,8 @@ fun OcrOverlay(
     zoom: Float,
     pan: Offset,
     onPick: (Pair<Int, Int>?) -> Unit,
+    /** How strong the wash under a mark is, from the reader's own setting. */
+    washAlpha: Float = HIGHLIGHT_ALPHA,
     /** True where the page shares the gesture with a scroller, so a selection's release is not a tap. */
     holdSelection: Boolean = false,
     onTapMark: (String) -> Unit = {},
@@ -78,7 +80,7 @@ fun OcrOverlay(
                 for (band in lineBands(mark.boxes)) {
                     drawRect(
                         // A wash, not a cover: the words beneath a highlight stay readable.
-                        color = Color(mark.colour).copy(alpha = HIGHLIGHT_ALPHA),
+                        color = Color(mark.colour).copy(alpha = washAlpha),
                         topLeft = page.topLeft + Offset(band[0] * page.width, band[1] * page.height),
                         size = Size((band[2] - band[0]) * page.width, (band[3] - band[1]) * page.height),
                     )

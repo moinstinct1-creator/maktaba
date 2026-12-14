@@ -167,7 +167,9 @@ fun ReadiumReaderScreen(
     // His notes on this book, kept in the app's database and drawn on the page by the reader.
     val notes = remember(bookId) { NotesState(library, bookId, scope, prefs) }
     LaunchedEffect(bookId) { notes.load() }
-    LaunchedEffect(notes.notes) { handle.drawNotes(notes.notes.mapNotNull { decorationOf(it) }) }
+    LaunchedEffect(notes.notes, prefs.highlightAlpha) {
+        handle.drawNotes(notes.notes.mapNotNull { decorationOf(it, prefs.highlightAlpha) })
+    }
     DisposableEffect(handle) {
         handle.onNoteTapped = { id -> notes.opened = notes.notes.firstOrNull { it.id == id } }
         onDispose { handle.onNoteTapped = null }
@@ -1096,10 +1098,10 @@ private fun GoToPageDialog(pages: Int, onGo: (Int) -> Unit, onClose: () -> Unit)
 }
 
 /** A note as the reader draws it: a highlight over the words it was made on, in its own colour. */
-private fun decorationOf(note: Note): Decoration? = runCatching {
+private fun decorationOf(note: Note, alpha: Int): Decoration? = runCatching {
     val locator = Locator.fromJSON(org.json.JSONObject(note.cfi)) ?: return null
     // The same wash the pages of a document take: the colour at a third, so the words under the
     // highlight stay readable — one rule for a book and for a page.
-    val wash = (note.colour and 0x00FFFFFF) or (0x57 shl 24)
+    val wash = (note.colour and 0x00FFFFFF) or (alpha shl 24)
     Decoration(note.id, locator, Decoration.Style.Highlight(wash, false))
 }.getOrNull()

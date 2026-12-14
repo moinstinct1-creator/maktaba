@@ -236,6 +236,17 @@ class ReaderPrefs(context: Context) {
         prefs.edit().putInt("selectionDelay", selectionDelay).apply()
     }
 
+    /**
+     * How strong the wash under a highlight is, from faint to firm. It is one number for the whole
+     * app: a book and a page take the same wash, so a mark reads the same in either.
+     */
+    var highlightAlpha by mutableStateOf(prefs.getInt("highlightAlpha", HIGHLIGHT_ALPHA_DEFAULT))
+
+    fun chooseHighlightAlpha(value: Int) {
+        highlightAlpha = value.coerceIn(HIGHLIGHT_ALPHA_MIN, HIGHLIGHT_ALPHA_MAX)
+        prefs.edit().putInt("highlightAlpha", highlightAlpha).apply()
+    }
+
     fun chooseKeepAwake(value: Boolean) {
         keepAwake = value
         prefs.edit().putBoolean("keepAwake", value).apply()
@@ -498,3 +509,10 @@ fun contrastRatio(a: Int, b: Int): Double {
 
 /** Whether a colour is dark enough that the engine should treat the page as a dark one. */
 fun isDarkColour(argb: Int): Boolean = luminanceOf(argb) < 0.35
+
+/** The wash he starts with: what the pages have had until now, so nothing changes until he moves it. */
+const val HIGHLIGHT_ALPHA_DEFAULT = 87
+
+/** From a whisper to nearly solid: past this the words under the mark are lost. */
+const val HIGHLIGHT_ALPHA_MIN = 40
+const val HIGHLIGHT_ALPHA_MAX = 170
