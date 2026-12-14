@@ -46,12 +46,17 @@ fun OcrOverlay(
     zoom: Float,
     pan: Offset,
     onPick: (Pair<Int, Int>?) -> Unit,
+    /** True where the page shares the gesture with a scroller, so a selection's release is not a tap. */
+    holdSelection: Boolean = false,
     onTapMark: (String) -> Unit = {},
     onClear: () -> Unit = {},
     onEdgeScroll: (Float) -> Unit = {},
     modifier: Modifier = Modifier.fillMaxSize(),
     found: Pair<Int, Int>? = null,
 ) {
+    // True from the moment a long press starts selecting until the next finger comes down, so the
+    // release that ends a selection is never mistaken for a tap on the page.
+    var selecting by remember { mutableStateOf(false) }
     if (words == null && marks.isEmpty()) return
     var anchor by remember { mutableStateOf<Int?>(null) }
     var stretching by remember { mutableStateOf(0) }
@@ -184,6 +189,7 @@ fun OcrOverlay(
                     .pointerInput(words) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { at ->
+                                selecting = true
                                 val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan)
                                 val index = point?.let { indexAt(words, it) }
                                 anchor = index
@@ -215,9 +221,21 @@ fun OcrOverlay(
                             },
                         )
                     }
+                    // The next finger that comes down belongs to a new gesture: from here a tap
+                    // counts as a tap again.
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            selecting = false
+                        }
+                    }
                     // A tap on a mark opens it; a tap anywhere else lets the selection go.
                     .pointerInput(marks) {
                         detectTapGestures { at ->
+                            // The release that ends a selection is the same gesture, not a tap: while
+                            // this flag stands, a tap is not read as one. It is cleared by the next
+                            // finger that comes down, so a deliberate tap after it still clears.
+                            if (holdSelection && selecting) return@detectTapGestures
                             val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan)
                             val hit = if (point == null) {
                                 null

@@ -2070,11 +2070,26 @@ fun PdfReaderScreen(
                             .padding(top = 12.dp),
                     ) {
                         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                            Text(
-                                if (reading) "يُقرأ النصّ…" else readNote.orEmpty(),
-                                fontSize = 12.sp,
-                                color = Charcoal,
-                            )
+                            // The card is his to put away: a tap on its words closes it, and it never
+                            // stays over the page once there is nothing left to say.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (reading) "يُقرأ النصّ…" else readNote.orEmpty(),
+                                    fontSize = 12.sp,
+                                    color = Charcoal,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (!reading) {
+                                    Text(
+                                        "إغلاق",
+                                        fontSize = 12.sp,
+                                        color = Accent,
+                                        modifier = Modifier
+                                            .clickable { readNote = null }
+                                            .padding(start = 12.dp, top = 2.dp, bottom = 2.dp),
+                                    )
+                                }
+                            }
                             // What the read page can become once it has words: a note on the page
                             // itself, and a text file he keeps. Both come from the same words the
                             // selection already uses, so nothing new is read to make them.
@@ -3115,6 +3130,9 @@ private fun ScrolledPage(
                 // The words of this page, if it has been read, over the picture at the size it is
                 // drawn at here: the same layer the single page uses, in the column's own terms.
                 OcrOverlay(
+                    // The column shares the gesture with its scroller, so a selection's own release
+                    // must not be read as a tap that lets it go.
+                    holdSelection = true,
                     words = words,
                     marks = pageMarks,
                     selected = selected,
