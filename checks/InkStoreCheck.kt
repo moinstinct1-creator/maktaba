@@ -85,7 +85,26 @@ fun main(args: Array<String>) {
     check("and the write is refused", !store.save("legacy-book", broken))
     check("so the good file is still there, unchanged", good.readBytes().contentEquals(goodBefore))
 
-    // 6. A real fixture, when one is named on the command line.
+    // 6. A version this build does not write is not read, and so cannot be rewritten lossily.
+    val newer = File(root, "newer.json")
+    newer.writeText("""{"version":2,"pages":{"0":[]}}""")
+    val newerBefore = newer.readBytes()
+    check("a file from a newer shape reads as unreadable", store.read("newer") is LoadedInk.Unreadable)
+    check("and its bytes are untouched", newer.readBytes().contentEquals(newerBefore))
+    val sameVersion = File(root, "v1.json")
+    sameVersion.writeText("""{"version":1,"pages":{"0":[]}}""")
+    check("the shape this build writes reads as read", store.read("v1") is LoadedInk.Read)
+    store.save("stamped", pages)
+    check(
+        "what it writes carries its own version",
+        File(root, "stamped.json").readText().contains("\"version\":1"),
+    )
+
+    val extra = File(root, "extra.json")
+    extra.writeText("""{"version":1,"pages":{"0":[]},"notes":{"a":1}}""")
+    check("a field this build does not know reads as unreadable", store.read("extra") is LoadedInk.Unreadable)
+
+    // 7. A real fixture, when one is named on the command line.
     args.getOrNull(1)?.let { path ->
         val real = File(path)
         val copy = File(root, "real.json")

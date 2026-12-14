@@ -46,6 +46,17 @@ class InkStore(private val dir: File) {
         if (!file.exists()) return LoadedInk.Absent
         val pages = runCatching {
             val root = JSONObject(file.readText())
+            // A file from a newer build may hold fields this one would drop on the way back out.
+            // Reading it as far as it goes and then writing it back would quietly lose them, so a
+            // version this build does not write is not read at all: the file is left as it is.
+            val version = if (root.has("version")) root.optInt("version", -1) else LEGACY_VERSION
+            if (version !in 1..FILE_VERSION) return@runCatching null
+            // A field this build does not know would be dropped on the way back out, so a file
+            // carrying one is left alone rather than rewritten without it.
+            val top = root.keys()
+            while (top.hasNext()) {
+                if (top.next() !in KNOWN_TOP) return@runCatching null
+            }
             val held = root.optJSONObject("pages") ?: return@runCatching null
             val out = LinkedHashMap<Int, List<InkLayer>>()
             val keys = held.keys()
@@ -78,6 +89,7 @@ class InkStore(private val dir: File) {
                     pagesJson.put(index.toString(), writeLayers(layers))
                 }
             }
+            root.put("version", FILE_VERSION)
             root.put("pages", pagesJson)
             next.writeText(root.toString())
             true
@@ -92,6 +104,15 @@ class InkStore(private val dir: File) {
     }
 
     companion object {
+        /** The shape this build writes. A file without a version is the shape written before it. */
+        const val FILE_VERSION = 1
+
+        /** What a file with no version at all is: the first shape, which is still read. */
+        private const val LEGACY_VERSION = 1
+
+        /** The only two things a file of this shape may hold at its top level. */
+        private val KNOWN_TOP = setOf("version", "pages")
+
         /**
          * Whether what is in memory is a shape worth writing at all. A page index that is negative,
          * a stroke with no points or a non-finite number, a box with no id: any of these would be

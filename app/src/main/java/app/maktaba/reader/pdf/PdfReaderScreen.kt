@@ -680,6 +680,14 @@ fun PdfReaderScreen(
     // mistake that cannot be undone from inside the app.
     var inkMayWrite by remember(loaded.id) { mutableStateOf(false) }
     var inkUnreadable by remember(loaded.id) { mutableStateOf(false) }
+    /** A write that did not land: the page shows it, so nothing looks saved when it is not. */
+    var inkSaveFailed by remember(loaded.id) { mutableStateOf(false) }
+    LaunchedEffect(inkUnreadable) {
+        // The marks could not be read, so there is nothing to write into: editing ends here and the
+        // tools say so, rather than taking marks that would never reach the file.
+        if (inkUnreadable) editing = false
+    }
+
     LaunchedEffect(loaded.id) {
         when (val ink = inkStore.read(loaded.id)) {
             is LoadedInk.Read -> {
@@ -701,8 +709,11 @@ fun PdfReaderScreen(
     }
     LaunchedEffect(pagesInk, inkMayWrite) {
         if (!inkMayWrite) return@LaunchedEffect
-        if (!InkStore.writable(pagesInk)) return@LaunchedEffect
-        inkStore.save(loaded.id, pagesInk)
+        if (!InkStore.writable(pagesInk)) {
+            inkSaveFailed = true
+            return@LaunchedEffect
+        }
+        inkSaveFailed = !inkStore.save(loaded.id, pagesInk)
     }
 
     LaunchedEffect(page, pages) {
@@ -2146,7 +2157,21 @@ fun PdfReaderScreen(
                             }
                         },
                     )
-                } else if (showRenderError) {
+                }
+                if (inkUnreadable) {
+                    // Said plainly, once, over the page: what happened, and that nothing was changed.
+                    NoticeCard(
+                        "لم نستطع قراءة التعديلات المحفوظة على هذا الملف، فلم يُلمس ملفها وبقي كما هو. " +
+                            "وضع التعديل متوقّف على هذا الكتاب، والقراءة كما هي.",
+                        Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+                    )
+                } else if (inkSaveFailed) {
+                    NoticeCard(
+                        "تعذّر حفظ التعديلات على هذا الكتاب. ما تراه على الصفحة لم يُكتب في ملفه.",
+                        Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+                    )
+                }
+                if (sheet != null && fitted.x > 0f) {
                     Text(
                         "تعذّر عرض الصفحة" + (renderError?.let { ": $it" } ?: ""),
                         color = Charcoal,
@@ -2934,7 +2959,11 @@ fun PdfReaderScreen(
                         Spacer(Modifier.size(4.dp))
                     }
                     if (prefs.pdfEditing) {
-                        IconButton(onClick = {
+                        // With the marks unreadable there is nothing to write into: the tool is
+                        // shown, and it does nothing, because drawing now would be lost in silence.
+                        IconButton(
+                            enabled = !inkUnreadable,
+                            onClick = {
                             // Editing no longer throws him out of «تمرير»: the mode he reads in is
                             // the mode he marks in, and a box there is written in where it stands.
                             editing = !editing
@@ -2943,7 +2972,11 @@ fun PdfReaderScreen(
                             Icon(
                                 if (editing) Icons.Filled.Check else Icons.Filled.Create,
                                 contentDescription = if (editing) "إنهاء الكتابة" else "الكتابة على الصفحة",
-                                tint = if (editing) Accent else Charcoal,
+                                tint = when {
+                                    inkUnreadable -> Soft
+                                    editing -> Accent
+                                    else -> Charcoal
+                                },
                             )
                         }
                     }
@@ -3412,6 +3445,20 @@ private const val NEW_BOX_WIDE = 0.5f
 
 /** The narrow highlighter tip, as a share of the broad one's width. */
 private const val NARROW_TIP = 0.62f
+
+/** One plain line over the page: what happened, and that nothing was written. */
+@Composable
+private fun NoticeCard(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        fontSize = 12.5.sp,
+        color = Cream,
+        modifier = modifier
+            .padding(horizontal = 14.dp)
+            .background(Charcoal.copy(alpha = 0.92f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    )
+}
 
 /** The layer a page starts with, so the first stroke has somewhere to go. */
 private const val FIRST_LAYER = "layer-1"
