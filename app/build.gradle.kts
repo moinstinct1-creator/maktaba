@@ -15,8 +15,8 @@ android {
         applicationId = "app.maktaba.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 141
-        versionName = "0.3.126"
+        versionCode = 142
+        versionName = "0.3.127"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
