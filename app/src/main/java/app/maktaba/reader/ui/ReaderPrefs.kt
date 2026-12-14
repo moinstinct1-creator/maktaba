@@ -8,6 +8,9 @@ import app.maktaba.reader.data.FontScript
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
+/** The strongest a band may be and still let the words under it read. */
+const val HIGHLIGHT_ALPHA_CEILING = 0.55f
+
 class ReaderPrefs(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("reader", Context.MODE_PRIVATE)
@@ -170,7 +173,10 @@ class ReaderPrefs(context: Context) {
     var highAlpha by mutableStateOf(prefs.getFloat("highAlpha", 0.32f))
 
     fun chooseHighAlpha(value: Float) {
-        highAlpha = value.coerceIn(0.15f, 1f)
+        // A band laid at full strength paints over the words it is meant to mark, and the page
+        // under it is a picture: nothing of the text comes back. The ceiling is where the letters
+        // still read through the colour.
+        highAlpha = value.coerceIn(0.15f, HIGHLIGHT_ALPHA_CEILING)
         prefs.edit().putFloat("highAlpha", highAlpha).apply()
     }
 

@@ -113,6 +113,7 @@ fun PageSurface(
     onMoveText: (Long, Float, Float) -> Unit = { _, _, _ -> },
     onGrabText: (Long) -> Unit = {},
     onDropText: () -> Unit = {},
+    onMeasuredText: (Long, Float, Float) -> Unit = { _, _, _ -> },
 ) {
     val shown = state.bitmap ?: return
     if (state.fittedX <= 0f) return
@@ -231,6 +232,7 @@ fun PageSurface(
                         onMove = onMoveText,
                         onGrab = onGrabText,
                         onDrop = onDropText,
+                        onMeasured = onMeasuredText,
                     )
                 }
             }
@@ -244,6 +246,8 @@ private fun BoxScope.Handle(
     where: Alignment,
     sx: Float,
     sy: Float,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
     onPull: (Float, Float) -> Unit,
 ) {
     Box(
@@ -254,7 +258,11 @@ private fun BoxScope.Handle(
             .background(Color.White, RoundedCornerShape(3.dp))
             .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(3.dp))
             .pointerInput(sx, sy) {
-                detectDragGestures { change, drag ->
+                detectDragGestures(
+                    onDragStart = { onStart() },
+                    onDragEnd = { onStop() },
+                    onDragCancel = { onStop() },
+                ) { change, drag ->
                     change.consume()
                     onPull(drag.x, drag.y)
                 }
@@ -308,6 +316,8 @@ internal fun TextOnPage(
     onMove: (Long, Float, Float) -> Unit = { _, _, _ -> },
     onGrab: (Long) -> Unit = {},
     onDrop: () -> Unit = {},
+    /** The size the words are actually drawn at, so a tap in their lower half still lands on them. */
+    onMeasured: (Long, Float, Float) -> Unit = { _, _, _ -> },
 ) {
     if (pageWidth <= 0f || pageHeight <= 0f) return
     val density = LocalDensity.current
@@ -370,18 +380,29 @@ internal fun TextOnPage(
                 .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(4.dp))
                 // A box he has taken hold of follows the finger, as it does in the notes app: the
                 // whole frame is the handle, and the handles on its edges are for its size.
+                .onSizeChanged { onMeasured(box.id, it.width.toFloat() / pageWidth, it.height.toFloat() / pageHeight) }
                 .let { base ->
-                    if (open) base else base.pointerInput(box.id, pageWidth, pageHeight) {
-                        detectDragGestures(
-                            onDragStart = { onGrab(box.id) },
-                            onDragEnd = { onDrop() },
-                            onDragCancel = { onDrop() },
-                            onDrag = { change, drag ->
-                                change.consume()
-                                onMove(box.id, drag.x / pageWidth, drag.y / pageHeight)
-                            },
-                        )
-                    }
+                    if (open) base else base
+                        // A box he is already holding answers the same two taps as one he is not:
+                        // a tap keeps hold of it, a second tap opens it where it stands. Without
+                        // this the only way back into a held box was to let go of it first.
+                        .pointerInput(box.id, pageWidth, pageHeight) {
+                            detectTapGestures(
+                                onTap = { onSelect(box.id) },
+                                onDoubleTap = { onOpen(box.id) },
+                            )
+                        }
+                        .pointerInput(box.id, pageWidth, pageHeight) {
+                            detectDragGestures(
+                                onDragStart = { onGrab(box.id) },
+                                onDragEnd = { onDrop() },
+                                onDragCancel = { onDrop() },
+                                onDrag = { change, drag ->
+                                    change.consume()
+                                    onMove(box.id, drag.x / pageWidth, drag.y / pageHeight)
+                                },
+                            )
+                        }
                 },
         ) {
             if (open) BasicTextField(
@@ -430,14 +451,16 @@ internal fun TextOnPage(
                 nextHigh = nextHigh.coerceIn(0.02f, 1f - nextY)
                 onBox(box.id, nextX, nextY, nextWide, nextHigh)
             }
-            Handle(Alignment.TopStart, -1f, -1f) { dx, dy -> pull(-1f, -1f, dx, dy) }
-            Handle(Alignment.TopCenter, 0f, -1f) { dx, dy -> pull(0f, -1f, dx, dy) }
-            Handle(Alignment.TopEnd, 1f, -1f) { dx, dy -> pull(1f, -1f, dx, dy) }
-            Handle(Alignment.CenterStart, -1f, 0f) { dx, dy -> pull(-1f, 0f, dx, dy) }
-            Handle(Alignment.CenterEnd, 1f, 0f) { dx, dy -> pull(1f, 0f, dx, dy) }
-            Handle(Alignment.BottomStart, -1f, 1f) { dx, dy -> pull(-1f, 1f, dx, dy) }
-            Handle(Alignment.BottomCenter, 0f, 1f) { dx, dy -> pull(0f, 1f, dx, dy) }
-            Handle(Alignment.BottomEnd, 1f, 1f) { dx, dy -> pull(1f, 1f, dx, dy) }
+            val start: () -> Unit = { onGrab(box.id) }
+            val stop: () -> Unit = { onDrop() }
+            Handle(Alignment.TopStart, -1f, -1f, start, stop) { dx, dy -> pull(-1f, -1f, dx, dy) }
+            Handle(Alignment.TopCenter, 0f, -1f, start, stop) { dx, dy -> pull(0f, -1f, dx, dy) }
+            Handle(Alignment.TopEnd, 1f, -1f, start, stop) { dx, dy -> pull(1f, -1f, dx, dy) }
+            Handle(Alignment.CenterStart, -1f, 0f, start, stop) { dx, dy -> pull(-1f, 0f, dx, dy) }
+            Handle(Alignment.CenterEnd, 1f, 0f, start, stop) { dx, dy -> pull(1f, 0f, dx, dy) }
+            Handle(Alignment.BottomStart, -1f, 1f, start, stop) { dx, dy -> pull(-1f, 1f, dx, dy) }
+            Handle(Alignment.BottomCenter, 0f, 1f, start, stop) { dx, dy -> pull(0f, 1f, dx, dy) }
+            Handle(Alignment.BottomEnd, 1f, 1f, start, stop) { dx, dy -> pull(1f, 1f, dx, dy) }
         }
     } else if (box.text.isNotEmpty()) {
         // «نمط الصندوق»: the words can stand alone, sit inside a line, or lie on a wash. Nothing is
@@ -455,6 +478,7 @@ internal fun TextOnPage(
             // A tap takes hold of the box and a real double tap opens it for writing, which is how
             // a box he made before is written in again. Nothing of this is armed unless the writing
             // tool is in his hand, so reading, selecting words and turning the page are untouched.
+            .onSizeChanged { onMeasured(box.id, it.width.toFloat() / pageWidth, it.height.toFloat() / pageHeight) }
             .let { base ->
                 if (!active) base else base
                     .pointerInput(box.id, pageWidth, pageHeight) {
