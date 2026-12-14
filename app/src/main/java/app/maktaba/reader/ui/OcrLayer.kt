@@ -52,6 +52,9 @@ fun OcrOverlay(
     modifier: Modifier = Modifier.fillMaxSize(),
     found: Pair<Int, Int>? = null,
 ) {
+    // When the last selection was handed over. A release that follows it is the same gesture,
+    // not a new tap on the page.
+    var pickedAt by remember { mutableStateOf(0L) }
     if (words == null && marks.isEmpty()) return
     var anchor by remember { mutableStateOf<Int?>(null) }
     var stretching by remember { mutableStateOf(0) }
@@ -203,14 +206,14 @@ fun OcrOverlay(
                             },
                             onDragEnd = {
                                 anchor = null
-                                live?.let { onPick(it) }
+                                live?.let { pickedAt = System.currentTimeMillis(); onPick(it) }
                                 live = null
                             },
                             // A long press that ends without a drag is still a choice: the word it
                             // took is handed over, or a mark would vanish the moment it was made.
                             onDragCancel = {
                                 anchor = null
-                                live?.let { onPick(it) }
+                                live?.let { pickedAt = System.currentTimeMillis(); onPick(it) }
                                 live = null
                             },
                         )
@@ -218,6 +221,10 @@ fun OcrOverlay(
                     // A tap on a mark opens it; a tap anywhere else lets the selection go.
                     .pointerInput(marks) {
                         detectTapGestures { at ->
+                            // The finger that has just made a selection lifts itself: that release is
+                            // not a tap, and it must not be read as one, or the selection would be
+                            // taken away in the same breath it was made.
+                            if (System.currentTimeMillis() - pickedAt < PICK_GRACE_MS) return@detectTapGestures
                             val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan)
                             val hit = if (point == null) {
                                 null
@@ -428,3 +435,6 @@ private const val HANDLE_REACH_DP = 24f
 
 /** The size of a handle on the page, in dp. */
 private const val KNOB_DP = 13f
+
+/** How long after a selection its own release is still that selection, and not a tap. */
+private const val PICK_GRACE_MS = 500L
