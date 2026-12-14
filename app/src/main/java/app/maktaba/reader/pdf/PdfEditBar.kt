@@ -369,7 +369,6 @@ fun PdfEditBar(
             MarkButton(Icons.AutoMirrored.Filled.Undo, "تراجع", canUndo, showHint, onClick = undoNow)
             MarkButton(Icons.AutoMirrored.Filled.Redo, "إعادة", canRedo, showHint, onClick = redoNow)
             Spacer(Modifier.width(3.dp))
-            MarkButton(Icons.Filled.Layers, "الطبقات", true, showHint, onClick = layersNow)
             MarkButton(Icons.Filled.Check, "انتهى", true, showHint, onClick = doneNow)
         }
 

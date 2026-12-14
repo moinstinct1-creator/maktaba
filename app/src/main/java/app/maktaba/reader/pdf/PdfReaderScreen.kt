@@ -408,10 +408,8 @@ fun PdfReaderScreen(
     var tool by remember { mutableStateOf(EditTool.Highlighter) }
     /** The box a tap has taken hold of: framed, with its corners, but not open for writing. */
     var selectedText by remember { mutableStateOf<Long?>(null) }
-    /** The last tap with the writing tool, so a second tap in the same place opens the box. */
-    var lastTextTap by remember { mutableStateOf<Pair<Long, InkPoint>?>(null) }
-    /** The box a finger is carrying, and where that finger was on the page. */
-    var movingText by remember { mutableStateOf<Pair<Long, FloatArray>?>(null) }
+    /** The box a finger is carrying, so the column holds still while he moves it. */
+    var movingText by remember { mutableStateOf<Long?>(null) }
     var nib by remember { mutableStateOf(Nib.Fountain) }
     var inkColour by remember { mutableStateOf(INK_COLOURS.first()) }
     var inkSize by remember { mutableStateOf(0.4f) }
@@ -1186,34 +1184,43 @@ fun PdfReaderScreen(
         openText = box.id
     }
 
+    /** Opening a box for writing puts the writing strip on it, in the mode he is reading in. */
+    fun openTextFor(id: Long) {
+        val box = layersOf(page).flatMap { it.texts }.firstOrNull { it.id == id } ?: return
+        openBox(box)
+    }
+
     /**
-     * A tap with the writing tool. On a box it takes hold of the box: the frame and its corners
-     * come, and it can be moved and sized. A second tap in the same place opens it for writing,
-     * which is how a box made yesterday is written in again, where he put it. Away from every box
-     * it starts a new one where he tapped.
+     * The same three things on a page of the column. «تمرير» is how he reads, so a box there is
+     * written in, moved and sized through the same records the single page uses, keyed by the page
+     * the box stands on rather than by the page the screen has in hand.
      */
-    fun tapText(at: Offset) {
-        val spot = onPage(at) ?: return
-        val box = textBoxAt(spot)
-        if (box == null) {
-            lastTextTap = null
-            selectedText = null
-            openText = null
-            placeText(spot)
-            return
+    fun changeTextOn(index: Int, id: Long, change: (InkText) -> InkText) {
+        withLayers(
+            index,
+            layersOf(index).map { layer ->
+                if (layer.texts.any { it.id == id }) {
+                    layer.copy(texts = layer.texts.map { if (it.id == id) change(it) else it })
+                } else {
+                    layer
+                }
+            },
+        )
+    }
+
+    fun moveTextOn(index: Int, id: Long, dx: Float, dy: Float) {
+        changeTextOn(index, id) {
+            it.copy(
+                x = (it.x + dx).coerceIn(0f, 1f - it.wide.coerceIn(0.12f, 1f)),
+                y = (it.y + dy).coerceIn(0f, 0.95f),
+            )
         }
-        val last = lastTextTap
-        val now = System.currentTimeMillis()
-        if (last != null && now - last.first < 360L &&
-            abs(last.second.x - spot.x) < 0.05f && abs(last.second.y - spot.y) < 0.05f
-        ) {
-            lastTextTap = null
-            openBox(box)
-            return
-        }
-        lastTextTap = now to spot
-        selectedText = box.id
-        openText = null
+    }
+
+    fun openTextOn(index: Int, id: Long) {
+        val box = layersOf(index).flatMap { it.texts }.firstOrNull { it.id == id } ?: return
+        page = index
+        openBox(box)
     }
 
     /** A box he has hold of follows his finger. */
@@ -1233,27 +1240,6 @@ fun PdfReaderScreen(
                 }
             },
         )
-    }
-
-    /**
-     * True while a finger is carrying a box he has taken hold of: the box moves with it, and the
-     * page stays where it is. False hands the finger back to the page, which moves it as before.
-     */
-    fun holdText(at: Offset): Boolean {
-        val spot = onPage(at) ?: return false
-        val carrying = movingText
-        if (carrying != null) {
-            moveText(carrying.first, spot.x - carrying.second[0], spot.y - carrying.second[1])
-            movingText = carrying.first to floatArrayOf(spot.x, spot.y)
-            return true
-        }
-        val id = selectedText ?: return false
-        val box = layersOf(page).flatMap { it.texts }.firstOrNull { it.id == id } ?: return false
-        if (!box.holds(spot.x, spot.y)) return false
-        // One step to undo for the whole move, not one for every step of the finger.
-        keepUndo()
-        movingText = id to floatArrayOf(spot.x, spot.y)
-        return true
     }
 
     /** The words he types, and the way he set them, put back into the record of the page. */
@@ -1644,13 +1630,10 @@ fun PdfReaderScreen(
                                 }
                                 change.consume()
                                 taken = true
-                            } else if (editing && tool == EditTool.Text && holdText(change.position)) {
-                                // A box he has hold of follows the finger; nothing is drawn.
-                                change.consume()
-                                taken = true
-                            } else if (editing && !dropping && tool != EditTool.Pan &&
-                                tool != EditTool.Text
-                            ) {
+                            } else if (editing && tool == EditTool.Text) {
+                                // The box under the finger takes it: it is held, moved and sized by
+                                // its own frame, in this mode and in the column alike.
+                            } else if (editing && !dropping && tool != EditTool.Pan) {
                                 // A finger on the page writes; two fingers still bring it closer.
                                 when (tool) {
                                     EditTool.Eraser -> eraseAt(change.position)
@@ -1734,7 +1717,12 @@ fun PdfReaderScreen(
                             taken = true
                         } else if (tool == EditTool.Text) {
                             if (!pinching && travelled.getDistance() < viewConfiguration.touchSlop) {
-                                tapText(down.position)
+                                val spot = onPage(down.position)
+                                if (spot != null && textBoxAt(spot) == null) {
+                                    selectedText = null
+                                    openText = null
+                                    placeText(spot)
+                                }
                             }
                         } else {
                             finishStroke()
@@ -1839,7 +1827,7 @@ fun PdfReaderScreen(
                     modifier = Modifier.fillMaxSize(),
                     // While he is picking words out of a page the column holds still: the finger
                     // belongs to the selection then, not to the scroll.
-                    userScrollEnabled = pick == null && !pinchingNow,
+                    userScrollEnabled = pick == null && !pinchingNow && movingText == null,
                     contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
                 ) {
                     items(count = pages) { index ->
@@ -1875,6 +1863,25 @@ fun PdfReaderScreen(
                             onEdgeScroll = { delta ->
                                 scope.launch { listState.scrollBy(delta) }
                             },
+                            textActive = editing && tool == EditTool.Text,
+                            openBoxId = openText,
+                            selectedBoxId = selectedText,
+                            onText = { id, typed -> changeTextOn(index, id) { it.copy(text = typed) } },
+                            onBoxShape = { id, x, y, wide, high ->
+                                changeTextOn(index, id) {
+                                    it.copy(
+                                        x = x.coerceIn(0f, 0.98f),
+                                        y = y.coerceIn(0f, 0.98f),
+                                        wide = wide.coerceIn(0.12f, 1f),
+                                        high = high.coerceIn(0.02f, 1f),
+                                    )
+                                }
+                            },
+                            onSelectBox = { id -> selectedText = id; openText = null },
+                            onOpenBox = { id -> openTextOn(index, id) },
+                            onMoveBox = { id, dx, dy -> moveTextOn(index, id, dx, dy) },
+                            onGrabBox = { id -> keepUndo(); movingText = id },
+                            onDropBox = { movingText = null },
                             draw = {
                                 draw(
                                     index,
@@ -1978,9 +1985,22 @@ fun PdfReaderScreen(
                             selectedText = selectedText,
                         ),
                         onText = textEdited,
-                        onBox = { id, wide, high ->
-                            changeText(id) { it.copy(wide = wide, high = high) }
+                        onBox = { id, x, y, wide, high ->
+                            changeText(id) {
+                                it.copy(
+                                    x = x.coerceIn(0f, 0.98f),
+                                    y = y.coerceIn(0f, 0.98f),
+                                    wide = wide.coerceIn(0.12f, 1f),
+                                    high = high.coerceIn(0.02f, 1f),
+                                )
+                            }
                         },
+                        textActive = editing && tool == EditTool.Text,
+                        onSelectText = { id -> selectedText = id; openText = null },
+                        onOpenText = { id -> openTextFor(id) },
+                        onMoveText = { id, dx, dy -> moveText(id, dx, dy) },
+                        onGrabText = { id -> keepUndo(); movingText = id },
+                        onDropText = { movingText = null },
                     )
                 } else if (showRenderError) {
                     Text(
@@ -2880,7 +2900,6 @@ fun PdfReaderScreen(
                                 openText = null
                                 selectedText = null
                                 movingText = null
-                                lastTextTap = null
                             }
                         },
                         nib = nib,
@@ -3189,6 +3208,29 @@ fun PdfReaderScreen(
                         Text("‹", fontSize = 18.sp, color = Soft)
                     }
                     Spacer(Modifier.height(12.dp))
+                    // «الطبقات»: his old marks, and which of them is hidden. It used to sit in the
+                    // editing strip; it is management of what is already on the page, not one of the
+                    // two tools, so it lives here and the strip stays two tools wide.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .clickable {
+                                settingsOpen = false
+                                layersOpen = true
+                            }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "طبقات الصفحة",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Charcoal,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("‹", fontSize = 18.sp, color = Soft)
+                    }
+                    Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(
                             "انتهى",
@@ -3228,6 +3270,17 @@ private fun ScrolledPage(
     onTapMark: (String) -> Unit,
     onClear: () -> Unit,
     onEdgeScroll: (Float) -> Unit,
+    /** Whether the writing tool is in his hand here, and which box on this page it has hold of. */
+    textActive: Boolean = false,
+    openBoxId: Long? = null,
+    selectedBoxId: Long? = null,
+    onText: (Long, String) -> Unit = { _, _ -> },
+    onBoxShape: (Long, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
+    onSelectBox: (Long) -> Unit = {},
+    onOpenBox: (Long) -> Unit = {},
+    onMoveBox: (Long, Float, Float) -> Unit = { _, _, _ -> },
+    onGrabBox: (Long) -> Unit = {},
+    onDropBox: () -> Unit = {},
     draw: suspend () -> Bitmap?,
 ) {
     // The picture of this page stays on the screen while the next one is drawn. It used to be
@@ -3308,9 +3361,16 @@ private fun ScrolledPage(
                                 box = box,
                                 pageWidth = shown.width.toFloat(),
                                 pageHeight = shown.height.toFloat(),
-                                open = false,
-                                onText = {},
-                                onBox = { _, _, _ -> },
+                                open = box.id == openBoxId,
+                                selected = box.id == selectedBoxId,
+                                active = textActive,
+                                onText = { typed -> onText(box.id, typed) },
+                                onBox = { id, x, y, wide, high -> onBoxShape(id, x, y, wide, high) },
+                                onSelect = onSelectBox,
+                                onOpen = onOpenBox,
+                                onMove = onMoveBox,
+                                onGrab = onGrabBox,
+                                onDrop = onDropBox,
                             )
                         }
                     }

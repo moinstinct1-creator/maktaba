@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -104,7 +105,14 @@ data class PageSurfaceState(
 fun PageSurface(
     state: PageSurfaceState,
     onText: (Long, String) -> Unit,
-    onBox: (Long, Float, Float) -> Unit,
+    onBox: (Long, Float, Float, Float, Float) -> Unit,
+    /** Whether the writing tool is in his hand: a box only answers a finger then. */
+    textActive: Boolean = false,
+    onSelectText: (Long) -> Unit = {},
+    onOpenText: (Long) -> Unit = {},
+    onMoveText: (Long, Float, Float) -> Unit = { _, _, _ -> },
+    onGrabText: (Long) -> Unit = {},
+    onDropText: () -> Unit = {},
 ) {
     val shown = state.bitmap ?: return
     if (state.fittedX <= 0f) return
@@ -215,8 +223,14 @@ fun PageSurface(
                         pageHeight = state.fittedY,
                         open = box.id == state.openText,
                         selected = box.id == state.selectedText,
+                        active = textActive,
                         onText = { typed -> onText(box.id, typed) },
                         onBox = onBox,
+                        onSelect = onSelectText,
+                        onOpen = onOpenText,
+                        onMove = onMoveText,
+                        onGrab = onGrabText,
+                        onDrop = onDropText,
                     )
                 }
             }
@@ -224,9 +238,9 @@ fun PageSurface(
     }
 }
 
-/** One corner of the frame he is writing in: pull it, and the box takes the size he gives it. */
+/** One handle of the frame he is writing in: pull it, and the box takes the size he gives it. */
 @Composable
-private fun BoxScope.Corner(
+private fun BoxScope.Handle(
     where: Alignment,
     sx: Float,
     sy: Float,
@@ -235,17 +249,14 @@ private fun BoxScope.Corner(
     Box(
         Modifier
             .align(where)
-            .offset(
-                x = if (sx < 0f) (-7).dp else 7.dp,
-                y = if (sy < 0f) (-7).dp else 7.dp,
-            )
-            .size(14.dp)
+            .offset(x = 7.dp * sx, y = 7.dp * sy)
+            .size(if (sx == 0f || sy == 0f) 11.dp else 14.dp)
             .background(Color.White, RoundedCornerShape(3.dp))
             .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(3.dp))
-            .pointerInput(Unit) {
+            .pointerInput(sx, sy) {
                 detectDragGestures { change, drag ->
                     change.consume()
-                    onPull(sx * drag.x, sy * drag.y)
+                    onPull(drag.x, drag.y)
                 }
             },
     )
@@ -287,8 +298,16 @@ internal fun TextOnPage(
     pageHeight: Float,
     open: Boolean,
     selected: Boolean = false,
+    /** Whether the writing tool is in his hand: only then does a tap on the words mean anything. */
+    active: Boolean = false,
     onText: (String) -> Unit,
-    onBox: (Long, Float, Float) -> Unit,
+    /** Where the box sits and how big it is, after a corner or an edge of it was pulled. */
+    onBox: (Long, Float, Float, Float, Float) -> Unit,
+    onSelect: (Long) -> Unit = {},
+    onOpen: (Long) -> Unit = {},
+    onMove: (Long, Float, Float) -> Unit = { _, _, _ -> },
+    onGrab: (Long) -> Unit = {},
+    onDrop: () -> Unit = {},
 ) {
     if (pageWidth <= 0f || pageHeight <= 0f) return
     val density = LocalDensity.current
@@ -348,7 +367,22 @@ internal fun TextOnPage(
                 .let { base -> if (high != null) base.height(high) else base }
                 .onSizeChanged { autoHigh = it.height.toFloat() }
                 .background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
-                .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(4.dp)),
+                .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(4.dp))
+                // A box he has taken hold of follows the finger, as it does in the notes app: the
+                // whole frame is the handle, and the handles on its edges are for its size.
+                .let { base ->
+                    if (open) base else base.pointerInput(box.id, pageWidth, pageHeight) {
+                        detectDragGestures(
+                            onDragStart = { onGrab(box.id) },
+                            onDragEnd = { onDrop() },
+                            onDragCancel = { onDrop() },
+                            onDrag = { change, drag ->
+                                change.consume()
+                                onMove(box.id, drag.x / pageWidth, drag.y / pageHeight)
+                            },
+                        )
+                    }
+                },
         ) {
             if (open) BasicTextField(
                 value = shown,
@@ -371,19 +405,39 @@ internal fun TextOnPage(
                 style = style,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp),
             )
-            val pull: (Float, Float) -> Unit = { dx, dy ->
-                val baseHigh = if (box.high > 0f) box.high
+            // Eight handles, as his picture of the box has them: four corners that take both
+            // directions, and four on the middle of each edge that take one. A handle on the left
+            // or the top moves that edge, so the box grows the way the finger goes.
+            val pull: (Float, Float, Float, Float) -> Unit = { sx, sy, dx, dy ->
+                val stepX = dx / pageWidth
+                val stepY = dy / pageHeight
+                var nextX = box.x
+                var nextY = box.y
+                var nextWide = box.wide.coerceIn(0.12f, 1f)
+                var nextHigh = if (box.high > 0f) box.high
                 else (autoHigh / pageHeight).coerceAtLeast(0.02f)
+                if (sx < 0f) { nextX += stepX; nextWide -= stepX }
+                if (sx > 0f) nextWide += stepX
+                if (sy < 0f) { nextY += stepY; nextHigh -= stepY }
+                if (sy > 0f) nextHigh += stepY
+                if (nextWide < 0.12f) { nextX -= 0.12f - nextWide; nextWide = 0.12f }
+                if (nextHigh < 0.02f) { nextY -= 0.02f - nextHigh; nextHigh = 0.02f }
                 onBox(
                     box.id,
-                    (box.wide + dx / pageWidth).coerceIn(0.12f, 1f),
-                    (baseHigh + dy / pageHeight).coerceIn(0.02f, 1f),
+                    nextX.coerceIn(0f, 0.98f),
+                    nextY.coerceIn(0f, 0.98f),
+                    nextWide.coerceIn(0.12f, 1f),
+                    nextHigh.coerceIn(0.02f, 1f),
                 )
             }
-            Corner(Alignment.TopStart, -1f, -1f, pull)
-            Corner(Alignment.TopEnd, 1f, -1f, pull)
-            Corner(Alignment.BottomStart, -1f, 1f, pull)
-            Corner(Alignment.BottomEnd, 1f, 1f, pull)
+            Handle(Alignment.TopStart, -1f, -1f) { dx, dy -> pull(-1f, -1f, dx, dy) }
+            Handle(Alignment.TopCenter, 0f, -1f) { dx, dy -> pull(0f, -1f, dx, dy) }
+            Handle(Alignment.TopEnd, 1f, -1f) { dx, dy -> pull(1f, -1f, dx, dy) }
+            Handle(Alignment.CenterStart, -1f, 0f) { dx, dy -> pull(-1f, 0f, dx, dy) }
+            Handle(Alignment.CenterEnd, 1f, 0f) { dx, dy -> pull(1f, 0f, dx, dy) }
+            Handle(Alignment.BottomStart, -1f, 1f) { dx, dy -> pull(-1f, 1f, dx, dy) }
+            Handle(Alignment.BottomCenter, 0f, 1f) { dx, dy -> pull(0f, 1f, dx, dy) }
+            Handle(Alignment.BottomEnd, 1f, 1f) { dx, dy -> pull(1f, 1f, dx, dy) }
         }
     } else if (box.text.isNotEmpty()) {
         // «نمط الصندوق»: the words can stand alone, sit inside a line, or lie on a wash. Nothing is
@@ -397,6 +451,29 @@ internal fun TextOnPage(
                     2 -> base.background(Color(box.colour).copy(alpha = 0.10f), RoundedCornerShape(3.dp))
                     else -> base
                 }
+            }
+            // A tap takes hold of the box and a real double tap opens it for writing, which is how
+            // a box he made before is written in again. Nothing of this is armed unless the writing
+            // tool is in his hand, so reading, selecting words and turning the page are untouched.
+            .let { base ->
+                if (!active) base else base
+                    .pointerInput(box.id, pageWidth, pageHeight) {
+                        detectTapGestures(
+                            onTap = { onSelect(box.id) },
+                            onDoubleTap = { onOpen(box.id) },
+                        )
+                    }
+                    .pointerInput(box.id, pageWidth, pageHeight) {
+                        detectDragGestures(
+                            onDragStart = { onGrab(box.id) },
+                            onDragEnd = { onDrop() },
+                            onDragCancel = { onDrop() },
+                            onDrag = { change, drag ->
+                                change.consume()
+                                onMove(box.id, drag.x / pageWidth, drag.y / pageHeight)
+                            },
+                        )
+                    }
             }
             .padding(horizontal = 3.dp, vertical = 2.dp)
         Text(shown, style = style, modifier = frame)
