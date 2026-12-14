@@ -675,18 +675,33 @@ fun PdfReaderScreen(
         }
     }
 
-    // The marks are read before anything may write them. Two effects, one reading and one saving,
-    // meant the save of an empty page could be the one that ran first and put an empty file over
-    // his work — and the read that followed would then read the empty file back. The read now says
-    // when it is safe to write, and nothing is written until it does.
-    var inkReady by remember(loaded.id) { mutableStateOf(false) }
+    // The marks are read before anything may write them, and a file this build cannot read is left
+    // exactly as it is with no writing at all: an empty save over a file nobody has read is the one
+    // mistake that cannot be undone from inside the app.
+    var inkMayWrite by remember(loaded.id) { mutableStateOf(false) }
+    var inkUnreadable by remember(loaded.id) { mutableStateOf(false) }
     LaunchedEffect(loaded.id) {
-        val ink = inkStore.loadForWriting(loaded.id)
-        pagesInk = ink.pages
-        inkReady = ink.mayWrite
+        when (val ink = inkStore.read(loaded.id)) {
+            is LoadedInk.Read -> {
+                pagesInk = ink.pages
+                inkMayWrite = true
+                inkUnreadable = false
+            }
+            LoadedInk.Absent -> {
+                pagesInk = emptyMap()
+                inkMayWrite = true
+                inkUnreadable = false
+            }
+            LoadedInk.Unreadable -> {
+                pagesInk = emptyMap()
+                inkMayWrite = false
+                inkUnreadable = true
+            }
+        }
     }
-    LaunchedEffect(pagesInk, inkReady) {
-        if (!inkReady) return@LaunchedEffect
+    LaunchedEffect(pagesInk, inkMayWrite) {
+        if (!inkMayWrite) return@LaunchedEffect
+        if (!InkStore.writable(pagesInk)) return@LaunchedEffect
         inkStore.save(loaded.id, pagesInk)
     }
 
@@ -922,7 +937,8 @@ fun PdfReaderScreen(
                 "${inkHere.sumOf { it.strokes.size }} خط، " +
                 "${inkHere.sumOf { it.texts.size }} مربع نص، " +
                 "المخفي منها ${inkHere.count { !it.visible }}"
-            lines += "الحبر في الذاكرة: ${pagesInk.size} صفحة — الحفظ ${if (inkReady) "مفتوح" else "موقوف"}" +
+            lines += "الحبر في الذاكرة: ${pagesInk.size} صفحة — الحفظ ${if (inkMayWrite) "مفتوح" else "موقوف"}" +
+                (if (inkUnreadable) " (ملف العلامات غير مقروء، وهو كما هو)" else "") +
                 " — المحدَّد ${selectedText ?: "لا شيء"}، المفتوح ${openText ?: "لا شيء"}"
             val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
             lines += "اللغة المطلوبة: " + language.ifBlank { "لا نموذج على الجهاز" }
