@@ -83,6 +83,8 @@ data class PageSurfaceState(
     val laser: List<Pair<Long, InkStroke>>,
     val laserNow: Long,
     val openText: Long?,
+    /** The box a tap has taken hold of: framed, with its corners, and not open for writing. */
+    val selectedText: Long? = null,
     /** The hairline round the sheet, so a page on its own has an edge and is not the ground itself. */
     val edge: Color = Color.Transparent,
     /**
@@ -212,6 +214,7 @@ fun PageSurface(
                         pageWidth = state.fittedX,
                         pageHeight = state.fittedY,
                         open = box.id == state.openText,
+                        selected = box.id == state.selectedText,
                         onText = { typed -> onText(box.id, typed) },
                         onBox = onBox,
                     )
@@ -283,6 +286,7 @@ internal fun TextOnPage(
     pageWidth: Float,
     pageHeight: Float,
     open: Boolean,
+    selected: Boolean = false,
     onText: (String) -> Unit,
     onBox: (Long, Float, Float) -> Unit,
 ) {
@@ -332,9 +336,11 @@ internal fun TextOnPage(
     LaunchedEffect(open) {
         if (open) runCatching { focus.requestFocus() }
     }
-    if (open) {
+    if (open || selected) {
         // The frame he writes in, and the corners he pulls to set its size. Both only while the box
         // is his: once he leaves it the frame goes and the words stay on the page as part of it.
+        // A box he has taken hold of keeps the frame and the corners without the keyboard, so he can
+        // move it and size it, and only a second tap on it opens it for writing.
         Box(
             Modifier
                 .offset(x = x, y = y)
@@ -344,7 +350,7 @@ internal fun TextOnPage(
                 .background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
                 .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(4.dp)),
         ) {
-            BasicTextField(
+            if (open) BasicTextField(
                 value = shown,
                 onValueChange = { typed ->
                     // The marks of a list are drawn, never typed: they are taken back out here.
@@ -360,6 +366,10 @@ internal fun TextOnPage(
                     .defaultMinSize(minHeight = with(density) { (sizePx * 1.3f).toDp() })
                     .focusRequester(focus)
                     .padding(horizontal = 4.dp, vertical = 3.dp),
+            ) else Text(
+                shown,
+                style = style,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp),
             )
             val pull: (Float, Float) -> Unit = { dx, dy ->
                 val baseHigh = if (box.high > 0f) box.high

@@ -176,6 +176,25 @@ data class InkText(
     val high: Float = 0f,
 )
 
+/**
+ * Where a box sits on the page, as fractions of it: its left, top, right and bottom. A box whose
+ * height he never set is as tall as the words it holds, counted by their lines, so a tap lands on
+ * the words and not on the page under them.
+ */
+fun InkText.rect(): FloatArray {
+    val wide = this.wide.coerceIn(0.12f, 1f)
+    val lines = text.lines().size.coerceAtLeast(1)
+    val high = if (this.high > 0f) this.high
+    else (size * 1.35f * lines + size * 0.5f).coerceAtLeast(size * 1.35f)
+    return floatArrayOf(x, y, x + wide, y + high)
+}
+
+/** Whether a point of the page falls on the words of this box, within [slack] of its edge. */
+fun InkText.holds(px: Float, py: Float, slack: Float = 0.008f): Boolean {
+    val r = rect()
+    return px >= r[0] - slack && px <= r[2] + slack && py >= r[1] - slack && py <= r[3] + slack
+}
+
 data class InkLayer(
     val id: String,
     val name: String,

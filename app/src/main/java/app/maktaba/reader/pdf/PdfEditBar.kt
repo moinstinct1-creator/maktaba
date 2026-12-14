@@ -359,19 +359,16 @@ fun PdfEditBar(
         ) {
             // Only the mark of the tool he has just chosen changes here, so only that one mark is
             // built again; the rest of the row is left as it is.
-            // The order his picture has: the hand that moves the page, then the tools, then undo and
-            // redo, then selection and the laser, then the layers and the way out.
-            ToolButton(EditTool.Pan, tool == EditTool.Pan, showHint, pickTool)
+            // Two tools, as he asked: the box of words and the straight band of colour. The pen,
+            // the eraser, the laser, the selection and the hand that moved the page are gone from
+            // the bar: a page is marked with these two, or not at all. What sits beside them is
+            // what undoes a mark, the layers his old marks live in, and the way out.
             ToolButton(EditTool.Text, tool == EditTool.Text, showHint, pickTool)
             ToolButton(EditTool.Highlighter, tool == EditTool.Highlighter, showHint, pickTool)
-            ToolButton(EditTool.Pen, tool == EditTool.Pen, showHint, pickTool)
-            ToolButton(EditTool.Eraser, tool == EditTool.Eraser, showHint, pickTool)
             Spacer(Modifier.width(3.dp))
             MarkButton(Icons.AutoMirrored.Filled.Undo, "تراجع", canUndo, showHint, onClick = undoNow)
             MarkButton(Icons.AutoMirrored.Filled.Redo, "إعادة", canRedo, showHint, onClick = redoNow)
             Spacer(Modifier.width(3.dp))
-            ToolButton(EditTool.Select, tool == EditTool.Select, showHint, pickTool)
-            ToolButton(EditTool.Laser, tool == EditTool.Laser, showHint, pickTool)
             MarkButton(Icons.Filled.Layers, "الطبقات", true, showHint, onClick = layersNow)
             MarkButton(Icons.Filled.Check, "انتهى", true, showHint, onClick = doneNow)
         }

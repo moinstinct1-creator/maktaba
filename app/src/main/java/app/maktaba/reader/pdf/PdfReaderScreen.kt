@@ -404,7 +404,14 @@ fun PdfReaderScreen(
     var editing by remember { mutableStateOf(false) }
     var pagesInk by remember(loaded.id) { mutableStateOf<Map<Int, List<InkLayer>>>(emptyMap()) }
     var layerId by remember { mutableStateOf(FIRST_LAYER) }
-    var tool by remember { mutableStateOf(EditTool.Pen) }
+    // Two tools, and the page is marked with them: a box of words, and a straight band of colour.
+    var tool by remember { mutableStateOf(EditTool.Highlighter) }
+    /** The box a tap has taken hold of: framed, with its corners, but not open for writing. */
+    var selectedText by remember { mutableStateOf<Long?>(null) }
+    /** The last tap with the writing tool, so a second tap in the same place opens the box. */
+    var lastTextTap by remember { mutableStateOf<Pair<Long, InkPoint>?>(null) }
+    /** The box a finger is carrying, and where that finger was on the page. */
+    var movingText by remember { mutableStateOf<Pair<Long, FloatArray>?>(null) }
     var nib by remember { mutableStateOf(Nib.Fountain) }
     var inkColour by remember { mutableStateOf(INK_COLOURS.first()) }
     var inkSize by remember { mutableStateOf(0.4f) }
@@ -1118,28 +1125,8 @@ fun PdfReaderScreen(
     /** How tall the words in a box are, as a share of the page's height. */
     fun textHeight(): Float = 0.018f + inkSize * 0.05f
 
-    /** Tapping with the pen away from the page: a box opens where he tapped, or one he tapped on. */
-    fun placeText(at: Offset) {
-        val spot = onPage(at) ?: return
-        val existing = layersOf(page).flatMap { it.texts }.firstOrNull { box ->
-            spot.x >= box.x - 0.02f && spot.y >= box.y - 0.02f && spot.y <= box.y + box.size * 2.4f
-        }
-        if (existing != null) {
-            textSet = TextSet(
-                weight = existing.weight,
-                italic = existing.italic,
-                underline = existing.underline,
-                align = existing.align,
-                indent = existing.indent,
-                list = existing.list,
-                direction = existing.direction,
-                face = existing.face,
-                spacing = existing.spacing,
-                boxStyle = existing.boxStyle,
-            )
-            openText = existing.id
-            return
-        }
+    /** A new box opens where he tapped. */
+    fun placeText(spot: InkPoint) {
         keepUndo()
         val id = System.currentTimeMillis()
         val fresh = InkText(
@@ -1172,6 +1159,101 @@ fun PdfReaderScreen(
             },
         )
         openText = id
+        selectedText = id
+    }
+
+    /** The box under a finger on the page: the last one laid, because that is the one drawn on top. */
+    fun textBoxAt(spot: InkPoint): InkText? =
+        layersOf(page).filter { it.visible }.flatMap { it.texts }
+            .lastOrNull { it.holds(spot.x, spot.y) }
+
+    /** His words in a box, ready to be typed in again: the box keeps the way it was set. */
+    fun openBox(box: InkText) {
+        textSet = TextSet(
+            weight = box.weight,
+            italic = box.italic,
+            underline = box.underline,
+            align = box.align,
+            indent = box.indent,
+            list = box.list,
+            direction = box.direction,
+            face = box.face,
+            spacing = box.spacing,
+            boxStyle = box.boxStyle,
+        )
+        inkColour = box.colour
+        selectedText = box.id
+        openText = box.id
+    }
+
+    /**
+     * A tap with the writing tool. On a box it takes hold of the box: the frame and its corners
+     * come, and it can be moved and sized. A second tap in the same place opens it for writing,
+     * which is how a box made yesterday is written in again, where he put it. Away from every box
+     * it starts a new one where he tapped.
+     */
+    fun tapText(at: Offset) {
+        val spot = onPage(at) ?: return
+        val box = textBoxAt(spot)
+        if (box == null) {
+            lastTextTap = null
+            selectedText = null
+            openText = null
+            placeText(spot)
+            return
+        }
+        val last = lastTextTap
+        val now = System.currentTimeMillis()
+        if (last != null && now - last.first < 360L &&
+            abs(last.second.x - spot.x) < 0.05f && abs(last.second.y - spot.y) < 0.05f
+        ) {
+            lastTextTap = null
+            openBox(box)
+            return
+        }
+        lastTextTap = now to spot
+        selectedText = box.id
+        openText = null
+    }
+
+    /** A box he has hold of follows his finger. */
+    fun moveText(id: Long, dx: Float, dy: Float) {
+        withLayers(
+            page,
+            layersOf(page).map { layer ->
+                if (layer.texts.any { it.id == id }) {
+                    layer.copy(texts = layer.texts.map {
+                        if (it.id != id) it else it.copy(
+                            x = (it.x + dx).coerceIn(0f, 1f - it.wide.coerceIn(0.12f, 1f)),
+                            y = (it.y + dy).coerceIn(0f, 0.95f),
+                        )
+                    })
+                } else {
+                    layer
+                }
+            },
+        )
+    }
+
+    /**
+     * True while a finger is carrying a box he has taken hold of: the box moves with it, and the
+     * page stays where it is. False hands the finger back to the page, which moves it as before.
+     */
+    fun holdText(at: Offset): Boolean {
+        val spot = onPage(at) ?: return false
+        val carrying = movingText
+        if (carrying != null) {
+            moveText(carrying.first, spot.x - carrying.second[0], spot.y - carrying.second[1])
+            movingText = carrying.first to floatArrayOf(spot.x, spot.y)
+            return true
+        }
+        val id = selectedText ?: return false
+        val box = layersOf(page).flatMap { it.texts }.firstOrNull { it.id == id } ?: return false
+        if (!box.holds(spot.x, spot.y)) return false
+        // One step to undo for the whole move, not one for every step of the finger.
+        keepUndo()
+        movingText = id to floatArrayOf(spot.x, spot.y)
+        return true
     }
 
     /** The words he types, and the way he set them, put back into the record of the page. */
@@ -1562,9 +1644,13 @@ fun PdfReaderScreen(
                                 }
                                 change.consume()
                                 taken = true
-                            } else if (editing && tool == EditTool.Text) {
-                                // A tap with the text tool opens a box; nothing is drawn.
-                            } else if (editing && !dropping && tool != EditTool.Pan) {
+                            } else if (editing && tool == EditTool.Text && holdText(change.position)) {
+                                // A box he has hold of follows the finger; nothing is drawn.
+                                change.consume()
+                                taken = true
+                            } else if (editing && !dropping && tool != EditTool.Pan &&
+                                tool != EditTool.Text
+                            ) {
                                 // A finger on the page writes; two fingers still bring it closer.
                                 when (tool) {
                                     EditTool.Eraser -> eraseAt(change.position)
@@ -1626,6 +1712,7 @@ fun PdfReaderScreen(
                         }
                     }
                     if (tool == EditTool.Eraser) eraseFrom = null
+                    movingText = null
                     if (editing && tool == EditTool.Select) {
                         val box = marquee
                         when {
@@ -1647,7 +1734,7 @@ fun PdfReaderScreen(
                             taken = true
                         } else if (tool == EditTool.Text) {
                             if (!pinching && travelled.getDistance() < viewConfiguration.touchSlop) {
-                                placeText(down.position)
+                                tapText(down.position)
                             }
                         } else {
                             finishStroke()
@@ -1888,6 +1975,7 @@ fun PdfReaderScreen(
                             laser = laser,
                             laserNow = laserNow,
                             openText = openText,
+                            selectedText = selectedText,
                         ),
                         onText = textEdited,
                         onBox = { id, wide, high ->
@@ -2784,7 +2872,17 @@ fun PdfReaderScreen(
                     } else {
                     PdfEditBar(
                         tool = tool,
-                        onTool = { tool = it },
+                        onTool = {
+                            tool = it
+                            if (it != EditTool.Text) {
+                                // Leaving the writing tool puts the box away: its frame goes, and
+                                // the keyboard with it.
+                                openText = null
+                                selectedText = null
+                                movingText = null
+                                lastTextTap = null
+                            }
+                        },
                         nib = nib,
                         onNib = { nib = it },
                         colour = inkColour,
