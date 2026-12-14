@@ -289,23 +289,42 @@ fun straighten(points: List<InkPoint>): List<InkPoint> {
 }
 
 /** His marks on one document, page by page, layer by layer, kept beside the app and not in the file. */
+/** What an ink file had to say: the pages, and whether those pages may be written back over it. */
+data class LoadedInk(val pages: Map<Int, List<InkLayer>>, val mayWrite: Boolean)
+
 class InkStore(context: Context) {
 
     private val dir = File(context.applicationContext.filesDir, "ink").apply { mkdirs() }
 
-    fun load(bookId: String): Map<Int, List<InkLayer>> {
+    fun load(bookId: String): Map<Int, List<InkLayer>> = loadForWriting(bookId).pages
+
+    /**
+     * The same read, with one more thing said: whether the marks may now be written back.
+     *
+     * A file that is there but cannot be read — cut short by a kill, or written by a build that
+     * stored something this one does not understand — used to come back as "no marks", and the next
+     * save then put an empty file over it. Here it is moved aside first and only then treated as
+     * empty, so the old bytes still exist if they were worth recovering. If even that fails, the
+     * answer is that the marks must not be written at all: losing this session's marks is better
+     * than destroying a file nobody has read.
+     */
+    fun loadForWriting(bookId: String): LoadedInk {
         val file = File(dir, "$bookId.json")
-        if (!file.exists()) return emptyMap()
-        return runCatching {
+        if (!file.exists()) return LoadedInk(emptyMap(), mayWrite = true)
+        val read = runCatching {
             val root = JSONObject(file.readText())
-            val pages = root.optJSONObject("pages") ?: return emptyMap()
+            val pages = root.optJSONObject("pages") ?: return@runCatching null
             val out = LinkedHashMap<Int, List<InkLayer>>()
             pages.keys().forEach { key ->
                 val index = key.toIntOrNull() ?: return@forEach
                 out[index] = readLayers(pages.getJSONArray(key))
             }
             out
-        }.getOrDefault(emptyMap())
+        }.getOrNull()
+        if (read != null) return LoadedInk(read, mayWrite = true)
+        val aside = File(dir, "$bookId.json.unreadable-${System.currentTimeMillis()}")
+        val kept = runCatching { file.renameTo(aside) }.getOrDefault(false)
+        return LoadedInk(emptyMap(), mayWrite = kept)
     }
 
     fun save(bookId: String, pages: Map<Int, List<InkLayer>>) {

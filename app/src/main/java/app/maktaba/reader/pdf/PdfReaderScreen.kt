@@ -675,10 +675,18 @@ fun PdfReaderScreen(
         }
     }
 
+    // The marks are read before anything may write them. Two effects, one reading and one saving,
+    // meant the save of an empty page could be the one that ran first and put an empty file over
+    // his work — and the read that followed would then read the empty file back. The read now says
+    // when it is safe to write, and nothing is written until it does.
+    var inkReady by remember(loaded.id) { mutableStateOf(false) }
     LaunchedEffect(loaded.id) {
-        pagesInk = inkStore.load(loaded.id)
+        val ink = inkStore.loadForWriting(loaded.id)
+        pagesInk = ink.pages
+        inkReady = ink.mayWrite
     }
-    LaunchedEffect(pagesInk) {
+    LaunchedEffect(pagesInk, inkReady) {
+        if (!inkReady) return@LaunchedEffect
         inkStore.save(loaded.id, pagesInk)
     }
 
@@ -909,6 +917,13 @@ fun PdfReaderScreen(
         scope.launch {
             val lines = ArrayList<String>()
             lines += "الوضع: " + (if (scrolling) "تمرير" else "صفحات") + " — الصفحة ${index + 1} من $pages"
+            val inkHere = layersOf(index)
+            lines += "علامات هذه الصفحة: ${inkHere.size} طبقة، " +
+                "${inkHere.sumOf { it.strokes.size }} خط، " +
+                "${inkHere.sumOf { it.texts.size }} مربع نص، " +
+                "المخفي منها ${inkHere.count { !it.visible }}"
+            lines += "الحبر في الذاكرة: ${pagesInk.size} صفحة — الحفظ ${if (inkReady) "مفتوح" else "موقوف"}" +
+                " — المحدَّد ${selectedText ?: "لا شيء"}، المفتوح ${openText ?: "لا شيء"}"
             val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
             lines += "اللغة المطلوبة: " + language.ifBlank { "لا نموذج على الجهاز" }
             val picture = withContext(Dispatchers.IO) {
