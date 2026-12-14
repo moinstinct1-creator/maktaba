@@ -3130,6 +3130,9 @@ private fun ScrolledPage(
                 // The words of this page, if it has been read, over the picture at the size it is
                 // drawn at here: the same layer the single page uses, in the column's own terms.
                 OcrOverlay(
+                    // The column shares the gesture with its scroller, so a selection's own release
+                    // must not be read as a tap that lets it go.
+                    holdSelection = true,
                     words = words,
                     marks = pageMarks,
                     selected = selected,
