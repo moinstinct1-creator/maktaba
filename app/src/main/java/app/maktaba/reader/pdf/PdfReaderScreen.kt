@@ -61,6 +61,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -124,6 +125,8 @@ import androidx.compose.ui.window.DialogProperties
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.ui.Accent
+import app.maktaba.reader.ui.HIGHLIGHT_ALPHA_MAX
+import app.maktaba.reader.ui.HIGHLIGHT_ALPHA_MIN
 import app.maktaba.reader.ui.Charcoal
 import app.maktaba.reader.ui.Cream
 import app.maktaba.reader.ui.CreamDeep
@@ -3041,6 +3044,27 @@ fun PdfReaderScreen(
                     Spacer(Modifier.height(10.dp))
                     Text("المظهر", fontSize = 14.sp, color = Soft)
                     ThemeControl(prefs) { }
+                    // «شدة التظليل»: how strong the wash under a highlight is. One value for the
+                    // whole app, so a mark reads the same in a book and on a page.
+                    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        Text(
+                            "شدة التظليل",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("أخفّ", fontSize = 11.sp, color = Soft)
+                            Slider(
+                                value = prefs.highlightAlpha.toFloat(),
+                                onValueChange = { prefs.chooseHighlightAlpha(it.toInt()) },
+                                valueRange = HIGHLIGHT_ALPHA_MIN.toFloat()..HIGHLIGHT_ALPHA_MAX.toFloat(),
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            )
+                            Text("أقوى", fontSize = 11.sp, color = Soft)
+                        }
+                    }
                     Row(
                         Modifier
                             .fillMaxWidth()

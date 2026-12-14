@@ -108,6 +108,8 @@ import app.maktaba.reader.ui.FontWeightControl
 import app.maktaba.reader.ui.LineSpacingControl
 import app.maktaba.reader.ui.ReaderGroup
 import app.maktaba.reader.ui.SelectionDelayControl
+import app.maktaba.reader.ui.HIGHLIGHT_ALPHA_MAX
+import app.maktaba.reader.ui.HIGHLIGHT_ALPHA_MIN
 import app.maktaba.reader.ui.ReaderPrefs
 import app.maktaba.reader.ui.ReaderBottomBar
 import app.maktaba.reader.ui.ReaderTopBar
@@ -942,6 +944,27 @@ fun ReadiumReaderScreen(
                                 checkmarkColor = Cream,
                             ),
                         )
+                    }
+                    // «شدة التظليل»: how strong the wash under a highlight is. One value for the
+                    // whole app, so a mark reads the same in a book and on a page.
+                    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        Text(
+                            "شدة التظليل",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("أخفّ", fontSize = 11.sp, color = Soft)
+                            Slider(
+                                value = prefs.highlightAlpha.toFloat(),
+                                onValueChange = { prefs.chooseHighlightAlpha(it.toInt()) },
+                                valueRange = HIGHLIGHT_ALPHA_MIN.toFloat()..HIGHLIGHT_ALPHA_MAX.toFloat(),
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            )
+                            Text("أقوى", fontSize = 11.sp, color = Soft)
+                        }
                     }
                     ReaderGroup("المظهر")
                     ThemeControl(prefs, apply)
