@@ -422,13 +422,13 @@ internal fun TextOnPage(
                 if (sy > 0f) nextHigh += stepY
                 if (nextWide < 0.12f) { nextX -= 0.12f - nextWide; nextWide = 0.12f }
                 if (nextHigh < 0.02f) { nextY -= 0.02f - nextHigh; nextHigh = 0.02f }
-                onBox(
-                    box.id,
-                    nextX.coerceIn(0f, 0.98f),
-                    nextY.coerceIn(0f, 0.98f),
-                    nextWide.coerceIn(0.12f, 1f),
-                    nextHigh.coerceIn(0.02f, 1f),
-                )
+                // The paper is the bound, on every side: a box never leaves the sheet, and pulling
+                // an edge past it stops the edge there instead of sliding the box off.
+                nextX = nextX.coerceIn(0f, 1f - 0.12f)
+                nextY = nextY.coerceIn(0f, 1f - 0.02f)
+                nextWide = nextWide.coerceIn(0.12f, 1f - nextX)
+                nextHigh = nextHigh.coerceIn(0.02f, 1f - nextY)
+                onBox(box.id, nextX, nextY, nextWide, nextHigh)
             }
             Handle(Alignment.TopStart, -1f, -1f) { dx, dy -> pull(-1f, -1f, dx, dy) }
             Handle(Alignment.TopCenter, 0f, -1f) { dx, dy -> pull(0f, -1f, dx, dy) }

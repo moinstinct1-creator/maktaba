@@ -432,6 +432,8 @@ fun PdfReaderScreen(
         if (!prefs.pdfEditing) {
             editing = false
             openText = null
+            selectedText = null
+            movingText = null
         }
     }
 
@@ -452,6 +454,8 @@ fun PdfReaderScreen(
     var selection by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var selectionBox by remember { mutableStateOf<FloatArray?>(null) }
     var live by remember { mutableStateOf<InkStroke?>(null) }
+    /** The band being drawn on a page of the column: which page, and the stroke as it stands. */
+    var liveColumn by remember { mutableStateOf<Pair<Int, InkStroke>?>(null) }
     val undoStack = remember { androidx.compose.runtime.mutableStateListOf<Map<Int, List<InkLayer>>>() }
     val redoStack = remember { androidx.compose.runtime.mutableStateListOf<Map<Int, List<InkLayer>>>() }
     var strokeSeq by remember { mutableStateOf(1L) }
@@ -1423,6 +1427,45 @@ fun PdfReaderScreen(
     /** The thickness a stroke is drawn at, as a share of the page's width. */
     fun strokeWidth(): Float = 0.0015f + inkSize * 0.012f
 
+    /** The highlighter in «تمرير»: the band is laid on the page under the finger, in its own
+     *  fractions, so a mark made in the column and one made on the single page are the same mark. */
+    fun startColumnStroke(index: Int, fx: Float, fy: Float) {
+        val thick = if (prefs.textWeightOn) TEXT_WEIGHTS[prefs.textWeight.coerceIn(0, 2)] else 1f
+        liveColumn = index to InkStroke(
+            id = strokeSeq,
+            nib = nib,
+            colour = inkColour,
+            width = strokeWidth() * thick,
+            points = listOf(InkPoint(fx, fy)),
+            highlighter = true,
+            alpha = prefs.highAlpha,
+        )
+    }
+
+    fun moveColumnStroke(fx: Float, fy: Float) {
+        val (index, stroke) = liveColumn ?: return
+        // Straight while the finger is still moving, as on the single page: two points, not a trail.
+        val start = stroke.points.firstOrNull() ?: InkPoint(fx, fy)
+        liveColumn = index to stroke.copy(points = listOf(start, InkPoint(fx, fy)))
+    }
+
+    fun endColumnStroke() {
+        val (index, stroke) = liveColumn ?: return
+        liveColumn = null
+        if (stroke.points.isEmpty()) return
+        keepUndo()
+        val target = layersOf(index).firstOrNull { it.id == layerId }?.id
+            ?: layersOf(index).firstOrNull()?.id
+            ?: FIRST_LAYER
+        withLayers(
+            index,
+            layersOf(index).map {
+                if (it.id == target) it.copy(strokes = it.strokes + stroke) else it
+            },
+        )
+        strokeSeq += 1
+    }
+
     fun eraseAt(at: Offset) {
         val point = onPage(at) ?: return
         // The eraser is as wide as the pen is thick; the area eraser takes a wider bite than the
@@ -1827,7 +1870,8 @@ fun PdfReaderScreen(
                     modifier = Modifier.fillMaxSize(),
                     // While he is picking words out of a page the column holds still: the finger
                     // belongs to the selection then, not to the scroll.
-                    userScrollEnabled = pick == null && !pinchingNow && movingText == null,
+                    userScrollEnabled = pick == null && !pinchingNow && movingText == null &&
+                        !(editing && tool == EditTool.Highlighter),
                     contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
                 ) {
                     items(count = pages) { index ->
@@ -1863,6 +1907,11 @@ fun PdfReaderScreen(
                             onEdgeScroll = { delta ->
                                 scope.launch { listState.scrollBy(delta) }
                             },
+                            drawActive = editing && tool == EditTool.Highlighter,
+                            liveInk = liveColumn?.takeIf { it.first == index }?.second,
+                            onInkStart = { fx, fy -> startColumnStroke(index, fx, fy) },
+                            onInkMove = { fx, fy -> moveColumnStroke(fx, fy) },
+                            onInkEnd = { endColumnStroke() },
                             textActive = editing && tool == EditTool.Text,
                             openBoxId = openText,
                             selectedBoxId = selectedText,
@@ -2785,7 +2834,8 @@ fun PdfReaderScreen(
                     }
                     if (prefs.pdfEditing) {
                         IconButton(onClick = {
-                            if (!editing && scrolling) prefs.choosePdfViewMode("pages")
+                            // Editing no longer throws him out of «تمرير»: the mode he reads in is
+                            // the mode he marks in, and a box there is written in where it stands.
                             editing = !editing
                             bars.reveal()
                         }) {
@@ -2975,6 +3025,8 @@ fun PdfReaderScreen(
                         onDone = {
                             editing = false
                             openText = null
+                            selectedText = null
+                            movingText = null
                         },
                         panelOpen = panelOpen,
                         onPanel = { panelOpen = it },
@@ -3270,6 +3322,12 @@ private fun ScrolledPage(
     onTapMark: (String) -> Unit,
     onClear: () -> Unit,
     onEdgeScroll: (Float) -> Unit,
+    /** Whether the highlighter is in his hand here: the page takes the finger and lays a band. */
+    drawActive: Boolean = false,
+    liveInk: InkStroke? = null,
+    onInkStart: (Float, Float) -> Unit = { _, _ -> },
+    onInkMove: (Float, Float) -> Unit = { _, _ -> },
+    onInkEnd: () -> Unit = {},
     /** Whether the writing tool is in his hand here, and which box on this page it has hold of. */
     textActive: Boolean = false,
     openBoxId: Long? = null,
@@ -3321,12 +3379,36 @@ private fun ScrolledPage(
                     colorFilter = filter,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Canvas(Modifier.fillMaxSize()) {
+                Canvas(
+                    Modifier
+                        .fillMaxSize()
+                        .let { base ->
+                            if (!drawActive) base else base.pointerInput(index, drawActive) {
+                                val w = boxSize.width.coerceAtLeast(1).toFloat()
+                                val h = boxSize.height.coerceAtLeast(1).toFloat()
+                                detectDragGestures(
+                                    onDragStart = { at ->
+                                        onInkStart((at.x / w).coerceIn(0f, 1f), (at.y / h).coerceIn(0f, 1f))
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        onInkMove(
+                                            (change.position.x / w).coerceIn(0f, 1f),
+                                            (change.position.y / h).coerceIn(0f, 1f),
+                                        )
+                                    },
+                                    onDragEnd = { onInkEnd() },
+                                    onDragCancel = { onInkEnd() },
+                                )
+                            }
+                        },
+                ) {
                     marks.layers.forEach { layer ->
                         if (layer.visible) {
                             layer.strokes.forEach { drawInkStroke(it, size.width, size.height) }
                         }
                     }
+                    liveInk?.let { drawInkStroke(it, size.width, size.height) }
                 }
                 // The words of this page, if it has been read, over the picture at the size it is
                 // drawn at here: the same layer the single page uses, in the column's own terms.

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -386,7 +387,14 @@ fun PdfEditBar(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                Column(Modifier.padding(bottom = 6.dp)) {
+                // The card is capped and scrolls inside itself: on a phone held sideways the
+                // highlighter's rows would otherwise run off the bottom of a short screen.
+                Column(
+                    Modifier
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 6.dp),
+                ) {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -943,12 +951,12 @@ private fun EditPanel(
                 )
         }
         EditTool.Highlighter -> {
-            // His picture: the two tips, the thickness, how much shows through, the straightening
-            // hand, and the thickness of the text the highlighter is laid over.
+            // His picture: the two tips, the thickness, how much shows through, and the thickness of
+            // the text the highlighter is laid over. No «تسوية الخطوط»: the band is a straight line
+            // from where the finger landed to where it is, so there is nothing left to straighten.
             HighlighterNibs(nib, onNib, Color(colour))
             ValueSlider(size, onSize, tint = Color(colour))
             ValueSlider(opacity, onOpacity, chequer = true, tint = Color(colour))
-            SwitchRow("تسوية الخطوط", "تجعل الخطّ المستقيم مستقيمًا لا متعرّجًا", straighten, onStraighten)
             SwitchRow("ضبط سمك النص", "يجعل عرض التظليل بقدر سُمك الكتابة", textWeightOn, onTextWeightOn)
             TextWeightButtons(textWeight, onTextWeight)
             ColourRow(
