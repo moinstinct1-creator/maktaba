@@ -104,7 +104,40 @@ fun main(args: Array<String>) {
     extra.writeText("""{"version":1,"pages":{"0":[]},"notes":{"a":1}}""")
     check("a field this build does not know reads as unreadable", store.read("extra") is LoadedInk.Unreadable)
 
-    // 7. A real fixture, when one is named on the command line.
+    // 7. Nested fields this build does not write: the file is left alone rather than rewritten.
+    val nested = File(root, "nested.json")
+    nested.writeText(
+        """{"version":1,"pages":{"0":[{"id":"layer-ink","name":"طبقة","visible":true,""" +
+            """"strokes":[],"texts":[],"colour":-1}]}}""",
+    )
+    val nestedBefore = nested.readBytes()
+    check("an unknown field inside a layer reads as unreadable", store.read("nested") is LoadedInk.Unreadable)
+    check("and that file is untouched", nested.readBytes().contentEquals(nestedBefore))
+
+    // 8. The older shape of a box: a plain «bold» flag and no «weight», which must still read.
+    val oldBox = File(root, "old-box.json")
+    oldBox.writeText(
+        """{"pages":{"0":[{"id":"layer-1","name":"طبقة","visible":true,"strokes":[],""" +
+            """"texts":[{"id":1,"x":0.2,"y":0.3,"text":"قديم","size":0.03,"colour":-1,"bold":true}]}]}}""",
+    )
+    val oldRead = (store.read("old-box") as? LoadedInk.Read)?.pages?.get(0)?.flatMap { it.texts }
+    check("a box with the old bold flag still reads", oldRead?.size == 1)
+    check("and its bold becomes the heaviest weight", oldRead?.firstOrNull()?.weight == 2)
+    check("and a file with no version is still writable", store.save("old-box", store.load("old-box")))
+
+    // 9. The oldest shape: a layer with no «visible», a stroke with only the fields it needs.
+    val oldest = File(root, "oldest.json")
+    oldest.writeText(
+        """{"pages":{"0":[{"id":"layer-1","name":"طبقة","strokes":[""" +
+            """{"id":9,"colour":-1,"width":0.01,"points":[0.1,0.1,0.2,0.2]}],"texts":[]}]}}""",
+    )
+    val oldestRead = (store.read("oldest") as? LoadedInk.Read)?.pages?.get(0)
+    check("a layer with no «visible» reads as visible", oldestRead?.firstOrNull()?.visible == true)
+    check("a stroke with no nib reads as the fountain pen", oldestRead?.firstOrNull()?.strokes?.firstOrNull()?.nib?.name == "Fountain")
+    check("a stroke with no alpha keeps the highlighter's own", oldestRead?.firstOrNull()?.strokes?.firstOrNull()?.alpha == 0.32f)
+    check("and that file can be written again", store.save("oldest", store.load("oldest")))
+
+    // 10. A real fixture, when one is named on the command line.
     args.getOrNull(1)?.let { path ->
         val real = File(path)
         val copy = File(root, "real.json")

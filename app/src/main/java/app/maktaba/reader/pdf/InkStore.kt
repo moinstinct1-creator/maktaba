@@ -113,6 +113,16 @@ class InkStore(private val dir: File) {
         /** The only two things a file of this shape may hold at its top level. */
         private val KNOWN_TOP = setOf("version", "pages")
 
+        /** The fields of a layer, a stroke and a box, as this build writes them. */
+        private val LAYER_FIELDS = setOf("id", "name", "visible", "strokes", "texts")
+        private val STROKE_FIELDS =
+            setOf("id", "nib", "colour", "width", "highlighter", "alpha", "points")
+        /** «bold» is what a box carried before the thickness had three steps, and is still read. */
+        private val TEXT_FIELDS = setOf(
+            "id", "x", "y", "text", "size", "colour", "weight", "bold", "italic", "underline",
+            "align", "face", "indent", "list", "direction", "spacing", "boxStyle", "wide", "high",
+        )
+
         /**
          * Whether what is in memory is a shape worth writing at all. A page index that is negative,
          * a stroke with no points or a non-finite number, a box with no id: any of these would be
@@ -139,14 +149,30 @@ class InkStore(private val dir: File) {
         }
     }
 
+    /**
+     * Every field this build writes, per kind of record, plus the ones earlier builds wrote. A file
+     * carrying anything else is not read: reading it and writing it back would drop what this build
+     * does not know, which is a loss no later step can undo. A field that is merely missing is fine
+     * — that is what an older file looks like.
+     */
+    private fun onlyKnown(obj: JSONObject, known: Set<String>) {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key !in known) throw IllegalStateException("unknown field: $key")
+        }
+    }
+
     private fun readLayers(array: JSONArray): List<InkLayer> {
         val out = ArrayList<InkLayer>()
         for (i in 0 until array.length()) {
             val layer = array.getJSONObject(i)
+            onlyKnown(layer, LAYER_FIELDS)
             val strokesJson = layer.optJSONArray("strokes") ?: JSONArray()
             val strokes = ArrayList<InkStroke>()
             for (s in 0 until strokesJson.length()) {
                 val stroke = strokesJson.getJSONObject(s)
+                onlyKnown(stroke, STROKE_FIELDS)
                 val pointsJson = stroke.getJSONArray("points")
                 val points = ArrayList<InkPoint>(pointsJson.length() / 2)
                 var p = 0
@@ -176,6 +202,7 @@ class InkStore(private val dir: File) {
             val texts = ArrayList<InkText>()
             for (t in 0 until textsJson.length()) {
                 val text = textsJson.getJSONObject(t)
+                onlyKnown(text, TEXT_FIELDS)
                 texts.add(
                     InkText(
                         id = text.optLong("id"),

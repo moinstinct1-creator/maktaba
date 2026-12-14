@@ -2161,13 +2161,13 @@ fun PdfReaderScreen(
                 if (inkUnreadable) {
                     // Said plainly, once, over the page: what happened, and that nothing was changed.
                     NoticeCard(
-                        "لم نستطع قراءة التعديلات المحفوظة على هذا الملف، فلم يُلمس ملفها وبقي كما هو. " +
+                        "تعذّرت قراءة التعديلات المحفوظة على هذا الملف، فبقي ملفها كما هو ولم يُغيَّر. " +
                             "وضع التعديل متوقّف على هذا الكتاب، والقراءة كما هي.",
                         Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
                     )
                 } else if (inkSaveFailed) {
                     NoticeCard(
-                        "تعذّر حفظ التعديلات على هذا الكتاب. ما تراه على الصفحة لم يُكتب في ملفه.",
+                        "تعذّر حفظ التعديلات على هذا الكتاب، فما تراه على الصفحة لم يُكتب في ملفه.",
                         Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
                     )
                 }
