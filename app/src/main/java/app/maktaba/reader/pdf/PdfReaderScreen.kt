@@ -1084,15 +1084,17 @@ fun PdfReaderScreen(
     }
 
     /** A touch on the page, said in the page's own terms: a fraction of its width and its height. */
-    fun onPage(at: Offset): InkPoint? {
-        if (fitted.x <= 0f || zoom <= 0f) return null
-        val localX = (at.x - viewWidth / 2f + fitted.x * zoom / 2f - pan.x) / zoom
-        val localY = (at.y - viewHeight / 2f + fitted.y * zoom / 2f - pan.y) / zoom
-        val nx = localX / fitted.x
-        val ny = localY / fitted.y
-        if (nx < -0.02f || nx > 1.02f || ny < -0.02f || ny > 1.02f) return null
-        return InkPoint(nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f))
-    }
+    fun onPage(at: Offset): InkPoint? = pagePoint(
+        atX = at.x,
+        atY = at.y,
+        viewWidth = viewWidth.toFloat(),
+        viewHeight = viewHeight.toFloat(),
+        pageWidth = fitted.x,
+        pageHeight = fitted.y,
+        zoom = zoom,
+        panX = pan.x,
+        panY = pan.y,
+    )
 
     fun addPoint(point: InkPoint) {
         val current = live ?: return
@@ -2841,6 +2843,12 @@ fun PdfReaderScreen(
                         ),
                     ),
                 actions = {
+                    // The row can be pulled past its own edge: a narrow phone, or a phone held
+                    // sideways, no longer pushes the last controls off the screen.
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                     // «فحص»: the reading path, run on demand, with what it found on the screen.
                     TextButton(onClick = {
                         testReport = ""
@@ -2936,6 +2944,9 @@ fun PdfReaderScreen(
                             tint = Charcoal,
                         )
                     }
+                    }
+                    // «إعدادات الصفحة»: outside the row that scrolls, at the end of the bar, so it
+                    // is never the one pushed off the edge — which is what he was reaching for.
                     IconButton(onClick = { settingsOpen = true }) {
                         Icon(
                             Icons.Outlined.Settings,

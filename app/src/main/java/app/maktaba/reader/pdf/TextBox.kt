@@ -4,6 +4,9 @@ package app.maktaba.reader.pdf
 // drawing, so it carries nothing of Compose and can be reasoned about (and run) on its own.
 
 /** Typed words on the page: a box he placed, with the size, colour and alignment he chose. */
+/** A point of a page, as a fraction of its width and of its height. */
+data class InkPoint(val x: Float, val y: Float)
+
 data class InkText(
     val id: Long,
     val x: Float,

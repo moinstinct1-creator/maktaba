@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -387,11 +388,15 @@ fun PdfEditBar(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                // The card is capped and scrolls inside itself: on a phone held sideways the
-                // highlighter's rows would otherwise run off the bottom of a short screen.
+                // The card is capped and scrolls inside itself. The cap follows the screen, not a
+                // fixed 300dp: held sideways, a 300dp card leaves no page at all — the page is
+                // fitted between the bars and ends up entirely behind the card, which is how a band
+                // came out above his finger at the end of a page in landscape. At 40% of the height
+                // the page keeps a strip he can see and touch.
+                val cardMax = (LocalConfiguration.current.screenHeightDp * 0.4f).coerceIn(120f, 300f)
                 Column(
                     Modifier
-                        .heightIn(max = 300.dp)
+                        .heightIn(max = cardMax.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(bottom = 6.dp),
                 ) {

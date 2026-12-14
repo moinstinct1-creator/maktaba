@@ -40,7 +40,6 @@ val TEXT_WEIGHTS = floatArrayOf(0.7f, 1f, 1.35f)
 /** The three shapes of the laser: a point, a short line, a long line. */
 val LASER_WIDTHS = floatArrayOf(1.1f, 0.7f, 1.9f)
 
-data class InkPoint(val x: Float, val y: Float)
 
 data class InkStroke(
     val id: Long,
