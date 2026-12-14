@@ -25,3 +25,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: The whole debug app, resources and all
         run: ./gradlew --no-daemon :app:assembleDebug
+      # the checks that need no phone: the old book read and written again, the box a touch lands
+      # on, the wash a highlight starts with, and a page exported to a file
+      - name: The JVM checks
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jvm-checks
+          path: |
+            app/build/test-results/testDebugUnitTest
+            app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: warn

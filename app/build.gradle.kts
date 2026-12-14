@@ -59,6 +59,14 @@ android {
     packaging {
         resources { excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/*.kotlin_module") }
     }
+
+    // The checks that run without a phone: Robolectric gives the tests the real Android classes
+    // (Context, the preferences, the files) on the JVM, so what a saved mark and a saved setting do
+    // can be proved here, on the tree that ships.
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 kotlin {
@@ -104,6 +112,10 @@ dependencies {
     runtimeOnly("org.slf4j:slf4j-nop:1.7.36")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.fragment:fragment-ktx:1.9.0")
+    // checks only: never in the app
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
     implementation("org.readium.kotlin-toolkit:readium-shared:3.4.0")
     implementation("org.readium.kotlin-toolkit:readium-streamer:3.4.0")
     implementation("org.readium.kotlin-toolkit:readium-navigator:3.4.0")
