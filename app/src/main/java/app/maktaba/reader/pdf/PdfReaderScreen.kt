@@ -1081,6 +1081,15 @@ fun PdfReaderScreen(
 
     fun addPoint(point: InkPoint) {
         val current = live ?: return
+        // «قلم التظليل المستقيم»: the band is a line from where he put his finger down to where it
+        // is now, so it is already straight while he is still moving it. Two points are a straight
+        // stroke everywhere else in the app too — on the page, in the saved file, and in the PDF
+        // he exports — so nothing new is stored for it.
+        if (tool == EditTool.Highlighter) {
+            val start = current.points.firstOrNull() ?: point
+            live = current.copy(points = listOf(start, point))
+            return
+        }
         live = current.copy(points = current.points + point)
     }
 
