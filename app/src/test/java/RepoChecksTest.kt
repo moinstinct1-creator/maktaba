@@ -36,17 +36,23 @@ class RepoChecksTest {
         System.setOut(PrintStream(buffer, true, "UTF-8"))
         System.setSecurityManager(NoExit())
         try {
-            val facade = try {
-                Class.forName(file)
-            } catch (missing: ClassNotFoundException) {
-                println("classpath: " + System.getProperty("java.class.path"))
-                throw missing
-            }
+            val facade = Class.forName(file)
             if (args.isEmpty()) facade.getMethod("main").invoke(null)
             else facade.getMethod("main", Array<String>::class.java).invoke(null, args)
         } catch (e: java.lang.reflect.InvocationTargetException) {
             val cause = e.cause
-            if (cause is ExitAttempt) exit = cause.status else throw cause ?: e
+            if (cause is ExitAttempt) exit = cause.status else {
+                System.setOut(real)
+                println("---- $file (threw) ----")
+                print(buffer.toString("UTF-8"))
+                throw cause ?: e
+            }
+        } catch (t: Throwable) {
+            System.setOut(real)
+            println("---- $file (could not be run) ----")
+            print(buffer.toString("UTF-8"))
+            println("classpath: " + System.getProperty("java.class.path"))
+            throw t
         } finally {
             System.setSecurityManager(null)
             System.setOut(real)
