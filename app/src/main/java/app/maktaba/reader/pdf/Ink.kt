@@ -211,8 +211,12 @@ fun DrawScope.drawInkStroke(
     val ink = Color(stroke.colour)
     // The very alpha the written file carries, so the mark on screen is the mark he gets — unless
     // the paper cannot take a multiply and the words under the band would stop being readable, and
-    // then the band is drawn weaker here while the file keeps the strength he chose.
-    val strength = if (stroke.highlighter) minOf(stroke.alpha, under?.capFor(stroke.colour) ?: 1f) else ink.alpha
+    // then the band is drawn weaker here while the file keeps the strength he chose. The limit is
+    // only asked for on a paper that cannot take the multiply: on a light paper the answer is
+    // always the strength he chose, and asking for it on every stroke of every frame is work for
+    // nothing.
+    val capped = if (stroke.highlighter && under != null && !under.light) under.capFor(stroke.colour) else 1f
+    val strength = if (stroke.highlighter) minOf(stroke.alpha, capped) else ink.alpha
     val colour = ink.copy(alpha = strength)
     // A light paper takes the band as a multiply; anything else is a plain over, as before.
     val blend = if (stroke.highlighter && under != null && under.light) BlendMode.Multiply else BlendMode.SrcOver
