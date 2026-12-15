@@ -92,6 +92,24 @@ fun main() {
         shifted(vw / 2f, drawnTop + smallPage / 2f)?.let { kotlin.math.abs(it.y - 0.5f) < 0.001f } == true,
     )
 
+    // In the column a page is drawn at its own size and the touch is measured against that same
+    // size, so the mapping there is the identity: what he touches is where the mark goes, at any
+    // point of the paper. This is what the ink canvas must be given — the paper's own bounds.
+    var worstColumn = 0f
+    for (i in 0..10) {
+        for (j in 0..10) {
+            val fx = i / 10f
+            val fy = j / 10f
+            val got = pagePoint(fx * pw, fy * ph, pw, ph, pw, ph, 1f, 0f, 0f, 0f)
+            if (got == null) {
+                worstColumn = 1f
+            } else {
+                worstColumn = maxOf(worstColumn, kotlin.math.abs(got.x - fx), kotlin.math.abs(got.y - fy))
+            }
+        }
+    }
+    check("in the column a touch lands where it is drawn, over the whole paper", worstColumn < 0.0001f)
+
     println(if (failed == 0) "all cases passed" else "$failed case(s) failed")
     if (failed != 0) kotlin.system.exitProcess(1)
 }

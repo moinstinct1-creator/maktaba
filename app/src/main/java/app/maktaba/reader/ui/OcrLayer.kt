@@ -55,6 +55,12 @@ fun OcrOverlay(
     onEdgeScroll: (Float) -> Unit = {},
     modifier: Modifier = Modifier.fillMaxSize(),
     found: Pair<Int, Int>? = null,
+    /**
+     * How far the page stands below the middle of this layer, when the reader fits it between the
+     * two strips and draws it in the band between them. The page and this layer must be told the
+     * same number, or a highlight sits off its words by that much.
+     */
+    shiftY: Float = 0f,
 ) {
     // True from the moment a long press starts selecting until the next finger comes down, so the
     // release that ends a selection is never mistaken for a tap on the page.
@@ -74,7 +80,7 @@ fun OcrOverlay(
 
     Box(modifier) {
         Canvas(Modifier.fillMaxSize()) {
-            val page = pageRect(viewWidth, viewHeight, fitted, zoom, pan)
+            val page = pageRect(viewWidth, viewHeight, fitted, zoom, pan, shiftY)
             if (page.width <= 1f || page.height <= 1f) return@Canvas
             for (mark in marks) {
                 for (band in lineBands(mark.boxes)) {
@@ -155,10 +161,10 @@ fun OcrOverlay(
                             val firstWord = words.getOrNull(range.first) ?: return@awaitEachGesture
                             val lastWord = words.getOrNull(range.second) ?: return@awaitEachGesture
                             val onFirst = withinHandle(
-                                down.position, firstWord, viewWidth, viewHeight, fitted, zoom, pan, handleReach,
+                                down.position, firstWord, viewWidth, viewHeight, fitted, zoom, pan, handleReach, shiftY,
                             )
                             val onLast = withinHandle(
-                                down.position, lastWord, viewWidth, viewHeight, fitted, zoom, pan, handleReach,
+                                down.position, lastWord, viewWidth, viewHeight, fitted, zoom, pan, handleReach, shiftY,
                             )
                             if (!onFirst && !onLast) return@awaitEachGesture
                             down.consume()
@@ -171,7 +177,7 @@ fun OcrOverlay(
                                 if (change.position.y < edge) onEdgeScroll(-24f)
                                 if (change.position.y > viewHeight - edge) onEdgeScroll(24f)
                                 val point = toPage(
-                                    change.position, viewWidth, viewHeight, fitted, zoom, pan,
+                                    change.position, viewWidth, viewHeight, fitted, zoom, pan, shiftY,
                                 ) ?: return@drag
                                 val index = indexAt(words, point) ?: return@drag
                                 val current = live ?: liveSelection ?: return@drag
@@ -192,7 +198,7 @@ fun OcrOverlay(
                         detectDragGesturesAfterLongPress(
                             onDragStart = { at ->
                                 selecting = true
-                                val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan)
+                                val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan, shiftY)
                                 val index = point?.let { indexAt(words, it) }
                                 anchor = index
                                 stretching = 0
@@ -203,7 +209,7 @@ fun OcrOverlay(
                                 if (change.position.y < edge) onEdgeScroll(-24f)
                                 if (change.position.y > viewHeight - edge) onEdgeScroll(24f)
                                 val point = toPage(
-                                    change.position, viewWidth, viewHeight, fitted, zoom, pan,
+                                    change.position, viewWidth, viewHeight, fitted, zoom, pan, shiftY,
                                 ) ?: return@detectDragGesturesAfterLongPress
                                 val index = indexAt(words, point) ?: return@detectDragGesturesAfterLongPress
                                 val start = anchor ?: return@detectDragGesturesAfterLongPress
@@ -238,7 +244,7 @@ fun OcrOverlay(
                             // this flag stands, a tap is not read as one. It is cleared by the next
                             // finger that comes down, so a deliberate tap after it still clears.
                             if (holdSelection && selecting) return@detectTapGestures
-                            val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan)
+                            val point = toPage(at, viewWidth, viewHeight, fitted, zoom, pan, shiftY)
                             val hit = if (point == null) {
                                 null
                             } else {
@@ -281,6 +287,7 @@ private fun pageRect(
     fitted: Offset,
     zoom: Float,
     pan: Offset,
+    shiftY: Float = 0f,
 ): Rect {
     if (viewWidth <= 0 || viewHeight <= 0 || fitted.x <= 0f || fitted.y <= 0f || zoom <= 0f) {
         return Rect.Zero
@@ -288,7 +295,7 @@ private fun pageRect(
     val wide = fitted.x * zoom
     val high = fitted.y * zoom
     val left = viewWidth / 2f - wide / 2f + pan.x
-    val top = viewHeight / 2f - high / 2f + pan.y
+    val top = viewHeight / 2f - high / 2f + pan.y + shiftY
     return Rect(left, top, left + wide, top + high)
 }
 
@@ -300,8 +307,9 @@ private fun toPage(
     fitted: Offset,
     zoom: Float,
     pan: Offset,
+    shiftY: Float = 0f,
 ): Offset? {
-    val page = pageRect(viewWidth, viewHeight, fitted, zoom, pan)
+    val page = pageRect(viewWidth, viewHeight, fitted, zoom, pan, shiftY)
     if (page.width <= 1f || page.height <= 1f) return null
     val x = (at.x - page.left) / page.width
     val y = (at.y - page.top) / page.height
@@ -319,8 +327,9 @@ private fun withinHandle(
     zoom: Float,
     pan: Offset,
     reach: Float,
+    shiftY: Float = 0f,
 ): Boolean {
-    val page = pageRect(viewWidth, viewHeight, fitted, zoom, pan)
+    val page = pageRect(viewWidth, viewHeight, fitted, zoom, pan, shiftY)
     val middle = (word.top + word.bottom) / 2f
     val left = page.left + word.left * page.width
     val right = page.left + word.right * page.width

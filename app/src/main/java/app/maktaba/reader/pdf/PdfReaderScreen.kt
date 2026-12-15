@@ -1099,11 +1099,11 @@ fun PdfReaderScreen(
         if (pageAspect <= 0f || viewWidth == 0 || viewHeight == 0) {
             Offset.Zero
         } else {
-            // The page is fitted to the space the two strips leave, with a small absolute floor so
-            // a tall card cannot shrink it to nothing. A floor in shares of the screen (it was 45%)
-            // could make the page taller than the space that actually exists, and then the page and
-            // the touch were describing two different rectangles.
-            val usable = (viewHeight - chromeTop - chromeBottom).coerceAtLeast(240f)
+            // The page is fitted to exactly the band the two strips leave. Any floor at all — a
+            // share of the screen, or a fixed number of pixels — lets the page be taller than the
+            // space that exists, and then the page he sees and the rectangle the finger is measured
+            // against are two different rectangles. A band of nothing is answered with nothing.
+            val usable = (viewHeight - chromeTop - chromeBottom).coerceAtLeast(1f)
             val wide = min(viewWidth * 0.99f, usable * pageAspect)
             Offset(wide, wide / pageAspect)
         }
@@ -2329,6 +2329,8 @@ fun PdfReaderScreen(
 
                 if (sheet != null && fitted.x > 0f) {
                     OcrOverlay(
+                        // The same shift the page is drawn with: one paper, one transform.
+                        shiftY = pageShiftY,
                         washAlpha = prefs.highlightAlpha / 255f,
                         words = pageWords,
                         marks = marks.filter { it.page == page },
@@ -3569,8 +3571,12 @@ private fun ScrolledPage(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Canvas(
+                    // The item of a lazy column is measured with an unbounded height, and a child
+                    // that fills the maximum gets no height at all: the ink was being drawn on
+                    // nothing. The paper's own size is what this takes, as the text layer beside it
+                    // already did with matchParentSize.
                     Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .let { base ->
                             if (!drawActive) base else base.pointerInput(index, drawActive) {
                                 val w = boxSize.width.coerceAtLeast(1).toFloat()
