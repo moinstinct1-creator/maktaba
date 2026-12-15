@@ -43,6 +43,15 @@ android {
         debug {
             applicationIdSuffix = ".debug"
         }
+        // A build for one disposable file: its own package id, so it sits beside the installed
+        // المكتبة and shares neither its data nor its signature. Signed with the throwaway debug
+        // key on purpose, and never published anywhere.
+        create("sideTest") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".test"
+            signingConfig = signingConfigs.getByName("debug")
+            resValue("string", "app_name", "المكتبة (تجربة)")
+        }
     }
 
     compileOptions {
