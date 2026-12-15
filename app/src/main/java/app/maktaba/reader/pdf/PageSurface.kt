@@ -114,12 +114,14 @@ fun PageSurface(
     onGrabText: (Long) -> Unit = {},
     onDropText: () -> Unit = {},
     onMeasuredText: (Long, Float, Float) -> Unit = { _, _, _ -> },
+    /** Where the page stands in its box: the reader puts it in the band between the two strips. */
+    modifier: Modifier = Modifier,
 ) {
     val shown = state.bitmap ?: return
     if (state.fittedX <= 0f) return
     val density = LocalDensity.current
     Box(
-        Modifier
+        modifier
             .size(
                 with(density) { state.fittedX.toDp() },
                 with(density) { state.fittedY.toDp() },

@@ -65,6 +65,33 @@ fun main() {
         justPast != null && justPast.y < (top + ph + 10f - top) / ph,
     )
 
+    // The page is drawn in the band between the two strips, not in the middle of the screen. With
+    // the strips uneven — a tall card at the bottom in landscape — the page stands below the middle,
+    // and the mapping has to be told by how much.
+    val smallPage = 300f
+    val shift = 100f
+    val drawnTop = (vh - smallPage) / 2f + shift
+    val drawnBottom = drawnTop + smallPage
+    fun shifted(x: Float, y: Float) =
+        pagePoint(x, y, vw, vh, pw, smallPage, 1f, 0f, 0f, shift)
+
+    check(
+        "the bottom edge of a page drawn below the middle is the bottom of the page",
+        shifted(vw / 2f, drawnBottom)?.let { kotlin.math.abs(it.y - 1f) < 0.001f } == true,
+    )
+    check(
+        "and its top edge is the top of the page",
+        shifted(vw / 2f, drawnTop)?.let { kotlin.math.abs(it.y) < 0.001f } == true,
+    )
+    check(
+        "without the shift the same touch is off the paper altogether",
+        pagePoint(vw / 2f, drawnBottom, vw, vh, pw, smallPage, 1f, 0f, 0f, 0f) == null,
+    )
+    check(
+        "and half way down the drawn page is half way down the paper",
+        shifted(vw / 2f, drawnTop + smallPage / 2f)?.let { kotlin.math.abs(it.y - 0.5f) < 0.001f } == true,
+    )
+
     println(if (failed == 0) "all cases passed" else "$failed case(s) failed")
     if (failed != 0) kotlin.system.exitProcess(1)
 }

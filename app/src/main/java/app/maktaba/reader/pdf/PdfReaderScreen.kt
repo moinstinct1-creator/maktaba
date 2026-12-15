@@ -111,6 +111,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.platform.LocalContext
@@ -1098,7 +1099,11 @@ fun PdfReaderScreen(
         if (pageAspect <= 0f || viewWidth == 0 || viewHeight == 0) {
             Offset.Zero
         } else {
-            val usable = (viewHeight - chromeTop - chromeBottom).coerceAtLeast(viewHeight * 0.45f)
+            // The page is fitted to the space the two strips leave, with a small absolute floor so
+            // a tall card cannot shrink it to nothing. A floor in shares of the screen (it was 45%)
+            // could make the page taller than the space that actually exists, and then the page and
+            // the touch were describing two different rectangles.
+            val usable = (viewHeight - chromeTop - chromeBottom).coerceAtLeast(240f)
             val wide = min(viewWidth * 0.99f, usable * pageAspect)
             Offset(wide, wide / pageAspect)
         }
@@ -1126,6 +1131,11 @@ fun PdfReaderScreen(
     }
 
     /** A touch on the page, said in the page's own terms: a fraction of its width and its height. */
+    // The strips stand over the page, so the page is drawn in the middle of the band between them,
+    // not of the screen. The mapping is told the same shift: without it a finger near the end of a
+    // page in landscape landed lower down the paper than the page he could see.
+    val pageShiftY = (chromeTop - chromeBottom) / 2f
+
     fun onPage(at: Offset): InkPoint? = pagePoint(
         atX = at.x,
         atY = at.y,
@@ -1136,6 +1146,7 @@ fun PdfReaderScreen(
         zoom = zoom,
         panX = pan.x,
         panY = pan.y,
+        shiftY = pageShiftY,
     )
 
     fun addPoint(point: InkPoint) {
@@ -2104,6 +2115,9 @@ fun PdfReaderScreen(
                     // or of tool leaves it untouched instead of rebuilding it and redrawing every
                     // stroke he has made.
                     PageSurface(
+                        // Drawn where the touch mapping says it is: in the middle of the band the
+                        // two strips leave, not in the middle of the screen.
+                        modifier = Modifier.offset { IntOffset(0, pageShiftY.roundToInt()) },
                         state = PageSurfaceState(
                             bitmap = sheet.bitmap,
                             closeUp = closeUp?.bitmap,
