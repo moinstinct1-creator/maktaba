@@ -95,6 +95,8 @@ data class PageSurfaceState(
      */
     val closeUp: Bitmap? = null,
     val closeUpCrop: FloatArray? = null,
+    /** The paper under his bands: what decides the blend and how strong a band may be drawn. */
+    val band: BandUnder? = null,
 )
 
 /**
@@ -174,10 +176,10 @@ fun PageSurface(
         Canvas(Modifier.fillMaxSize()) {
             state.layers.forEach { layer ->
                 if (layer.visible) {
-                    layer.strokes.forEach { drawInkStroke(it, size.width, size.height) }
+                    layer.strokes.forEach { drawInkStroke(it, size.width, size.height, state.band) }
                 }
             }
-            state.live?.let { drawInkStroke(it, size.width, size.height) }
+            state.live?.let { drawInkStroke(it, size.width, size.height, state.band) }
             state.marquee?.let { box ->
                 val x0 = box[0] * size.width
                 val y0 = box[1] * size.height
@@ -213,7 +215,7 @@ fun PageSurface(
                 if (life > 0f) {
                     val faded = (stroke.colour and 0x00FFFFFF) or
                         ((life.coerceIn(0f, 1f) * 255).toInt() shl 24)
-                    drawInkStroke(stroke.copy(colour = faded), size.width, size.height)
+                    drawInkStroke(stroke.copy(colour = faded), size.width, size.height, state.band)
                 }
             }
         }

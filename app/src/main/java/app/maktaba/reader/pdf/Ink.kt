@@ -2,6 +2,7 @@ package app.maktaba.reader.pdf
 
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -169,22 +170,56 @@ private fun distanceToSegment(px: Float, py: Float, a: InkPoint, b: InkPoint): F
 }
 
 /**
+ * The paper a band is laid on and the ink of the words under it: what decides whether the band is
+ * drawn as a multiply and how strong it may be drawn. Made once for the page he is reading, so the
+ * answer for a colour is worked out once and not at every frame.
+ */
+class BandUnder(val paper: Int, val ink: Int) {
+    /** A light paper takes the band as a multiply: the band looks the same and the words stay dark. */
+    val light: Boolean = relativeLuminance(paper) > 0.5
+
+    private val caps = HashMap<Int, Float>()
+
+    /** The strongest a band of [colour] may be drawn on this paper. A light paper has no limit. */
+    fun capFor(colour: Int): Float = caps.getOrPut(colour) {
+        if (light) 1f else readableStrength(colour, paper, ink, 1f)
+    }
+}
+
+/**
  * A stroke as it is drawn. The five nibs are not decoration: each lays the ink down differently —
  * a fountain pen thickens where the hand slows, a ballpoint keeps one weight, a pencil is thin and
  * grainy, a brush swells and thins with the speed of the hand, and a calligraphy pen is a flat nib
  * whose width depends on the direction it is dragged in.
  */
-fun DrawScope.drawInkStroke(stroke: InkStroke, pageWidth: Float, pageHeight: Float) {
+fun DrawScope.drawInkStroke(
+    stroke: InkStroke,
+    pageWidth: Float,
+    pageHeight: Float,
+    /**
+     * The paper under the band, when the caller knows it. It decides two things: whether the band is
+     * drawn with a multiply — on a light paper the band looks exactly as it does with a plain over,
+     * while the words keep their own darkness instead of being washed toward its colour — and how
+     * strong it may be drawn before the words under it stop being readable on a paper that cannot
+     * take a multiply, which is a dark one.
+     */
+    under: BandUnder? = null,
+) {
     val points = stroke.points
     if (points.isEmpty()) return
     val base = stroke.width * pageWidth
     val ink = Color(stroke.colour)
-    // The very alpha the written file carries, so the mark on screen is the mark he gets.
-    val colour = ink.copy(alpha = if (stroke.highlighter) stroke.alpha else ink.alpha)
+    // The very alpha the written file carries, so the mark on screen is the mark he gets — unless
+    // the paper cannot take a multiply and the words under the band would stop being readable, and
+    // then the band is drawn weaker here while the file keeps the strength he chose.
+    val strength = if (stroke.highlighter) minOf(stroke.alpha, under?.capFor(stroke.colour) ?: 1f) else ink.alpha
+    val colour = ink.copy(alpha = strength)
+    // A light paper takes the band as a multiply; anything else is a plain over, as before.
+    val blend = if (stroke.highlighter && under != null && under.light) BlendMode.Multiply else BlendMode.SrcOver
     fun at(p: InkPoint) = Offset(p.x * pageWidth, p.y * pageHeight)
 
     if (points.size == 1) {
-        drawCircle(colour, radius = base / 2f, center = at(points[0]))
+        drawCircle(colour, radius = base / 2f, center = at(points[0]), blendMode = blend)
         return
     }
 
@@ -201,13 +236,15 @@ fun DrawScope.drawInkStroke(stroke: InkStroke, pageWidth: Float, pageHeight: Flo
         val wide = base.coerceAtLeast(1.5f)
         drawPath(
             band,
-            colour.copy(alpha = colour.alpha * 0.35f),
+            colour.copy(alpha = colour.alpha * BAND_HALO_SHARE),
             style = Stroke(width = wide * 1.18f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            blendMode = blend,
         )
         drawPath(
             band,
             colour,
             style = Stroke(width = wide, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            blendMode = blend,
         )
         return
     }

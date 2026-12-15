@@ -49,6 +49,8 @@ fun SelectionMagnifier(
     fittedY: Float,
     /** Where his finger is on the page, as a share of its width and height. */
     at: InkPoint?,
+    /** The paper under his bands, so the strip shows them the way the page does. */
+    under: BandUnder? = null,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReturn: () -> Unit,
@@ -118,7 +120,7 @@ fun SelectionMagnifier(
                         Canvas(Modifier.fillMaxSize()) {
                             layers.forEach { layer ->
                                 if (layer.visible) {
-                                    layer.strokes.forEach { drawInkStroke(it, size.width, size.height) }
+                                    layer.strokes.forEach { drawInkStroke(it, size.width, size.height, under) }
                                 }
                             }
                         }

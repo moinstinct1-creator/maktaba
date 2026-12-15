@@ -776,6 +776,10 @@ fun PdfReaderScreen(
     val paperInk = prefs.paperInk()
     val ground = Color(paperPage)
     val filter = remember(paperPage, paperInk) { paperFilter(paperPage, paperInk) }
+    // What a band laid on this paper may do: a light paper takes it as a multiply, a dark one cannot
+    // and gets a limit on its strength instead. One object for the page, so each colour is worked
+    // out once and not at every frame.
+    val bandUnder = remember(paperPage, paperInk) { BandUnder(paperPage, paperInk) }
     // Where one page ends and the next begins: a hairline round the sheet, and its number in the
     // gap under it. On light paper the line is a shade of ink, on dark paper a shade of light.
     val lightPaper = android.graphics.Color.luminance(paperPage) > 0.5f
@@ -1972,6 +1976,7 @@ fun PdfReaderScreen(
                             width = viewWidth,
                             paper = ground,
                             filter = filter,
+                            under = bandUnder,
                             marks = Marks(layersOf(index)),
                             washAlpha = prefs.highlightAlpha / 255f,
                             edge = sheetEdge,
@@ -2141,6 +2146,7 @@ fun PdfReaderScreen(
                             laserNow = laserNow,
                             openText = openText,
                             selectedText = selectedText,
+                            band = bandUnder,
                         ),
                         onText = textEdited,
                         onBox = { id, x, y, wide, high ->
@@ -3197,6 +3203,7 @@ fun PdfReaderScreen(
                                     fittedX = fitted.x,
                                     fittedY = fitted.y,
                                     at = selectAt,
+                                    under = bandUnder,
                                     onBack = { moveSelection(-0.008f, 0f) },
                                     onForward = { moveSelection(0.008f, 0f) },
                                     onReturn = { clearSelection() },
@@ -3486,6 +3493,7 @@ private fun ScrolledPage(
     width: Int,
     paper: Color,
     filter: androidx.compose.ui.graphics.ColorFilter?,
+    under: BandUnder? = null,
     marks: Marks,
     edge: Color,
     sharp: Float,
@@ -3599,10 +3607,10 @@ private fun ScrolledPage(
                 ) {
                     marks.layers.forEach { layer ->
                         if (layer.visible) {
-                            layer.strokes.forEach { drawInkStroke(it, size.width, size.height) }
+                            layer.strokes.forEach { drawInkStroke(it, size.width, size.height, under) }
                         }
                     }
-                    liveInk?.let { drawInkStroke(it, size.width, size.height) }
+                    liveInk?.let { drawInkStroke(it, size.width, size.height, under) }
                 }
                 // The words of this page, if it has been read, over the picture at the size it is
                 // drawn at here: the same layer the single page uses, in the column's own terms.
