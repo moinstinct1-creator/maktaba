@@ -101,4 +101,21 @@ class RepoChecksTest {
     fun theEyedropperCasesHold() {
         runCheck("ColourCheckKt")
     }
+
+    /** The copies under app/src/test/java/checks must be the candidate's own files, byte for byte. */
+    @Test
+    fun theCopiedCasesAreTheCandidatesOwn() {
+        var dir = java.io.File(System.getProperty("user.dir"))
+        while (!java.io.File(dir, "checks").isDirectory && dir.parentFile != null) dir = dir.parentFile
+        val source = java.io.File(dir, "checks")
+        assertTrue("checks/ not found above " + System.getProperty("user.dir"), source.isDirectory)
+        val copies = java.io.File(dir, "app/src/test/java/checks")
+        val names = source.listFiles()!!.filter { it.name.endsWith(".kt") }.map { it.name }.sorted()
+        assertTrue("no cases copied", names.isNotEmpty())
+        for (name in names) {
+            val a = java.io.File(source, name).readText()
+            val b = java.io.File(copies, name).readText()
+            assertEquals("the copy of $name has drifted from checks/$name", a, b)
+        }
+    }
 }

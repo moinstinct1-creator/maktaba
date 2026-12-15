@@ -60,10 +60,11 @@ android {
         resources { excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/*.kotlin_module") }
     }
 
-    // The repo's own cases in checks/ are compiled here and run as JUnit tests: they are programs
-    // that print one line per case, and nothing about them needs a phone. Robolectric gives the ink
-    // file the real org.json and the real files.
-    sourceSets.getByName("test").java.srcDir("checks")
+    // The repo's own cases in checks/ are compiled and run here as JUnit tests: they are programs
+    // that print one line per case, and nothing about them needs a phone. They are copied into the
+    // test tree byte for byte (a test below refuses the run if a copy has drifted from checks/),
+    // because this module's Kotlin compile does not take a source directory from outside the tree.
+    // Robolectric gives the ink file the real org.json and the real files.
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
