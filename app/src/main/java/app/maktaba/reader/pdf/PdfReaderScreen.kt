@@ -419,6 +419,10 @@ fun PdfReaderScreen(
     val textBounds = remember { androidx.compose.runtime.mutableStateMapOf<Long, FloatArray>() }
     var nib by remember { mutableStateOf(Nib.Fountain) }
     var inkColour by remember { mutableStateOf(INK_COLOURS.first()) }
+    // The highlighter keeps its own colour: it opens as a marker, and choosing a colour with it in
+    // hand does not repaint the words he writes with the box tool.
+    var highColour by remember { mutableStateOf(MARKER_COLOUR) }
+    val toolColour = if (tool == EditTool.Highlighter) highColour else inkColour
     var inkSize by remember { mutableStateOf(0.4f) }
     var straightenOn by remember { mutableStateOf(false) }
     var strokeEraser by remember { mutableStateOf(true) }
@@ -1437,6 +1441,11 @@ fun PdfReaderScreen(
         }
     }
 
+    /** A colour chosen while a tool is in his hand goes to that tool: the marker keeps its own. */
+    fun pickColour(picked: Int) {
+        if (tool == EditTool.Highlighter) highColour = picked else useColour(picked)
+    }
+
     /**
      * «قطارة»: the colour the page carries under his finger, taken as it is. The page is read at its
      * own colours, before any paper colour the app lays over it, so what goes into his file is
@@ -1451,7 +1460,7 @@ fun PdfReaderScreen(
             val y = pixelFor(spot.y, image.height)
             val picked = colourAt(image, x, y)
             image.recycle()
-            useColour(picked)
+            pickColour(picked)
             dropping = false
         }
     }
@@ -1514,12 +1523,11 @@ fun PdfReaderScreen(
      *  fractions, so a mark made in the column and one made on the single page are the same mark. */
     fun startColumnStroke(index: Int, fx: Float, fy: Float) {
         val thick = if (prefs.textWeightOn) TEXT_WEIGHTS[prefs.textWeight.coerceIn(0, 2)] else 1f
-        val tip = if (nib == Nib.Pencil) NARROW_TIP else 1f
         liveColumn = index to InkStroke(
             id = strokeSeq,
             nib = nib,
-            colour = inkColour,
-            width = strokeWidth() * thick * tip,
+            colour = highColour,
+            width = strokeWidth() * thick,
             points = listOf(InkPoint(fx, fy)),
             highlighter = true,
             alpha = prefs.highAlpha,
@@ -1779,17 +1787,11 @@ fun PdfReaderScreen(
                                                         TEXT_WEIGHTS[prefs.textWeight.coerceIn(0, 2)]
                                                     else -> 1f
                                                 }
-                                                // The two tips of the card are two widths of band:
-                                                // the broad one is the marker's own width, the narrow
-                                                // one a thin stroke for a line of small print.
-                                                val tip = if (tool == EditTool.Highlighter &&
-                                                    nib == Nib.Pencil
-                                                ) NARROW_TIP else 1f
                                                 live = InkStroke(
                                                     id = strokeSeq,
                                                     nib = nib,
-                                                    colour = inkColour,
-                                                    width = strokeWidth() * thick * tip,
+                                                    colour = toolColour,
+                                                    width = strokeWidth() * thick,
                                                     points = listOf(spot),
                                                     highlighter = tool == EditTool.Highlighter,
                                                     alpha = prefs.highAlpha,
@@ -3107,10 +3109,10 @@ fun PdfReaderScreen(
                         },
                         nib = nib,
                         onNib = { nib = it },
-                        colour = inkColour,
+                        colour = toolColour,
                         onColour = { picked ->
                             dropping = false
-                            useColour(picked)
+                            pickColour(picked)
                         },
                         palette = offeredColours,
                         kept = prefs.inkCustom,
@@ -3458,9 +3460,6 @@ fun PdfReaderScreen(
  * edge. Half the page leaves room to put it where he wants it, and its edge handles widen it.
  */
 private const val NEW_BOX_WIDE = 0.5f
-
-/** The narrow highlighter tip, as a share of the broad one's width. */
-private const val NARROW_TIP = 0.62f
 
 /** One plain line over the page: what happened, and that nothing was written. */
 @Composable

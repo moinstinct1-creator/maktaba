@@ -956,10 +956,11 @@ private fun EditPanel(
                 )
         }
         EditTool.Highlighter -> {
-            // His picture: the two tips, the thickness, how much shows through, and the thickness of
-            // the text the highlighter is laid over. No «تسوية الخطوط»: the band is a straight line
-            // from where the finger landed to where it is, so there is nothing left to straighten.
-            HighlighterNibs(nib, onNib, Color(colour))
+            // One highlighter, one width: the thickness slider is the width of the band, so the two
+            // drawn tips that both set the same band are gone. What is left is what changes what he
+            // sees: the width, how much shows through, the weight of the print it is laid over, and
+            // the colour. No «تسوية الخطوط»: the band is a straight line from where the finger
+            // landed to where it is, so there is nothing left to straighten.
             ValueSlider(size, onSize, tint = Color(colour))
             ValueSlider(opacity, onOpacity, chequer = true, tint = Color(colour))
             SwitchRow("ضبط سمك النص", "يجعل عرض التظليل بقدر سُمك الكتابة", textWeightOn, onTextWeightOn)
@@ -1632,74 +1633,6 @@ internal fun ValueSlider(
             contentAlignment = Alignment.Center,
         ) {
             Text("${(f * 100).roundToInt()}", fontSize = 10.sp, color = Color.White)
-        }
-    }
-}
-
-/** The two highlighter tips of his picture: the broad one and the fine one, the one in his hand ringed. */
-@Composable
-private fun HighlighterNibs(nib: Nib, onNib: (Nib) -> Unit, tint: Color) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        MarkerCard(true, nib != Nib.Pencil, tint, Modifier.weight(1f)) { onNib(Nib.Brush) }
-        MarkerCard(false, nib == Nib.Pencil, tint, Modifier.weight(1f)) { onNib(Nib.Pencil) }
-    }
-}
-
-/** One highlighter drawn as the pen itself, with the stroke it lays down above its tip. */
-@Composable
-private fun MarkerCard(
-    broad: Boolean,
-    selected: Boolean,
-    tint: Color,
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier
-            .height(92.dp)
-            .background(if (selected) CardChip else Color.Transparent, RoundedCornerShape(14.dp))
-            .border(1.5.dp, if (selected) tint else Color.Transparent, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val bodyW = if (broad) w * 0.19f else w * 0.14f
-            val cx = w / 2f
-            val bodyTop = h * 0.46f
-            drawRoundRect(
-                Color(0xFF4A4A4E),
-                topLeft = Offset(cx - bodyW / 2f, bodyTop),
-                size = androidx.compose.ui.geometry.Size(bodyW, h * 0.46f),
-                cornerRadius = CornerRadius(bodyW * 0.35f),
-            )
-            drawRect(
-                Color(0xFF6E6E73),
-                topLeft = Offset(cx - bodyW / 2f, bodyTop + h * 0.11f),
-                size = androidx.compose.ui.geometry.Size(bodyW, h * 0.045f),
-            )
-            // The chisel: broad or fine, and always the colour in his hand.
-            val tip = Path().apply {
-                moveTo(cx - bodyW / 2f, bodyTop)
-                lineTo(cx - bodyW / 2f - (if (broad) bodyW * 0.30f else bodyW * 0.12f), bodyTop - h * 0.15f)
-                lineTo(cx + bodyW * 0.80f, bodyTop - h * 0.15f)
-                lineTo(cx + bodyW / 2f, bodyTop)
-                close()
-            }
-            drawPath(tip, tint)
-            drawLine(
-                tint,
-                Offset(cx - w * 0.30f, h * 0.20f),
-                Offset(cx + w * 0.12f, h * 0.20f),
-                strokeWidth = if (broad) h * 0.075f else h * 0.032f,
-                cap = StrokeCap.Round,
-            )
         }
     }
 }

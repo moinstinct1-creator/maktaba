@@ -31,6 +31,13 @@ enum class Nib(val label: String, val weight: Float) {
     Calligraphy("قلم خط", 1.15f),
 }
 
+/**
+ * The colour the highlighter opens with (the reader's page wash uses its own HIGHLIGHT_COLOUR). A marker is a light wash laid over words; the ink palette
+ * starts at a near-black, which is the one colour a highlighter should not be — at any strength it
+ * reads as a smudge over the line rather than a mark under it.
+ */
+const val MARKER_COLOUR = 0xFFF2E14C.toInt()
+
 /** How much of what lies under a highlighter stays visible: on screen and in the written file alike. */
 const val HIGHLIGHT_ALPHA = 0.32f
 
