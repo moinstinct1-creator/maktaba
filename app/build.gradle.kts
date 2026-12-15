@@ -59,6 +59,15 @@ android {
     packaging {
         resources { excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/*.kotlin_module") }
     }
+
+    // The checks that run without a phone: the repo's own cases in checks/ are compiled here and
+    // run as JUnit tests, and Robolectric gives the ink file the real org.json and the real files.
+    sourceSets.getByName("test").kotlin.srcDir("checks")
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.isReturnDefaultValues = true
+        unitTests.all { it.jvmArgs("-Djava.security.manager=allow") }
+    }
 }
 
 kotlin {
@@ -104,6 +113,12 @@ dependencies {
     runtimeOnly("org.slf4j:slf4j-nop:1.7.36")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.fragment:fragment-ktx:1.9.0")
+    // checks only: never in the app
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     implementation("org.readium.kotlin-toolkit:readium-shared:3.4.0")
     implementation("org.readium.kotlin-toolkit:readium-streamer:3.4.0")
     implementation("org.readium.kotlin-toolkit:readium-navigator:3.4.0")

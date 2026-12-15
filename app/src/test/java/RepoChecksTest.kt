@@ -1,0 +1,88 @@
+// The repo's own cases in checks/ run here as tests: each file is a program that prints one line
+// per case, so this only starts them and turns a FAIL line, or the non-zero exit they attempt when
+// a case fails, into a failing test. What they prove is the arithmetic and the ink file, not the
+// screen: nothing here touches a page, a finger or a renderer.
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RepoChecksTest {
+
+    private class ExitAttempt(val status: Int) : RuntimeException("exit $status")
+
+    @Suppress("DEPRECATION", "removal")
+    private class NoExit : SecurityManager() {
+        override fun checkExit(status: Int) {
+            throw ExitAttempt(status)
+        }
+
+        override fun checkPermission(perm: java.security.Permission?) = Unit
+    }
+
+    /** Runs one checks/ file and fails the test if it printed a failing case or tried to exit. */
+    private fun runCheck(file: String, args: Array<String> = emptyArray()): String {
+        val buffer = ByteArrayOutputStream()
+        val real = System.out
+        var exit: Int? = null
+        System.setOut(PrintStream(buffer, true, "UTF-8"))
+        System.setSecurityManager(NoExit())
+        try {
+            val facade = Class.forName(file)
+            if (args.isEmpty()) facade.getMethod("main").invoke(null)
+            else facade.getMethod("main", Array<String>::class.java).invoke(null, args)
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            val cause = e.cause
+            if (cause is ExitAttempt) exit = cause.status else throw cause ?: e
+        } finally {
+            System.setSecurityManager(null)
+            System.setOut(real)
+        }
+        val text = buffer.toString("UTF-8")
+        println("---- $file ----")
+        print(text)
+        assertTrue("$file printed nothing", text.isNotBlank())
+        assertFalse(
+            "$file reported a failing case",
+            text.lines().any { it.contains("FAIL") },
+        )
+        assertEquals("$file tried to exit non-zero", null, exit)
+        return text
+    }
+
+    @Test
+    fun thePagePointCasesHold() {
+        val out = runCheck("PageTouchCheckKt")
+        assertTrue(out.contains("ok   "))
+    }
+
+    @Test
+    fun theTextHitCasesHold() {
+        val out = runCheck("TextHitCheckKt")
+        assertTrue(out.contains("ok   "))
+    }
+
+    @Test
+    fun theInkFileCasesHold() {
+        val dir = java.io.File(System.getProperty("java.io.tmpdir"), "ink-check")
+        runCheck("InkStoreCheckKt", arrayOf(dir.path))
+    }
+
+    @Test
+    fun theLockCasesHold() {
+        runCheck("LockCheckKt")
+    }
+
+    @Test
+    fun theEyedropperCasesHold() {
+        runCheck("ColourCheckKt")
+    }
+}
