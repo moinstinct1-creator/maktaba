@@ -37,7 +37,9 @@ class RepoChecksTest {
         System.setSecurityManager(NoExit())
         try {
             val facade = Class.forName(file)
-            if (args.isEmpty()) facade.getMethod("main").invoke(null)
+            // Some files take no arguments and some take an array; ask for whichever is there.
+            val noArgs = runCatching { facade.getMethod("main") }.getOrNull()
+            if (noArgs != null) noArgs.invoke(null)
             else facade.getMethod("main", Array<String>::class.java).invoke(null, args)
         } catch (e: java.lang.reflect.InvocationTargetException) {
             val cause = e.cause
