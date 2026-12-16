@@ -43,6 +43,17 @@ android {
         debug {
             applicationIdSuffix = ".debug"
         }
+        // A build for trying this branch on a phone: its own package id, so it sits beside the
+        // installed المكتبة and shares neither its data nor its signature, and a version name that
+        // reads differently in About. Signed with the throwaway debug key on purpose, and never
+        // published anywhere.
+        create("sideTest") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-waraqa"
+            signingConfig = signingConfigs.getByName("debug")
+            resValue("string", "app_name", "المكتبة (وارقة)")
+        }
     }
 
     compileOptions {
