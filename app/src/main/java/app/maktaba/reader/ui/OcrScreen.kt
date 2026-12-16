@@ -87,7 +87,6 @@ fun OcrScreen(onMenu: () -> Unit, onBack: () -> Unit) {
             // card because it is its own pair of files, fetched once and kept, and because the
             // choice of which engine reads a scanned page is his to make.
             val waraqaReady = remember(tick, busy) { WaraqaModels.installed(context) }
-            val waraqaWanted = remember(tick) { PageOcr.wanted(context) }
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -100,22 +99,16 @@ fun OcrScreen(onMenu: () -> Unit, onBack: () -> Unit) {
                     fontSize = 12.sp,
                     color = Soft,
                 )
+                Text(
+                    "يشتغل مع النصّاص تلقائيًا: الصفحة العربية الممسوحة يقرأها وارقة، والإنجليزية يقرأها النصّاص.",
+                    fontSize = 12.sp,
+                    color = Soft,
+                )
                 Text(size(WaraqaModels.totalBytes) + " — يُنزَّل مرة واحدة", fontSize = 12.sp, color = Soft)
                 Spacer(Modifier.height(6.dp))
                 if (busy == "waraqa") {
                     Text("يُنزَّل… ${(progress * 100).toInt()}٪", fontSize = 13.sp, color = Accent)
                 } else if (waraqaReady) {
-                    Text(
-                        if (waraqaWanted) "يقرأ الصفحات الممسوحة: نعم" else "يقرأ الصفحات الممسوحة: لا",
-                        fontSize = 13.sp,
-                        color = Charcoal,
-                        modifier = Modifier
-                            .clickable {
-                                PageOcr.setWanted(context, !waraqaWanted)
-                                tick++
-                            }
-                            .padding(vertical = 4.dp),
-                    )
                     Text(
                         "حذف",
                         fontSize = 14.sp,

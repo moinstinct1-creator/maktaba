@@ -32,11 +32,39 @@ import kotlin.math.roundToInt
  * [OcrText.Word] «النصّاص» hands over — so selection, copy, search, the dictionary, the notes and
  * the export all keep working without knowing which engine read the page.
  *
+ * A page is looked at before it is read: [inspect] finds the lines and reads three of them, which is
+ * enough to say whether this page is Arabic at all and how sure the engine is of it. That answer is
+ * what lets the app send an English page to «النصّاص» without paying for the whole page twice, and
+ * it is the same three lines that decide whether the page was handed to the phone upside down.
+ *
  * Nothing here downloads or changes a model: that is [WaraqaModels]. One engine serves one book, the
  * sessions are opened once and closed with the screen, and the lock keeps a page and the page after
  * it from standing on each other.
  */
 class WaraqaEngine(private val context: Context) {
+
+    /**
+     * A page that has been looked at: its lines, and three of them read. It carries the grey page
+     * it was made from, so reading the rest costs no second rendering and no second line finding.
+     */
+    class Prepared internal constructor(
+        internal val gray: ByteArray,
+        internal val width: Int,
+        internal val height: Int,
+        internal val lines: List<WaraqaLayout.Box>,
+        internal val sample: Map<WaraqaLayout.Box, Line>,
+        internal val started: Long,
+        /** Whether the words it has already read are written in Arabic letters. */
+        val arabic: Boolean,
+        /** How sure the engine was of those three lines, from zero to one. */
+        val confidence: Float,
+    )
+
+    /** What looking at a page gave: either a page to read, or why it could not be looked at. */
+    sealed interface Inspection {
+        class Ready(val page: Prepared) : Inspection
+        class Unavailable(val outcome: TextReader.Outcome) : Inspection
+    }
 
     private val lock = Mutex()
     private var environment: OrtEnvironment? = null
@@ -50,20 +78,39 @@ class WaraqaEngine(private val context: Context) {
     /** Whether this phone can offer the engine at all: both models on disk. */
     fun ready(): Boolean = WaraqaModels.installed(context)
 
-    suspend fun read(bitmap: Bitmap, language: String = ARABIC): TextReader.Outcome = lock.withLock {
-        if (!WaraqaModels.installed(context)) return@withLock TextReader.Outcome.NoModel(ARABIC)
+    /** Looks at a page: where its lines are, whether it is Arabic, and how sure the engine is. */
+    suspend fun inspect(bitmap: Bitmap): Inspection = lock.withLock {
+        if (!WaraqaModels.installed(context)) {
+            return@withLock Inspection.Unavailable(TextReader.Outcome.NoModel(ARABIC))
+        }
         withContext(Dispatchers.Default) {
             try {
-                readPage(bitmap)
+                Inspection.Ready(prepare(bitmap))
             } catch (error: Throwable) {
                 // A model that will not load, a phone without the room for it, a page that is not a
                 // page: each of them is said plainly, and the caller falls back to «النصّاص».
-                TextReader.Outcome.Failed(
-                    reason = error.message ?: error.javaClass.simpleName,
-                    millis = 0,
+                Inspection.Unavailable(
+                    TextReader.Outcome.Failed(error.message ?: error.javaClass.simpleName, 0),
                 )
             }
         }
+    }
+
+    /** Reads every line of a page that was already looked at. */
+    suspend fun read(prepared: Prepared): TextReader.Outcome = lock.withLock {
+        withContext(Dispatchers.Default) {
+            try {
+                finish(prepared)
+            } catch (error: Throwable) {
+                TextReader.Outcome.Failed(error.message ?: error.javaClass.simpleName, 0)
+            }
+        }
+    }
+
+    /** Looks at a page and reads it in one go, for a caller that does not need the split. */
+    suspend fun read(bitmap: Bitmap): TextReader.Outcome = when (val inspection = inspect(bitmap)) {
+        is Inspection.Ready -> read(inspection.page)
+        is Inspection.Unavailable -> inspection.outcome
     }
 
     fun close() {
@@ -76,9 +123,9 @@ class WaraqaEngine(private val context: Context) {
 
     // ---------------------------------------------------------------- one page
 
-    private fun readPage(bitmap: Bitmap): TextReader.Outcome {
+    private fun prepare(bitmap: Bitmap): Prepared {
         val started = System.currentTimeMillis()
-        open()?.let { return it }
+        open()
         val ready = if (bitmap.config == Bitmap.Config.ARGB_8888) {
             bitmap
         } else {
@@ -105,53 +152,93 @@ class WaraqaEngine(private val context: Context) {
                 }
             }
         }
-        var ordered = WaraqaLayout.readingOrder(boxes, width.toFloat())
+        var lines = WaraqaLayout.readingOrder(boxes, width.toFloat())
+        var sample = sample(gray, width, height, lines)
         // A page held the other way up gives the right shape of line and the wrong words. The model
         // says so itself: an upside-down line comes back at a much lower confidence than an upright
         // one, so a few lines are read both ways and the page goes with the reading that agrees
         // with itself.
-        if (ordered.size >= 3) {
-            val upright = sampleConfidence(gray, width, height, ordered)
-            if (upright < UPSIDE_DOWN_BELOW) {
-                val flipped = rotate(gray, width, height, 2)
-                val found = WaraqaLayout.readingOrder(
-                    finder.detect(flipped.gray, flipped.width, flipped.height),
-                    flipped.width.toFloat(),
-                )
-                if (found.isNotEmpty() &&
-                    sampleConfidence(flipped.gray, flipped.width, flipped.height, found) > upright + 0.05f
-                ) {
+        if (lines.size >= 3 && sample.confidence < UPSIDE_DOWN_BELOW) {
+            val flipped = rotate(gray, width, height, 2)
+            val found = WaraqaLayout.readingOrder(
+                finder.detect(flipped.gray, flipped.width, flipped.height),
+                flipped.width.toFloat(),
+            )
+            if (found.isNotEmpty()) {
+                val other = sample(flipped.gray, flipped.width, flipped.height, found)
+                if (other.confidence > sample.confidence + 0.05f) {
                     gray = flipped.gray
                     width = flipped.width
                     height = flipped.height
-                    ordered = found
+                    lines = found
+                    sample = other
                 }
             }
         }
-        if (ordered.isEmpty()) {
-            val (samples, dark) = ink(gray)
-            return TextReader.Outcome.Empty(
-                millis = System.currentTimeMillis() - started,
-                language = ARABIC,
-                diagnosis = diagnosis(width, height, samples, dark, 0, 0, started),
-            )
-        }
+        return Prepared(
+            gray = gray,
+            width = width,
+            height = height,
+            lines = lines,
+            sample = sample.lines,
+            started = started,
+            arabic = sample.arabic,
+            confidence = sample.confidence,
+        )
+    }
 
-        val words = ArrayList<OcrText.Word>()
-        var characters = 0
-        var confidence = 0f
-        var confidenceCount = 0
-        for (box in ordered) {
+    /** The first lines of a page, read: what the page is written in, and how sure the engine is. */
+    private class Sample(
+        val lines: Map<WaraqaLayout.Box, Line>,
+        val arabic: Boolean,
+        val confidence: Float,
+    )
+
+    private fun sample(gray: ByteArray, width: Int, height: Int, lines: List<WaraqaLayout.Box>): Sample {
+        val read = LinkedHashMap<WaraqaLayout.Box, Line>()
+        var arabic = false
+        var total = 0f
+        var count = 0
+        for (box in lines.take(SAMPLE_LINES)) {
             val line = readLine(gray, width, height, box) ?: continue
-            characters += line.characters
-            confidence += line.confidence * line.confidenceCount
-            confidenceCount += line.confidenceCount
-            words += line.words
+            read[box] = line
+            if (!arabic && line.words.any { word -> word.text.any { it in ARABIC_LETTERS } }) arabic = true
+            if (line.confidenceCount > 0) {
+                total += line.confidence
+                count++
+            }
         }
-        val millis = System.currentTimeMillis() - started
-        val (samples, dark) = ink(gray)
-        val mean = if (confidenceCount > 0) confidence / confidenceCount else 0f
-        val diagnosis = diagnosis(width, height, samples, dark, ordered.size, words.size, started, mean)
+        return Sample(read, arabic, if (count > 0) total / count else 0f)
+    }
+
+    /** Every line of a page, as the same words «النصّاص» hands over. */
+    private fun finish(prepared: Prepared): TextReader.Outcome {
+        val words = ArrayList<OcrText.Word>()
+        var total = 0f
+        var count = 0
+        for (box in prepared.lines) {
+            val line = prepared.sample[box]
+                ?: readLine(prepared.gray, prepared.width, prepared.height, box)
+                ?: continue
+            words += line.words
+            if (line.confidenceCount > 0) {
+                total += line.confidence * line.confidenceCount
+                count += line.confidenceCount
+            }
+        }
+        val millis = System.currentTimeMillis() - prepared.started
+        val (samples, dark) = ink(prepared.gray)
+        val mean = if (count > 0) total / count else 0f
+        val diagnosis = diagnosis(
+            width = prepared.width,
+            height = prepared.height,
+            samples = samples,
+            dark = dark,
+            lines = prepared.lines.size,
+            words = words.size,
+            started = prepared.started,
+            confidence = mean,
+        )
         return if (words.isEmpty()) {
             TextReader.Outcome.Empty(millis, ARABIC, diagnosis)
         } else {
@@ -159,7 +246,7 @@ class WaraqaEngine(private val context: Context) {
                 words = words,
                 millis = millis,
                 language = ARABIC,
-                pass = "وارقة — ${ordered.size} سطرًا",
+                pass = "وارقة — ${prepared.lines.size} سطرًا",
                 diagnosis = diagnosis,
             )
         }
@@ -205,7 +292,7 @@ class WaraqaEngine(private val context: Context) {
     }
 
     /** What the reader answered for one line, before it is cut into words. */
-    private class Line(
+    internal class Line(
         val words: List<OcrText.Word>,
         val characters: Int,
         val confidence: Float,
@@ -280,25 +367,12 @@ class WaraqaEngine(private val context: Context) {
         val confidenceCount: Int,
     )
 
-    /** How sure the reader is of a few lines of the page, which is how an upside-down page is told. */
-    private fun sampleConfidence(gray: ByteArray, width: Int, height: Int, ordered: List<WaraqaLayout.Box>): Float {
-        var total = 0f
-        var count = 0
-        for (box in ordered.take(3)) {
-            val line = readLine(gray, width, height, box) ?: continue
-            if (line.confidenceCount == 0) continue
-            total += line.confidence
-            count++
-        }
-        return if (count == 0) 1f else total / count
-    }
-
     // ---------------------------------------------------------------- pieces
 
-    /** Opens the sessions once. Null when they are ready; the reason when they are not. */
-    private fun open(): TextReader.Outcome? {
-        if (reader != null && finderSession != null) return null
-        return try {
+    /** Opens the sessions once, and says plainly what stopped it when it cannot. */
+    private fun open() {
+        if (reader != null && finderSession != null) return
+        try {
             val env = environment ?: OrtEnvironment.getEnvironment().also { environment = it }
             val options = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(THREADS)
@@ -307,14 +381,17 @@ class WaraqaEngine(private val context: Context) {
             }
             val readerFile = WaraqaModels.file(context, WaraqaModels.READER)
             val finderFile = WaraqaModels.file(context, WaraqaModels.FINDER)
-            if (!readerFile.isFile || !finderFile.isFile) return TextReader.Outcome.NoModel(ARABIC)
+            check(readerFile.isFile && finderFile.isFile) { "ملفات وارقة غير موجودة." }
             val opened = env.createSession(readerFile.absolutePath, options)
-            val found = env.createSession(finderFile.absolutePath, options)
+            val found = runCatching { env.createSession(finderFile.absolutePath, options) }.getOrElse { error ->
+                runCatching { opened.close() }
+                throw error
+            }
             val metadata = opened.modelMetadata.customMetadata
             val letters = metadata["alphabet"] ?: run {
                 runCatching { opened.close() }
                 runCatching { found.close() }
-                return TextReader.Outcome.Failed("نموذج وارقة بلا أبجدية.", 0)
+                error("نموذج وارقة بلا أبجدية.")
             }
             alphabet = parseAlphabet(letters)
             lineHeight = metadata["line_height"]?.toIntOrNull() ?: DEFAULT_LINE_HEIGHT
@@ -322,11 +399,10 @@ class WaraqaEngine(private val context: Context) {
             reader = opened
             finderSession = found
             finderInput = found.inputNames.firstOrNull() ?: "x"
-            null
         } catch (error: Throwable) {
             reader = null
             finderSession = null
-            TextReader.Outcome.Failed(error.message ?: error.javaClass.simpleName, 0)
+            throw error
         }
     }
 
@@ -498,8 +574,14 @@ class WaraqaEngine(private val context: Context) {
         private const val DEFAULT_MAX_WIDTH = 2048
         private const val PAD_RIGHT = 16
 
+        /** How many lines are read to learn what a page is before the rest of it is read. */
+        private const val SAMPLE_LINES = 3
+
         /** Below this a page's lines are read the other way up and compared. */
         private const val UPSIDE_DOWN_BELOW = 0.55f
+
+        /** The letters that make a page Arabic: the block the model was trained to read. */
+        private val ARABIC_LETTERS = '\u0600'..'\u06FF'
 
         /**
          * Two threads: the reader is a small transformer and one thread leaves a phone waiting, while

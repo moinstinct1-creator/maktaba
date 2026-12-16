@@ -31,29 +31,33 @@ object WaraqaLayout {
     )
 
     /**
-     * The lines of a page in the order they are read. A line that runs across most of the page is a
-     * heading: it closes one band and opens the next, so the text under it is never read before it.
-     * Inside a band the page is read one column at a time, the right column first, because that is
-     * how an Arabic page is laid out; a page with no clear gap down the middle is read as one
-     * column, top to bottom.
+     * The lines of a page in the order they are read.
+     *
+     * The page is first asked whether it has two columns: the gap between them is the one place
+     * down the middle that the lines do not reach, so a page whose lines all cross the middle is
+     * one column and is read straight down. On a two-column page the columns are read one after the
+     * other, the right one first, because that is how an Arabic page is laid out; a heading that
+     * runs across both columns belongs to neither, and it closes one band and opens the next, so the
+     * text under it is never read before it.
      */
     fun readingOrder(boxes: List<Box>, pageWidth: Float): List<Box> {
         if (boxes.isEmpty()) return emptyList()
-        val spanning = boxes.filter { it.width >= 0.62f * pageWidth }
-        val body = boxes.filter { it.width < 0.62f * pageWidth }
-        val gap = gutter(body, pageWidth)
+        // A heading that runs the whole page cannot fill the gap it crosses, so it is left out of
+        // the question of whether there is a gap at all.
+        val narrow = boxes.filter { it.width < 0.92f * pageWidth }
+        val gap = gutter(narrow, pageWidth)
+        if (gap == null) return boxes.sortedWith(compareBy({ it.top }, { -it.left }))
         val out = ArrayList<Box>(boxes.size)
         var top = 0f
-        val heads = spanning.sortedBy { it.top }
+        val heads = boxes.filter { it.left < gap && it.right > gap }.sortedBy { it.top }
         for (head in heads + listOf(null)) {
             val bottom = head?.top ?: Float.MAX_VALUE
-            val inside = body.filter { it.middleY >= top && it.middleY < bottom }
-            if (gap != null) {
-                out += inside.filter { it.middleX >= gap }.sortedBy { it.top }
-                out += inside.filter { it.middleX < gap }.sortedBy { it.top }
-            } else {
-                out += inside.sortedWith(compareBy({ it.top }, { -it.left }))
+            val inside = boxes.filter {
+                it !== head && it.middleY >= top && it.middleY < bottom &&
+                    !(it.left < gap && it.right > gap)
             }
+            out += inside.filter { it.middleX >= gap }.sortedBy { it.top }
+            out += inside.filter { it.middleX < gap }.sortedBy { it.top }
             if (head != null) {
                 out.add(head)
                 top = head.bottom
@@ -64,21 +68,20 @@ object WaraqaLayout {
 
     /**
      * The middle of the empty band that runs down the page between two columns, or null when the
-     * page is one column. A line that crosses the band does not fill it, so a heading inside the
-     * text does not hide the gap it sits in; a column's own short lines do not close it either.
+     * page is one column. A few lines may still reach into the gap — a page number, a marginal note
+     * — and the gap stays a gap; but the lines of one column, which run through the middle, close it.
      */
-    fun gutter(body: List<Box>, pageWidth: Float): Float? {
-        if (body.size < 6) return null
+    fun gutter(boxes: List<Box>, pageWidth: Float): Float? {
+        if (boxes.size < 6) return null
         val wide = pageWidth.toInt().coerceAtLeast(1)
         val cover = IntArray(wide + 1)
-        for (box in body) {
+        for (box in boxes) {
             val from = box.left.toInt().coerceIn(0, wide)
             val to = box.right.toInt().coerceIn(0, wide)
             for (x in from until to) cover[x]++
         }
-        // A few lines may still reach into the gap — a page number, a marginal note — and the gap
-        // stays a gap.
-        val allowed = (0.05f * body.size).toInt().coerceAtLeast(1)
+        // Two lines out of twenty may cross the gap without it being one column.
+        val allowed = (0.15f * boxes.size).toInt().coerceAtLeast(1)
         var best = 0
         var run = 0
         var middle: Int? = null
@@ -90,7 +93,7 @@ object WaraqaLayout {
             }
         }
         val found = middle ?: return null
-        val needed = maxOf(8, (0.012f * pageWidth).toInt())
+        val needed = maxOf(8, (0.02f * pageWidth).toInt())
         return if (best < needed) null else found.toFloat()
     }
 
