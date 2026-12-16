@@ -46,7 +46,53 @@ object WaraqaLayout {
         // the question of whether there is a gap at all.
         val narrow = boxes.filter { it.width < 0.92f * pageWidth }
         val gap = gutter(narrow, pageWidth)
-        if (gap == null) return boxes.sortedWith(compareBy({ it.top }, { -it.left }))
+        // Two columns of prose, and two columns of verse, look alike and are read differently: a
+        // poem is a row of half-verses and is read across the page, a page of prose is read down one
+        // column and then the other. What tells them apart is the line's own length — a verse stops
+        // well short of its column, a line of prose runs to the end of it.
+        if (gap != null && !isVerse(boxes, gap, pageWidth)) return columns(boxes, gap)
+        return rows(boxes)
+    }
+
+    /** A page read as rows: each row right to left, rows from the top down. */
+    fun rows(boxes: List<Box>): List<Box> {
+        if (boxes.isEmpty()) return emptyList()
+        val height = median(boxes.map { it.height }).coerceAtLeast(1f)
+        val sorted = boxes.sortedBy { it.middleY }
+        val out = ArrayList<Box>(boxes.size)
+        var row = ArrayList<Box>()
+        var middle = 0f
+        fun flush() {
+            if (row.isNotEmpty()) out += row.sortedBy { -it.left }
+            row = ArrayList()
+        }
+        for (box in sorted) {
+            if (row.isNotEmpty() && box.middleY - middle > height * 0.6f) flush()
+            row.add(box)
+            middle = if (row.size == 1) box.middleY else (middle * (row.size - 1) + box.middleY) / row.size
+        }
+        flush()
+        return out
+    }
+
+    /** Whether the two columns hold half-verses that pair across the page rather than prose. */
+    fun isVerse(boxes: List<Box>, gap: Float, pageWidth: Float): Boolean {
+        val right = boxes.filter { it.middleX >= gap && it.width < 0.92f * pageWidth }
+        val left = boxes.filter { it.middleX < gap && it.width < 0.92f * pageWidth }
+        if (right.size < 4 || left.size < 4) return false
+        val height = median(boxes.map { it.height }).coerceAtLeast(1f)
+        val columnWidth = pageWidth - gap
+        val rightFill = median(right.map { it.width }) / columnWidth.coerceAtLeast(1f)
+        val leftFill = median(left.map { it.width }) / gap.coerceAtLeast(1f)
+        // A line of prose fills its column; a half-verse stops short of it, and its partner is on
+        // the other side of the page at the same height.
+        if (rightFill > 0.86f || leftFill > 0.86f) return false
+        val paired = left.count { line -> right.any { Math.abs(it.middleY - line.middleY) < height * 0.6f } }
+        return paired * 10 >= left.size * 6
+    }
+
+    /** A page read as columns: the right column down, then the left, with headings holding bands. */
+    private fun columns(boxes: List<Box>, gap: Float): List<Box> {
         val out = ArrayList<Box>(boxes.size)
         var top = 0f
         val heads = boxes.filter { it.left < gap && it.right > gap }.sortedBy { it.top }
