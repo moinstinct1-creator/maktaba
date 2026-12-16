@@ -81,9 +81,12 @@ object WaraqaLayout {
         val left = boxes.filter { it.middleX < gap && it.width < 0.92f * pageWidth }
         if (right.size < 4 || left.size < 4) return false
         val height = median(boxes.map { it.height }).coerceAtLeast(1f)
-        val columnWidth = pageWidth - gap
-        val rightFill = median(right.map { it.width }) / columnWidth.coerceAtLeast(1f)
-        val leftFill = median(left.map { it.width }) / gap.coerceAtLeast(1f)
+        // A column is as wide as its own lines reach, not as wide as the page allows: a page's
+        // margin is not part of the column, and counting it would make prose look like verse.
+        val rightExtent = (right.maxOf { it.right } - gap).coerceAtLeast(1f)
+        val leftExtent = (gap - left.minOf { it.left }).coerceAtLeast(1f)
+        val rightFill = median(right.map { it.width }) / rightExtent
+        val leftFill = median(left.map { it.width }) / leftExtent
         // A line of prose fills its column; a half-verse stops short of it, and its partner is on
         // the other side of the page at the same height.
         if (rightFill > 0.86f || leftFill > 0.86f) return false

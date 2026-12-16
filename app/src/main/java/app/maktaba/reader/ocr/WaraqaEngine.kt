@@ -387,7 +387,7 @@ class WaraqaEngine(private val context: Context) {
                 runCatching { opened.close() }
                 throw error
             }
-            val metadata = opened.modelMetadata.customMetadata
+            val metadata = opened.metadata.customMetadata
             val letters = metadata["alphabet"] ?: run {
                 runCatching { opened.close() }
                 runCatching { found.close() }
