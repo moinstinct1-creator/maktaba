@@ -14,12 +14,12 @@ import app.maktaba.reader.data.OcrModels
  * - A scanned Arabic page goes to «وارقة», which keeps its diacritics.
  * - A page written in Latin letters is «النصّاص»'s: «وارقة» was trained on Arabic print, and its
  *   alphabet has no Latin letters in it.
- * - A page «وارقة» is not installed for, could not load, or was not sure of, is read by «النصّاص».
+ * - A page «وارقة» is not installed for, or could not load, is read by «النصّاص».
  *
  * Knowing which page is which costs three lines, not a whole page: «وارقة» reads the first lines
- * before it reads the rest (see [WaraqaEngine.inspect]), and those three lines say whether the page
- * is Arabic and how sure the engine is of it. Only when that answer is unclear is the page read by
- * both engines, and then the surer reading is kept.
+ * before it reads the rest (see [WaraqaEngine.inspect]), and a page whose first lines are Latin
+ * words with no Arabic in them is handed over before the rest of it is read. Every other page is
+ * read by «وارقة» first; there is no score that sends an Arabic page away from it.
  *
  * Whatever is decided, the words that come back are the same [app.maktaba.reader.data.OcrText.Word]
  * «النصّاص» has always produced, so selection, copy, search, the dictionary, the notes and the export
@@ -44,17 +44,27 @@ object PageOcr {
             return byTesseract(tesseract, bitmap, language, inspection.outcome)
         }
         val page = (inspection as WaraqaEngine.Inspection.Ready).page
-        // A page with no Arabic in the lines it has already read is not this engine's work: it is
-        // handed to «النصّاص» before the rest of the page is read at all.
-        if (!page.arabic) return byTesseract(tesseract, bitmap, language)
+        // The one page handed over before it is read: a page whose first lines are Latin words and
+        // no Arabic at all. Anything less certain than that is read by «وارقة» first.
+        if (page.clearlyLatin) return byTesseract(tesseract, bitmap, language)
         val first = waraqa.read(page)
+        // Arabic words are «وارقة»'s, whatever its own score says: on Arabic print it is the better
+        // engine even when it is not a confident one, and a low score is not a reason to hand the
+        // page to an engine that does worse.
+        if (first is TextReader.Outcome.Read && first.words.any { it.hasArabic() }) return first
+        // A page it read with no Arabic letter in it is a Latin page, which is «النصّاص»'s work.
+        if (first is TextReader.Outcome.Read && first.words.isNotEmpty()) {
+            return byTesseract(tesseract, bitmap, language, first)
+        }
         // A page that came out blank is a render that failed, not an engine with nothing to say.
         if (first is TextReader.Outcome.Empty && first.diagnosis.dark == 0) return first
-        val sure = first is TextReader.Outcome.Read && confidence(first) >= SURE
-        if (sure) return first
-        val second = byTesseract(tesseract, bitmap, language, first)
-        return better(first, second)
+        // Nothing usable at all: the other engine is asked, and its answer is kept if it has one.
+        return byTesseract(tesseract, bitmap, language, first)
     }
+
+    /** Whether a word carries a letter from the Arabic block. */
+    private fun app.maktaba.reader.data.OcrText.Word.hasArabic(): Boolean =
+        text.any { it in '\u0600'..'\u06FF' }
 
     /** «النصّاص», or the answer already in hand when it has no model to read with. */
     private suspend fun byTesseract(
@@ -67,40 +77,7 @@ object PageOcr {
         return tesseract.read(bitmap, language)
     }
 
-    /**
-     * The surer of two readings of the same page. A reading with words in it beats one without, and
-     * between two readings with words the one the engine was surer of wins; a page's own length is
-     * only the tie-breaker, because a confident short reading is not worse than a doubtful long one.
-     */
-    private fun better(first: TextReader.Outcome, second: TextReader.Outcome): TextReader.Outcome {
-        val firstWords = (first as? TextReader.Outcome.Read)?.words?.size ?: 0
-        val secondWords = (second as? TextReader.Outcome.Read)?.words?.size ?: 0
-        if (firstWords == 0 && secondWords == 0) return if (first is TextReader.Outcome.Read) first else second
-        if (firstWords == 0) return second
-        if (secondWords == 0) return first
-        val gap = confidence(first) - confidence(second)
-        return when {
-            gap > 0.02f -> first
-            gap < -0.02f -> second
-            firstWords >= secondWords -> first
-            else -> second
-        }
-    }
-
-    /**
-     * How sure an engine was, from zero to one. Each engine reports its own kind of confidence —
-     * «النصّاص» a mean over words, «وارقة» a mean over the letters it kept — so the two numbers are
-     * compared as a rough guide, which is why the thorough mode is his to turn on and not the default.
-     */
-    fun confidence(outcome: TextReader.Outcome): Float {
-        val read = outcome as? TextReader.Outcome.Read ?: return 0f
-        val probe = read.diagnosis.probes.maxByOrNull { it.confidence } ?: return 0f
-        return (probe.confidence / 100f).coerceIn(0f, 1f)
-    }
-
     /** The language string to hand «النصّاص»: what is installed, or blank when nothing is. */
     fun tesseractLanguage(context: Context): String = OcrModels.installedLanguages(context)
 
-    /** Below this a reading is not trusted on its own, and the other engine is asked too. */
-    private const val SURE = 0.55f
 }

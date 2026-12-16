@@ -56,9 +56,19 @@ class WaraqaEngine(private val context: Context) {
         internal val started: Long,
         /** Whether the words it has already read are written in Arabic letters. */
         val arabic: Boolean,
+        /** How many words those first lines gave, so a title page is not taken for a Latin page. */
+        val sampleWords: Int,
         /** How sure the engine was of those three lines, from zero to one. */
         val confidence: Float,
-    )
+    ) {
+        /**
+         * A page whose first lines are Latin words and hold no Arabic at all. It has to be more
+         * than a title or a page number: a handful of words is a line of prose, and only that is
+         * taken for a Latin page.
+         */
+        val clearlyLatin: Boolean
+            get() = !arabic && sampleWords >= CLEARLY_LATIN_WORDS
+    }
 
     /** What looking at a page gave: either a page to read, or why it could not be looked at. */
     sealed interface Inspection {
@@ -183,6 +193,7 @@ class WaraqaEngine(private val context: Context) {
             sample = sample.lines,
             started = started,
             arabic = sample.arabic,
+            sampleWords = sample.words,
             confidence = sample.confidence,
         )
     }
@@ -191,24 +202,27 @@ class WaraqaEngine(private val context: Context) {
     private class Sample(
         val lines: Map<WaraqaLayout.Box, Line>,
         val arabic: Boolean,
+        val words: Int,
         val confidence: Float,
     )
 
     private fun sample(gray: ByteArray, width: Int, height: Int, lines: List<WaraqaLayout.Box>): Sample {
         val read = LinkedHashMap<WaraqaLayout.Box, Line>()
         var arabic = false
+        var words = 0
         var total = 0f
         var count = 0
         for (box in lines.take(SAMPLE_LINES)) {
             val line = readLine(gray, width, height, box) ?: continue
             read[box] = line
+            words += line.words.size
             if (!arabic && line.words.any { word -> word.text.any { it in ARABIC_LETTERS } }) arabic = true
             if (line.confidenceCount > 0) {
                 total += line.confidence
                 count++
             }
         }
-        return Sample(read, arabic, if (count > 0) total / count else 0f)
+        return Sample(read, arabic, words, if (count > 0) total / count else 0f)
     }
 
     /** Every line of a page, as the same words «النصّاص» hands over. */
@@ -576,6 +590,9 @@ class WaraqaEngine(private val context: Context) {
 
         /** How many lines are read to learn what a page is before the rest of it is read. */
         private const val SAMPLE_LINES = 3
+
+        /** Words of Latin prose in the first lines that make a page a Latin page. */
+        private const val CLEARLY_LATIN_WORDS = 12
 
         /** Below this a page's lines are read the other way up and compared. */
         private const val UPSIDE_DOWN_BELOW = 0.55f
