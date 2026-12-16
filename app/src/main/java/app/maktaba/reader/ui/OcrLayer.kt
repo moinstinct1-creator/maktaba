@@ -344,17 +344,34 @@ private fun lineBands(boxes: List<FloatArray>): List<FloatArray> {
         val sameLine = line != null && line.any { it[1] < box[3] && box[1] < it[3] }
         if (sameLine) line!!.add(box) else lines.add(mutableListOf(box))
     }
-    return lines.map { line ->
-        val top = line.minOf { it[1] }
-        val bottom = line.maxOf { it[3] }
-        val air = (bottom - top) * 0.18f
-        floatArrayOf(
-            line.minOf { it[0] },
-            (top - air).coerceIn(0f, 1f),
-            line.maxOf { it[2] },
-            (bottom + air).coerceIn(0f, 1f),
-        )
+    // A row of words can still be two rows of a two-column page: the gap down the middle of the
+    // page is far wider than the gap between two words, so the band is cut there and a highlight
+    // never runs across a column it was not made on.
+    val bands = ArrayList<FloatArray>()
+    for (line in lines) {
+        val sorted = line.sortedBy { it[0] }
+        val tall = (sorted.maxOf { it[3] } - sorted.minOf { it[1] }).coerceAtLeast(0.0005f)
+        var from = 0
+        for (index in 1..sorted.size) {
+            val cut = index == sorted.size ||
+                sorted[index][0] - sorted[index - 1][2] > tall * 2.2f
+            if (!cut) continue
+            val part = sorted.subList(from, index)
+            val top = part.minOf { it[1] }
+            val bottom = part.maxOf { it[3] }
+            val air = (bottom - top) * 0.18f
+            bands.add(
+                floatArrayOf(
+                    part.minOf { it[0] },
+                    (top - air).coerceIn(0f, 1f),
+                    part.maxOf { it[2] },
+                    (bottom + air).coerceIn(0f, 1f),
+                ),
+            )
+            from = index
+        }
     }
+    return bands
 }
 
 /**

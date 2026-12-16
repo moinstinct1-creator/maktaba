@@ -83,6 +83,12 @@ dependencies {
     // «النصّاص»: the recogniser. JitPack, version 4.8.0 as settled; the arm64 native it carries is
     // about 7.17 MiB, the rest of the AAR's 12.24 MiB is the other architectures we do not ship.
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.8.0")
+    // «وارقة»: the second recogniser runs its ONNX models here, on the phone, with no service
+    // behind it. The arm64 library it brings is about 19 MiB — the price of a second engine that
+    // works with the phone in airplane mode, and the reason its models are not in the app too.
+    // 1.23.2 is the version whose native library is aligned for 16 KiB pages, which Android 15 and
+    // later require; the smaller "mobile" build is aligned for 4 KiB and is left out for that.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

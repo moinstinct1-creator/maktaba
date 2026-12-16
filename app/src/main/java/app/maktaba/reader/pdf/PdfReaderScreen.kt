@@ -81,6 +81,8 @@ import app.maktaba.reader.data.OcrText
 import app.maktaba.reader.data.PdfMarks
 import app.maktaba.reader.ocr.OcrEngine
 import app.maktaba.reader.ocr.OcrExport
+import app.maktaba.reader.ocr.PageOcr
+import app.maktaba.reader.ocr.WaraqaEngine
 import app.maktaba.reader.pdf.PdfFile
 import app.maktaba.reader.pdf.PdfOutline
 import app.maktaba.reader.pdf.PdfTextPage
@@ -643,9 +645,12 @@ fun PdfReaderScreen(
     // One engine for the book: the model is loaded once, and every page after it pays for the
     // reading alone.
     val engine = remember(loaded.id) { OcrEngine(context) }
+    // «وارقة»: the second engine, opened only when a page asks for it and closed with the screen.
+    val waraqa = remember(loaded.id) { WaraqaEngine(context) }
     DisposableEffect(loaded.id) {
         onDispose {
             engine.close()
+            waraqa.close()
             runCatching { renderer?.close() }
             runCatching { descriptor?.close() }
             renderer = null
@@ -846,12 +851,14 @@ fun PdfReaderScreen(
                 continue
             }
             val language = withContext(Dispatchers.IO) { OcrModels.installedLanguages(context) }
-            if (language.isEmpty()) return@LaunchedEffect
+            // «النصّاص» needs a model; «وارقة» brings its own, so a page is still read when only
+            // the second engine is installed.
+            if (language.isEmpty() && !waraqa.ready()) return@LaunchedEffect
             val picture = withContext(Dispatchers.IO) {
                 draw(index, OCR_WIDTH, 1f, OCR_CAP, null, screen = true)
             } ?: continue
             OcrLog.append(context, "التمرير: قراءة الصفحة $index")
-            val outcome = engine.read(picture.bitmap, language)
+            val outcome = PageOcr.read(context, engine, waraqa, picture.bitmap, language)
             if (outcome is TextReader.Outcome.Read) {
                 withContext(Dispatchers.IO) { OcrText.save(context, loaded.id, index, outcome.words) }
                 words = words + (index to outcome.words)
@@ -912,7 +919,7 @@ fun PdfReaderScreen(
                 lines += "التصيير: أخفق" + (renderError?.let { " — $it" } ?: "")
             } else {
                 lines += "التصيير: نجح — ${picture.bitmap.width}×${picture.bitmap.height}"
-                val outcome = engine.read(picture.bitmap, language)
+                val outcome = PageOcr.read(context, engine, waraqa, picture.bitmap, language)
                 when (outcome) {
                     is TextReader.Outcome.Read -> {
                         lines += "الحبر في الصورة: ${outcome.diagnosis.dark} من ${outcome.diagnosis.samples} عيّنة"
@@ -2113,7 +2120,7 @@ fun PdfReaderScreen(
                         OcrLog.append(context, "الصفحة $page — تعذّر تصيير الصورة")
                         return@LaunchedEffect
                     }
-                    var outcome = TextReader.read(context, picture.bitmap, language)
+                    var outcome = PageOcr.read(context, engine, waraqa, picture.bitmap, language)
                     var drawn = picture
                     // A page that arrives with no ink at all is a render that failed, not a page
                     // without words: it is drawn again the other way once before it is called empty.
@@ -2123,7 +2130,7 @@ fun PdfReaderScreen(
                         }
                         if (again != null) {
                             drawn = again
-                            outcome = engine.read(again.bitmap, language)
+                            outcome = PageOcr.read(context, engine, waraqa, again.bitmap, language)
                         }
                     }
                     reading = false
@@ -2557,7 +2564,7 @@ fun PdfReaderScreen(
                                                 val picture = withContext(Dispatchers.IO) {
                                                     draw(index, OCR_WIDTH, 1f, OCR_CAP, null, screen = true)
                                                 } ?: continue
-                                                val outcome = engine.read(picture.bitmap, language)
+                                                val outcome = PageOcr.read(context, engine, waraqa, picture.bitmap, language)
                                                 if (outcome is TextReader.Outcome.Read) {
                                                     withContext(Dispatchers.IO) {
                                                         OcrText.save(context, loaded.id, index, outcome.words)
