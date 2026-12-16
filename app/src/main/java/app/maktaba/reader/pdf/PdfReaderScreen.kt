@@ -907,6 +907,14 @@ fun PdfReaderScreen(
         if (testing) return
         testing = true
         val index = page
+        // What the page costs in memory as well as in time: the process's own measure, taken before
+        // and after, so one run on the phone answers both questions at once.
+        fun memoryNow(): Int {
+            val info = android.os.Debug.MemoryInfo()
+            android.os.Debug.getMemoryInfo(info)
+            return info.totalPss / 1024
+        }
+        val memoryBefore = memoryNow()
         scope.launch {
             val lines = ArrayList<String>()
             lines += "الوضع: " + (if (scrolling) "تمرير" else "صفحات") + " — الصفحة ${index + 1} من $pages"
@@ -946,6 +954,9 @@ fun PdfReaderScreen(
                     is TextReader.Outcome.Failed -> lines += "خطأ من المحرك: ${outcome.reason}"
                 }
             }
+            val memoryAfter = memoryNow()
+            lines += "الذاكرة: زادت ${(memoryAfter - memoryBefore).coerceAtLeast(0)} ميجا، " +
+                "والتطبيق بعد القراءة ${memoryAfter} ميجا (قياس النظام للتطبيق كله)"
             OcrLog.append(context, "فحص: " + lines.joinToString(" | "))
             testReport = lines.joinToString("\n")
             testing = false
