@@ -5,6 +5,8 @@ name: Release APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['rel0130']
 
 permissions:
   contents: read
