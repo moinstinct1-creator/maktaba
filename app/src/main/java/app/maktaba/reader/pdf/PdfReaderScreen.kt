@@ -172,6 +172,9 @@ private const val OCR_CAP = 12_000_000
 private const val HIGHLIGHT_COLOUR = 0x66F2C94C.toInt()
 private const val NOTE_COLOUR = 0x333F6E9B
 
+/** The smallest box, as a share of the page, a note is taken on: a fingertip's worth, not a fifth. */
+private const val NOTE_LEAST = 0.005f
+
 /**
  * The word he asked about, from the first installed pack that knows it: the Arabic dictionaries
  * first, because that is what he reads, then the English one. Null when no pack is installed.
@@ -445,6 +448,8 @@ fun PdfReaderScreen(
     // A note made by hand on a page whose text cannot be selected: he arms it, drags a rectangle
     // over the picture, and types what he wants to say. Nothing happens until he arms it.
     var noteArmed by remember { mutableStateOf(false) }
+    // (what the page says back: a box too small for a note, rather than nothing at all)
+    var pageHint by remember { mutableStateOf<String?>(null) }
     var marqueeStart by remember { mutableStateOf<InkPoint?>(null) }
     /** The last place his finger was while he drew a selection, which the magnifier enlarges. */
     var selectAt by remember { mutableStateOf<InkPoint?>(null) }
@@ -1814,7 +1819,9 @@ fun PdfReaderScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(noteArmed, fitted, zoom, pan) {
+                    // (only the arming key: fitted, zoom and pan move as the bars come up, and a
+                    // key that moves with them tore the drag down before it could start)
+                    .pointerInput(noteArmed) {
                         var start: InkPoint? = null
                         detectDragGestures(
                             onDragStart = { at ->
@@ -1837,7 +1844,25 @@ fun PdfReaderScreen(
                                 marquee = null
                                 noteArmed = false
                                 start = null
-                                if (box != null && box[2] - box[0] > 0.02f && box[3] - box[1] > 0.02f) {
+                                if (box != null && box[2] - box[0] > NOTE_LEAST && box[3] - box[1] > NOTE_LEAST) {
+                                    notes.startNote(
+                                        PdfMarks.cfiOf(page, listOf(box)),
+                                        "",
+                                        "الصفحة ${page + 1}",
+                                    )
+                                } else if (box != null) {
+                                    // (a box too small to hold a note is said, not swallowed)
+                                    pageHint = "المساحة صغيرة على الملاحظة؛ اسحب مستطيلًا أكبر."
+                                }
+                            },
+                            onDragCancel = {
+                                // (a second finger on the glass must not throw the box away: what he
+                                // drew stays, and the note is taken as if he had lifted)
+                                val box = marquee
+                                marquee = null
+                                noteArmed = false
+                                start = null
+                                if (box != null && box[2] - box[0] > NOTE_LEAST && box[3] - box[1] > NOTE_LEAST) {
                                     notes.startNote(
                                         PdfMarks.cfiOf(page, listOf(box)),
                                         "",
@@ -1845,16 +1870,28 @@ fun PdfReaderScreen(
                                     )
                                 }
                             },
-                            onDragCancel = {
-                                marquee = null
-                                start = null
-                            },
                         )
                     },
             )
         }
 
         val problem = failure
+        pageHint?.let { said ->
+            androidx.compose.runtime.LaunchedEffect(said) {
+                kotlinx.coroutines.delay(2500)
+                pageHint = null
+            }
+            Text(
+                said,
+                fontSize = 12.sp,
+                color = Cream,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 100.dp)
+                    .background(Charcoal.copy(alpha = 0.92f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
         if (problem != null) {
             Text(
                 problem,
@@ -2863,6 +2900,9 @@ fun PdfReaderScreen(
                                 tint = if (editing) Accent else Charcoal,
                             )
                         }
+                    }
+                    if (noteArmed) {
+                        Text("اسحب على الصفحة", fontSize = 11.sp, color = Accent)
                     }
                     IconButton(onClick = { noteArmed = !noteArmed; marquee = null; bars.reveal() }) {
                         Icon(

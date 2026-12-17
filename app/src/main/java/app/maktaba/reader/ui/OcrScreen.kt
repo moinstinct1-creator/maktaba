@@ -86,7 +86,27 @@ fun OcrScreen(onMenu: () -> Unit, onBack: () -> Unit) {
             // «وارقة»: the second engine, for the scanned pages of printed books. It is its own
             // card because it is its own pair of files, fetched once and kept, and because the
             // choice of which engine reads a scanned page is his to make.
-            val waraqaReady = remember(tick, busy) { WaraqaModels.installed(context) }
+            val waraqaReady = remember(tick, OcrDownloads.finished) { WaraqaModels.installed(context) }
+            // (the transfer belongs to the app, not to this screen: leaving it does not lose it)
+            val downloading = OcrDownloads.running
+            val fetched = OcrDownloads.done
+            val waraqaFailed = OcrDownloads.failure
+            val waraqaPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument(),
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val outcome = withContext(Dispatchers.IO) { WaraqaModels.installFrom(context, uri) }
+                    tick++
+                    message = outcome.fold(
+                        onSuccess = { id ->
+                            val which = WaraqaModels.MODELS.firstOrNull { it.id == id }?.name ?: id
+                            "ثُبّت $which."
+                        },
+                        onFailure = { "تعذّر التثبيت: ${it.message ?: "ملف غير معروف"}" },
+                    )
+                }
+            }
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -106,8 +126,14 @@ fun OcrScreen(onMenu: () -> Unit, onBack: () -> Unit) {
                 )
                 Text(size(WaraqaModels.totalBytes) + " — يُنزَّل مرة واحدة", fontSize = 12.sp, color = Soft)
                 Spacer(Modifier.height(6.dp))
-                if (busy == "waraqa") {
-                    Text("يُنزَّل… ${(progress * 100).toInt()}٪", fontSize = 13.sp, color = Accent)
+                if (downloading) {
+                    // (megabytes, not a bare share: on a slow line the number moving is the only
+                    // sign that anything is happening)
+                    Text(
+                        "يُنزَّل… ${size(fetched)} من ${size(WaraqaModels.totalBytes)}",
+                        fontSize = 13.sp,
+                        color = Accent,
+                    )
                 } else if (waraqaReady) {
                     Text(
                         "حذف",
@@ -128,106 +154,37 @@ fun OcrScreen(onMenu: () -> Unit, onBack: () -> Unit) {
                         color = Accent,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
-                            .clickable {
-                                busy = "waraqa"
-                                progress = 0f
-                                scope.launch {
-                                    var done = 0L
-                                    var failure: String? = null
-                                    for (model in WaraqaModels.MODELS) {
-                                        if (WaraqaModels.installed(context, model)) {
-                                            done += model.bytes
-                                            progress = done.toFloat() / WaraqaModels.totalBytes
-                                            continue
-                                        }
-                                        val outcome = withContext(Dispatchers.IO) {
-                                            WaraqaModels.download(context, model) { part ->
-                                                progress = (done + (part * model.bytes).toLong()).toFloat() /
-                                                    WaraqaModels.totalBytes
-                                            }
-                                        }
-                                        failure = outcome.exceptionOrNull()?.let { it.message ?: "سبب غير معروف" }
-                                        if (failure != null) break
-                                        done += model.bytes
-                                        progress = done.toFloat() / WaraqaModels.totalBytes
-                                    }
-                                    busy = null
-                                    tick++
-                                    message = failure?.let { "تعذّر التنزيل: $it" } ?: "نُزّلت وارقة."
-                                }
-                            }
+                            .clickable { OcrDownloads.start(context) }
                             .padding(vertical = 4.dp),
+                    )
+                }
+                // (a file he already has: no network at all, and the pinned hash decides)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { waraqaPicker.launch(arrayOf("*/*")) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "ثبّت وارقة من ملف",
+                        fontSize = 14.sp,
+                        color = Charcoal,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("‹", fontSize = 18.sp, color = Soft)
+                }
+                waraqaFailed?.let {
+                    Text(
+                        "تعذّر التنزيل: $it — جرّب «ثبّت وارقة من ملف».",
+                        fontSize = 12.sp,
+                        color = Accent,
                     )
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("Apache-2.0 · Waraqa v1 int8 · PP-OCRv5", fontSize = 11.sp, color = Soft)
             }
             Spacer(Modifier.height(10.dp))
-
-            OcrModels.MODELS.forEach { model ->
-                val installed = remember(tick, model.id) { OcrModels.installed(context, model.id) }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Panel, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                ) {
-                    Text(model.name, fontSize = 16.sp, color = Charcoal, fontWeight = FontWeight.Medium)
-                    Text(size(model.bytes), fontSize = 12.sp, color = Soft)
-                    Spacer(Modifier.height(6.dp))
-                    if (busy == model.id) {
-                        Text("يُنزَّل… ${(progress * 100).toInt()}٪", fontSize = 13.sp, color = Accent)
-                    } else if (installed) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "مثبَّت على الهاتف",
-                                fontSize = 13.sp,
-                                color = Charcoal,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                "حذف",
-                                fontSize = 14.sp,
-                                color = Accent,
-                                modifier = Modifier
-                                    .clickable {
-                                        OcrModels.remove(context, model.id)
-                                        tick++
-                                        message = "حُذف النموذج."
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                    } else {
-                        Text(
-                            "نزّل (${size(model.bytes)})",
-                            fontSize = 14.sp,
-                            color = Accent,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier
-                                .clickable {
-                                    busy = model.id
-                                    progress = 0f
-                                    scope.launch {
-                                        val outcome = withContext(Dispatchers.IO) {
-                                            OcrModels.download(context, model) { progress = it }
-                                        }
-                                        busy = null
-                                        tick++
-                                        message = outcome.fold(
-                                            onSuccess = { "نُزّل النموذج." },
-                                            onFailure = { "تعذّر التنزيل: ${it.message ?: "سبب غير معروف"}" },
-                                        )
-                                    }
-                                }
-                                .padding(vertical = 4.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text("Apache-2.0 · tessdata_best", fontSize = 11.sp, color = Soft)
-                }
-                Spacer(Modifier.height(10.dp))
-            }
 
             OcrModels.MODELS.forEach { model ->
                 val picker = rememberLauncherForActivityResult(

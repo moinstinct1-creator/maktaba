@@ -68,56 +68,133 @@ object WaraqaModels {
     fun remove(context: Context, model: Model): Boolean = file(context, model).delete()
 
     /**
-     * Fetches one model. It lands beside the real one under a temporary name and only takes its
-     * place when it is the size and the hash it was promised as; a connection that drops halfway
-     * leaves nothing behind that the engine could mistake for a model.
+     * Installs a model from a file he already has (a download of his own, or a copy from a
+     * computer): the file's size and the SHA-256 pinned above are what decide, never its name, so
+     * the right file goes in the right place even when it was picked under another name — and a
+     * file that is neither is refused with what it is. No network.
+     */
+    fun installFrom(context: Context, uri: android.net.Uri, wanted: Model? = null): Result<String> = runCatching {
+        val temp = File(folder(context), "from-file.part")
+        temp.delete()
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            temp.outputStream().use { output -> input.copyTo(output) }
+        } ?: error("تعذّر فتح الملف.")
+        val size = temp.length()
+        val digest = MessageDigest.getInstance("SHA-256")
+        temp.inputStream().use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        // (the file says which half it is; the row he tapped only says which one he meant)
+        val model = MODELS.firstOrNull { it.sha256.equals(hash, ignoreCase = true) }
+        if (model == null) {
+            temp.delete()
+            val wrong = when {
+                size == READER.bytes || size == FINDER.bytes -> "حجم الملف صحيح لكن بصمته لا تطابق الموعود؛ لم يُثبَّت."
+                else -> "هذا ليس أحد ملفَّي وارقة (${size / 1048576.0} م.ب)."
+            }
+            error(wrong)
+        }
+        if (model != wanted && wanted != null) {
+            // (he picked the other half: it goes where it belongs, and the screen says which)
+        }
+        val target = file(context, model)
+        target.delete()
+        if (!temp.renameTo(target)) {
+            temp.delete()
+            error("تعذّر تثبيت النموذج.")
+        }
+        note(context)
+        model.id
+    }
+
+    /** The most recently fetched share of a model waiting for the rest, 0 when none is waiting. */
+    fun partialBytes(context: Context, model: Model): Long =
+        File(folder(context), "${model.id}.part").takeIf { it.isFile }?.length() ?: 0L
+
+    /**
+     * Fetches one model, carrying on from what a last attempt left. It lands beside the real one
+     * under a temporary name and only takes its place when it is the size and the hash it was
+     * promised as; a connection that drops halfway leaves the part it reached, so the next attempt
+     * asks for the rest instead of starting again from nothing (a phone in Egypt lost the whole
+     * eighteen megabytes to one drop, every time).
+     *
+     * `onProgress` is told how many bytes are on disk now, not a share.
      */
     fun download(
         context: Context,
         model: Model,
-        onProgress: (Float) -> Unit = {},
+        onProgress: (Long) -> Unit = {},
     ): Result<String> = runCatching {
         val temp = File(folder(context), "${model.id}.part")
-        temp.delete()
-        val connection = (URL(model.url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20_000
-            readTimeout = 120_000
-            instanceFollowRedirects = true
+        var have = temp.takeIf { it.isFile }?.length() ?: 0L
+        if (have > model.bytes) {
+            temp.delete()
+            have = 0L
         }
-        try {
-            connection.connect()
-            val code = connection.responseCode
-            if (code !in 200..299) error("تعذّر التنزيل (${code}).")
-            val total = connection.contentLengthLong.takeIf { it > 0 } ?: model.bytes
-            val digest = MessageDigest.getInstance("SHA-256")
-            connection.inputStream.use { input ->
-                temp.outputStream().use { output ->
-                    val buffer = ByteArray(128 * 1024)
-                    var done = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                        done += read
-                        onProgress((done.toFloat() / total).coerceIn(0f, 1f))
-                    }
+        val digest = MessageDigest.getInstance("SHA-256")
+        if (have > 0L) {
+            // (the part already on disk goes into the hash first: the finished file is judged whole)
+            temp.inputStream().use { input ->
+                val buffer = ByteArray(128 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
                 }
             }
-            if (temp.length() != model.bytes) {
-                temp.delete()
-                error("الملف جاء بحجم مختلف عن الموعود؛ لم يُثبَّت.")
+        }
+        if (have < model.bytes) {
+            val connection = (URL(model.url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20_000
+                readTimeout = 120_000
+                instanceFollowRedirects = true
+                if (have > 0L) setRequestProperty("Range", "bytes=$have-")
             }
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (!hash.equals(model.sha256, ignoreCase = true)) {
-                temp.delete()
-                error("بصمة الملف لا تطابق الموعود؛ لم يُثبَّت.")
+            try {
+                connection.connect()
+                val code = connection.responseCode
+                // (a server that will not carry on gives the whole file again: start from nothing)
+                val carryingOn = code == HttpURLConnection.HTTP_PARTIAL && have > 0L
+                if (code !in 200..299) error("تعذّر التنزيل (${code}).")
+                if (!carryingOn && have > 0L) {
+                    temp.delete()
+                    have = 0L
+                    digest.reset()
+                }
+                connection.inputStream.use { input ->
+                    java.io.FileOutputStream(temp, carryingOn).use { output ->
+                        val buffer = ByteArray(128 * 1024)
+                        var done = have
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            done += read
+                            onProgress(done)
+                        }
+                    }
+                }
+            } finally {
+                connection.disconnect()
             }
-        } finally {
-            connection.disconnect()
+        }
+        if (temp.length() != model.bytes) {
+            // (the part stays: what arrived is what the next attempt carries on from)
+            error("الملف جاء بحجم مختلف عن الموعود (${temp.length()} من ${model.bytes})؛ لم يُثبَّت بعد.")
+        }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        if (!hash.equals(model.sha256, ignoreCase = true)) {
+            temp.delete()
+            error("بصمة الملف لا تطابق الموعود؛ لم يُثبَّت.")
         }
         if (!temp.renameTo(file(context, model))) {
-            temp.delete()
             error("تعذّر تثبيت النموذج.")
         }
         note(context)
