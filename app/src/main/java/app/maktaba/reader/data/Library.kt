@@ -29,17 +29,17 @@ import java.util.UUID
 /** A refusal the library screen can show as-is: the message is the sentence for the reader. */
 class ImportError(message: String) : Exception(message)
 
+/**
+ * Whether the once-a-run upkeep (the covers, and giving back the copies an older build kept) has
+ * been done: it is heavy on the storage and one of the two deletes files, so it happens once, after
+ * the library has answered, never on every coming back to it.
+ */
+@Volatile
+var libraryMaintenanceDone = false
+
 class Library(private val context: Context) {
 
     private companion object {
-        /**
-         * Whether the once-a-run upkeep (the covers, and giving back the copies an older build
-         * kept) has been done: it is heavy on the storage, and one of the two deletes files, so it
-         * happens once and after the library has answered, never on every coming back to it.
-         */
-        @Volatile
-        var maintenanceDone = false
-
         /** The folder the device scan fills, told apart from a folder he picked by its own uri. */
         const val DEVICE_FOLDER_URI = "device:"
         const val DEVICE_FOLDER_NAME = "ملفات الجهاز"
@@ -1280,7 +1280,7 @@ class Library(private val context: Context) {
                     } else {
                         java.io.FileInputStream(pfd.fileDescriptor).use { input ->
                             val first = input.read()
-                            val last = if (input.channel.seek(size - 1) >= 0) input.read() else -1
+                            val last = if (runCatching { input.channel.position(size - 1) }.isSuccess) input.read() else -1
                             first >= 0 && last >= 0
                         }
                     }

@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import app.maktaba.reader.R
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Library
+import app.maktaba.reader.data.libraryMaintenanceDone
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -107,8 +108,8 @@ fun LibraryScreen(
     LaunchedEffect(Unit) {
         runCatching { library.books.first() }
         loaded = true
-        if (Library.maintenanceDone) return@LaunchedEffect
-        Library.maintenanceDone = true
+        if (libraryMaintenanceDone) return@LaunchedEffect
+        libraryMaintenanceDone = true
         runCatching { library.fillMissingPdfCovers() }
         // An older build copied every book it scanned into the app. Those copies are given back
         // once, on the first look at the library, so an install that grew to gigabytes comes down.
