@@ -15,8 +15,8 @@ android {
         applicationId = "app.maktaba.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 148
-        versionName = "0.3.131"
+        versionCode = 149
+        versionName = "0.3.132"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -54,6 +54,14 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests {
+            // The note layer's own test is a Compose test: it needs the app's resources and a
+            // manifest with an activity in it, which is what the test manifest brings.
+            isIncludeAndroidResources = true
+        }
     }
 
     packaging {
@@ -114,6 +122,14 @@ dependencies {
     implementation("org.readium.kotlin-toolkit:readium-streamer:3.4.0")
     implementation("org.readium.kotlin-toolkit:readium-navigator:3.4.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+
+    // Tests: the note box's arithmetic, and the one behaviour a log cannot show — that the layer a
+    // note is drawn on takes the drag before the page's own scroll does.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
 // Room writes the schema it expects for each version here, so a migration can be written against

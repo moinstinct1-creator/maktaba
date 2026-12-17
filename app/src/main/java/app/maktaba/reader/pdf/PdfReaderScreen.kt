@@ -68,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,11 +102,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.input.pointer.positionChange
@@ -448,6 +451,12 @@ fun PdfReaderScreen(
     // A note made by hand on a page whose text cannot be selected: he arms it, drags a rectangle
     // over the picture, and types what he wants to say. Nothing happens until he arms it.
     var noteArmed by remember { mutableStateOf(false) }
+    // Which sheet the box he is drawing belongs to, and where every sheet of the column stands on
+    // the screen: in «تمرير» the note must land on the page under his finger, not on the page the
+    // reader happens to be standing at.
+    var noteSpot by remember { mutableStateOf<NoteSpot?>(null) }
+    val columnBounds = remember { mutableStateMapOf<Int, Rect>() }
+    var layerOrigin by remember { mutableStateOf(Offset.Zero) }
     // (what the page says back: a box too small for a note, rather than nothing at all)
     var pageHint by remember { mutableStateOf<String?>(null) }
     var marqueeStart by remember { mutableStateOf<InkPoint?>(null) }
@@ -1111,6 +1120,20 @@ fun PdfReaderScreen(
         return InkPoint(nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f))
     }
 
+    /**
+     * Where the sheet stands on the screen in «صفحات», with the small margin a finger is allowed to
+     * begin in: a note drawn from just off the paper still lands on it.
+     */
+    fun paperArea(): Rect {
+        val wide = fitted.x * zoom
+        val high = fitted.y * zoom
+        val left = viewWidth / 2f - wide / 2f + pan.x
+        val top = viewHeight / 2f - high / 2f + pan.y
+        val slackX = wide * 0.02f
+        val slackY = high * 0.02f
+        return Rect(left - slackX, top - slackY, left + wide + slackX, top + high + slackY)
+    }
+
     fun addPoint(point: InkPoint) {
         val current = live ?: return
         // «قلم التظليل المستقيم»: the band is a line from where he put his finger down to where it
@@ -1617,12 +1640,14 @@ fun PdfReaderScreen(
             // is at its own size, and a tap anywhere brings the bars up or puts them away. There are
             // no side zones here — he asked for them gone — so nothing on this page can turn by
             // accident when he means only to look.
-            .pointerInput(pages, rtl, scrolling) {
+            .pointerInput(pages, rtl, scrolling, noteArmed) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     // A bar is open: the page stands still under it, so a finger that slides along
                     // a row of colours does not drag the page along with it.
-                    if (pick != null || openMark != null || notes.composing != null ||
+                    // A note being drawn is the page's own business: while the note layer stands over
+                    // it, the page must not move, turn or take the finger for a stroke.
+                    if (noteArmed || pick != null || openMark != null || notes.composing != null ||
                         notes.opened != null || notes.sheetOpen || marksOpen || meaningOpen || testOpen
                     ) {
                         return@awaitEachGesture
@@ -1810,71 +1835,6 @@ fun PdfReaderScreen(
                 }
             },
     ) {
-        if (noteArmed) {
-            // The page keeps its own gestures; this layer only exists while he has asked for a note,
-            // so a drag here draws a rectangle and nothing else. The rectangle is the same one the
-            // page already draws for a selection, so he sees it while his finger is moving, and the
-            // point is mapped by the page's own fit, so a drag in the margin lands nowhere and a
-            // drag across the edge stops at the paper.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    // (only the arming key: fitted, zoom and pan move as the bars come up, and a
-                    // key that moves with them tore the drag down before it could start)
-                    .pointerInput(noteArmed) {
-                        var start: InkPoint? = null
-                        detectDragGestures(
-                            onDragStart = { at ->
-                                start = onPage(at)
-                                marquee = start?.let { point ->
-                                    floatArrayOf(point.x, point.y, point.x, point.y)
-                                }
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                val from = start ?: return@detectDragGestures
-                                val to = onPage(change.position) ?: return@detectDragGestures
-                                marquee = floatArrayOf(
-                                    minOf(from.x, to.x), minOf(from.y, to.y),
-                                    maxOf(from.x, to.x), maxOf(from.y, to.y),
-                                )
-                            },
-                            onDragEnd = {
-                                val box = marquee
-                                marquee = null
-                                noteArmed = false
-                                start = null
-                                if (box != null && box[2] - box[0] > NOTE_LEAST && box[3] - box[1] > NOTE_LEAST) {
-                                    notes.startNote(
-                                        PdfMarks.cfiOf(page, listOf(box)),
-                                        "",
-                                        "الصفحة ${page + 1}",
-                                    )
-                                } else if (box != null) {
-                                    // (a box too small to hold a note is said, not swallowed)
-                                    pageHint = "المساحة صغيرة على الملاحظة؛ اسحب مستطيلًا أكبر."
-                                }
-                            },
-                            onDragCancel = {
-                                // (a second finger on the glass must not throw the box away: what he
-                                // drew stays, and the note is taken as if he had lifted)
-                                val box = marquee
-                                marquee = null
-                                noteArmed = false
-                                start = null
-                                if (box != null && box[2] - box[0] > NOTE_LEAST && box[3] - box[1] > NOTE_LEAST) {
-                                    notes.startNote(
-                                        PdfMarks.cfiOf(page, listOf(box)),
-                                        "",
-                                        "الصفحة ${page + 1}",
-                                    )
-                                }
-                            },
-                        )
-                    },
-            )
-        }
-
         val problem = failure
         pageHint?.let { said ->
             androidx.compose.runtime.LaunchedEffect(said) {
@@ -1926,7 +1886,7 @@ fun PdfReaderScreen(
                     // While he is picking words out of a page the column holds still: the finger
                     // belongs to the selection then, not to the scroll.
                     userScrollEnabled = pick == null && !pinchingNow && movingText == null &&
-                        !(editing && tool == EditTool.Highlighter),
+                        !noteArmed && !(editing && tool == EditTool.Highlighter),
                     contentPadding = PaddingValues(top = 6.dp, bottom = 6.dp),
                 ) {
                     items(count = pages) { index ->
@@ -1986,6 +1946,8 @@ fun PdfReaderScreen(
                             onMoveBox = { id, dx, dy -> moveTextOn(index, id, dx, dy) },
                             onGrabBox = { id -> keepUndo(); movingText = id },
                             onDropBox = { movingText = null },
+                            onBounds = { area -> columnBounds[index] = area },
+                            marquee = if (noteSpot?.page == index) marquee else null,
                             draw = {
                                 draw(
                                     index,
@@ -2510,6 +2472,43 @@ fun PdfReaderScreen(
                         },
                     )
                 }
+        // The layer a note is drawn on stands over the page and under the bars: while he is drawing
+        // a box the page must not pan, turn or scroll, and the bar he armed it from must still
+        // answer a finger. It is placed after the page and before the bars for exactly that.
+        NoteDragLayer(
+            armed = noteArmed,
+            least = NOTE_LEAST,
+            pageAt = { at ->
+                if (scrolling) {
+                    noteSpotAt(columnBounds.entries.map { it.key to it.value }, layerOrigin + at)
+                } else {
+                    noteSpotAt(listOf(page to paperArea()), at)
+                }
+            },
+            onStart = { spot -> noteSpot = spot },
+            onBox = { box -> marquee = box },
+            onDrawn = { spot, box ->
+                noteSpot = null
+                noteArmed = false
+                notes.startNote(
+                    PdfMarks.cfiOf(spot.page, listOf(box)),
+                    "",
+                    "الصفحة ${spot.page + 1}",
+                )
+            },
+            onTooSmall = {
+                noteSpot = null
+                noteArmed = false
+                pageHint = "المساحة صغيرة على الملاحظة؛ اسحب مستطيلًا أكبر."
+            },
+            onNowhere = {
+                noteSpot = null
+                noteArmed = false
+                pageHint = "ابدأ السحب على الصفحة نفسها."
+            },
+            modifier = Modifier.onGloballyPositioned { layerOrigin = it.localToWindow(Offset.Zero) },
+        )
+
         if (tocOpen) {
             Dialog(onDismissRequest = { tocOpen = false }) {
                 Surface(shape = MaterialTheme.shapes.large) {
@@ -2904,7 +2903,12 @@ fun PdfReaderScreen(
                     if (noteArmed) {
                         Text("اسحب على الصفحة", fontSize = 11.sp, color = Accent)
                     }
-                    IconButton(onClick = { noteArmed = !noteArmed; marquee = null; bars.reveal() }) {
+                    IconButton(onClick = {
+                        noteArmed = !noteArmed
+                        marquee = null
+                        noteSpot = null
+                        bars.reveal()
+                    }) {
                         Icon(
                             Icons.Filled.Add,
                             contentDescription = if (noteArmed) "إلغاء الملاحظة" else "ملاحظة على الصفحة",
@@ -3398,6 +3402,10 @@ private fun ScrolledPage(
     onGrabBox: (Long) -> Unit = {},
     onDropBox: () -> Unit = {},
     draw: suspend () -> Bitmap?,
+    /** Where this sheet stands on the screen, so a note drawn on it knows which page it is on. */
+    onBounds: (Rect) -> Unit = {},
+    /** The box of a note being drawn on this page, as fractions of its paper. */
+    marquee: FloatArray? = null,
 ) {
     // The picture of this page stays on the screen while the next one is drawn. It used to be
     // remembered against the zoom as well, so every settled pinch began at nothing: the page went
@@ -3422,7 +3430,8 @@ private fun ScrolledPage(
                 .shadow(3.dp, RoundedCornerShape(1.dp))
                 .border(0.5.dp, edge, RoundedCornerShape(1.dp))
                 .background(paper)
-                .onSizeChanged { boxSize = it },
+                .onSizeChanged { boxSize = it }
+                .onGloballyPositioned { onBounds(it.boundsInWindow()) },
         ) {
             if (shown != null && shown.width > 0) {
                 // The page and his marks are one surface here too, so a marked page reads marked
@@ -3467,6 +3476,25 @@ private fun ScrolledPage(
                         }
                     }
                     liveInk?.let { drawInkStroke(it, size.width, size.height) }
+                    // The box of a note, drawn as his finger moves it: the same rectangle the single
+                    // page draws for a selection, in the column's own size.
+                    marquee?.let { box ->
+                        val x0 = box[0] * size.width
+                        val y0 = box[1] * size.height
+                        val x1 = box[2] * size.width
+                        val y1 = box[3] * size.height
+                        drawRect(
+                            color = Color(0x33C0633C),
+                            topLeft = Offset(x0, y0),
+                            size = androidx.compose.ui.geometry.Size(x1 - x0, y1 - y0),
+                        )
+                        drawRect(
+                            color = Color(0xFFC0633C),
+                            topLeft = Offset(x0, y0),
+                            size = androidx.compose.ui.geometry.Size(x1 - x0, y1 - y0),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f),
+                        )
+                    }
                 }
                 // The words of this page, if it has been read, over the picture at the size it is
                 // drawn at here: the same layer the single page uses, in the column's own terms.
