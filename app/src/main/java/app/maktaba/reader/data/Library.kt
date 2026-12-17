@@ -32,6 +32,14 @@ class ImportError(message: String) : Exception(message)
 class Library(private val context: Context) {
 
     private companion object {
+        /**
+         * Whether the once-a-run upkeep (the covers, and giving back the copies an older build
+         * kept) has been done: it is heavy on the storage, and one of the two deletes files, so it
+         * happens once and after the library has answered, never on every coming back to it.
+         */
+        @Volatile
+        var maintenanceDone = false
+
         /** The folder the device scan fills, told apart from a folder he picked by its own uri. */
         const val DEVICE_FOLDER_URI = "device:"
         const val DEVICE_FOLDER_NAME = "ملفات الجهاز"
@@ -1236,6 +1244,9 @@ class Library(private val context: Context) {
      * copy deleted and the book pointed at its own file. A book whose file has gone keeps its copy.
      * Returns the bytes freed, so the app can say what it did.
      */
+    /** A book opened this recently is never treated as dead weight (see [freeRedundantCopies]). */
+    private val JUST_READ_MS = 15 * 60 * 1000L
+
     suspend fun freeRedundantCopies(): Long = withContext(Dispatchers.IO) {
         var freed = 0L
         // Two kinds of dead weight in one pass: the copy an older build made of a book that lives in
@@ -1254,9 +1265,26 @@ class Library(private val context: Context) {
                 found.associate { (uri, at) -> at to uri }
             }
             val uri = index[path] ?: continue
-            // Readable now? Then the folder holds the book and the copy is dead weight.
+            // Opened in the last few minutes: it is the book he is reading, and nothing of it is
+            // touched on the strength of one look at the folder.
+            if (book.lastOpenedAt > 0L && System.currentTimeMillis() - book.lastOpenedAt < JUST_READ_MS) continue
+            // Whole, not merely openable: the file's own size, then its first byte and its last
+            // one, so a folder whose file is half there — or a permission that answers and then
+            // fails — never counts as holding the book. A copy is only given up to a file proved
+            // to be its source, and only two bytes are read to prove it.
             val readable = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { it.read() } != null
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    val size = pfd.statSize
+                    if (size <= 1L) {
+                        false
+                    } else {
+                        java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                            val first = input.read()
+                            val last = if (input.channel.seek(size - 1) >= 0) input.read() else -1
+                            first >= 0 && last >= 0
+                        }
+                    }
+                } ?: false
             }.getOrDefault(false)
             if (!readable) continue
             if (book.fileName.isNotBlank()) {

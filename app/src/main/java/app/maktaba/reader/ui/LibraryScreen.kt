@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import app.maktaba.reader.R
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Library
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -98,7 +99,16 @@ fun LibraryScreen(
     // «إزالة من القائمة» applies to exactly those books and to no others.
     // A PDF added before the covers change gets its first page drawn once, the first time the
     // library is seen. Books that already have a cover cost nothing.
+    //
+    // Both passes are heavy on the storage and one of them deletes files, so they wait for the
+    // first answer from the database — the list is never emptied while they run — and they happen
+    // once per run of the app, not on every coming back to the library.
+    var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
+        runCatching { library.books.first() }
+        loaded = true
+        if (Library.maintenanceDone) return@LaunchedEffect
+        Library.maintenanceDone = true
         runCatching { library.fillMissingPdfCovers() }
         // An older build copied every book it scanned into the app. Those copies are given back
         // once, on the first look at the library, so an install that grew to gigabytes comes down.
@@ -256,7 +266,13 @@ fun LibraryScreen(
                     )
                     Spacer(Modifier.height(20.dp))
                     Text(
-                        if (everything.isEmpty()) "لا كتب في المكتبة بعد" else "لا كتب في «يُقرأ» بعد",
+                        when {
+                            // (the first answer from the database has not come yet: it is reading,
+                            // not empty, and saying "no books" first made books look lost)
+                            !loaded -> "يُقرأ…"
+                            everything.isEmpty() -> "لا كتب في المكتبة بعد"
+                            else -> "لا كتب في «يُقرأ» بعد"
+                        },
                         fontSize = 17.sp,
                         color = Charcoal,
                     )
