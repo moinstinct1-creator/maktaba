@@ -1160,7 +1160,14 @@ fun PdfReaderScreen(
         val points = if (straightenOn) straighten(stroke.points) else stroke.points
         keepUndo()
         val current = layersOf(page)
-        val target = if (current.any { it.id == layerId }) layerId else current.firstOrNull()?.id ?: FIRST_LAYER
+        // A stroke must never be stored into a layer he cannot see: it would be saved and then
+        // vanish from the page, which reads as the highlight disappearing. The layer he chose wins
+        // while it is visible; otherwise the first visible one takes it.
+        val chosen = current.firstOrNull { it.id == layerId && it.visible }
+        val target = chosen?.id
+            ?: current.firstOrNull { it.visible }?.id
+            ?: current.firstOrNull()?.id
+            ?: FIRST_LAYER
         if (target != layerId) layerId = target
         val layers = current.map { layer ->
             if (layer.id == target) layer.copy(strokes = layer.strokes + stroke.copy(points = points))
