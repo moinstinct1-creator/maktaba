@@ -448,6 +448,9 @@ fun PdfReaderScreen(
     var laser by remember { mutableStateOf<List<Pair<Long, InkStroke>>>(emptyList()) }
     var laserNow by remember { mutableStateOf(0L) }
     var marquee by remember { mutableStateOf<FloatArray?>(null) }
+    /** The page a stroke began on: a mark belongs to the page it was drawn on, not to whichever
+     *  page the reader has moved to by the time his finger lifts. */
+    var strokePage by remember { mutableStateOf(0) }
     // A note made by hand on a page whose text cannot be selected: he arms it, drags a rectangle
     // over the picture, and types what he wants to say. Nothing happens until he arms it.
     var noteArmed by remember { mutableStateOf(false) }
@@ -1159,7 +1162,8 @@ fun PdfReaderScreen(
         }
         val points = if (straightenOn) straighten(stroke.points) else stroke.points
         keepUndo()
-        val current = layersOf(page)
+        val onPage = strokePage
+        val current = layersOf(onPage)
         // A stroke must never be stored into a layer he cannot see: it would be saved and then
         // vanish from the page, which reads as the highlight disappearing. The layer he chose wins
         // while it is visible; otherwise the first visible one takes it.
@@ -1173,7 +1177,7 @@ fun PdfReaderScreen(
             if (layer.id == target) layer.copy(strokes = layer.strokes + stroke.copy(points = points))
             else layer
         }
-        withLayers(page, layers)
+        withLayers(onPage, layers)
         strokeSeq += 1
     }
 
@@ -1750,6 +1754,7 @@ fun PdfReaderScreen(
                                                         TEXT_WEIGHTS[prefs.textWeight.coerceIn(0, 2)]
                                                     else -> 1f
                                                 }
+                                                strokePage = page
                                                 live = InkStroke(
                                                     id = strokeSeq,
                                                     nib = nib,
