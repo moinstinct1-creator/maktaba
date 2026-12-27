@@ -110,39 +110,20 @@ object TextGeometry {
     }
 
     /**
-     * Which side of its frame the words stand on: 0 at the page's left, 1 centred, 2 at its right.
-     * The frame is his to set; the words inside it are what a finger means to touch.
+     * The words' own left and right, from the bounds of the lines the page laid out: the union of
+     * them, so a paragraph whose last line is short is touched where its longest line reaches and
+     * no further. The lines carry their own alignment and direction, so nothing here has to guess
+     * which side an Arabic line starts on.
      */
-    fun wordsSide(box: InkText): Int {
-        val rtl = writesRightToLeft(box)
-        return when (box.align) {
-            1 -> 1
-            2 -> if (rtl) 0 else 2
-            else -> if (rtl) 2 else 0
-        }
-    }
-
-    /**
-     * Where the words stand inside the box's frame, from the lines the page laid out. [lines] are
-     * the widths of the lines, [nodeWide] the width the text was laid out in, and [side] 0 at the
-     * frame's left, 1 centred, 2 at its right. The answer is the left and the right of the words
-     * themselves: the union of the lines, so a paragraph whose last line is short is touched where
-     * its longest line reaches and no further.
-     */
-    fun wordsSpan(lines: FloatArray, nodeWide: Float, side: Int): FloatArray {
+    fun wordsSpan(lefts: FloatArray, rights: FloatArray): FloatArray {
         var left = Float.MAX_VALUE
         var right = -Float.MAX_VALUE
-        for (w in lines) {
-            val at = when (side) {
-                2 -> nodeWide - w
-                1 -> (nodeWide - w) / 2f
-                else -> 0f
-            }
-            if (at < left) left = at
-            if (at + w > right) right = at + w
+        for (i in lefts.indices) {
+            if (lefts[i] < left) left = lefts[i]
+            if (i < rights.size && rights[i] > right) right = rights[i]
         }
-        if (left > right) return floatArrayOf(0f, nodeWide.coerceAtLeast(0f))
-        return floatArrayOf(left.coerceAtLeast(0f), right.coerceAtMost(nodeWide))
+        if (left > right) return floatArrayOf(0f, 0f)
+        return floatArrayOf(left, right)
     }
 
     /**

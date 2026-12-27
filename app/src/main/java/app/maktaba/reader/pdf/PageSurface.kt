@@ -535,9 +535,8 @@ internal fun TextOnPage(
                         cursorBrush = SolidColor(Color(box.colour)),
                         onTextLayout = { laid ->
                             val span = TextGeometry.wordsSpan(
-                                lines = FloatArray(laid.lineCount) { laid.getLineWidth(it) },
-                                nodeWide = laid.size.width.toFloat(),
-                                side = TextGeometry.wordsSide(box),
+                                lefts = FloatArray(laid.lineCount) { laid.getLineLeft(it) },
+                                rights = FloatArray(laid.lineCount) { laid.getLineRight(it) },
                             )
                             onWords(
                                 box.id,
@@ -606,9 +605,8 @@ internal fun TextOnPage(
                         },
                     onTextLayout = { laid ->
                         val span = TextGeometry.wordsSpan(
-                            lines = FloatArray(laid.lineCount) { laid.getLineWidth(it) },
-                            nodeWide = laid.size.width.toFloat(),
-                            side = TextGeometry.wordsSide(box),
+                            lefts = FloatArray(laid.lineCount) { laid.getLineLeft(it) },
+                            rights = FloatArray(laid.lineCount) { laid.getLineRight(it) },
                         )
                         wordsIn[0] = span[0]
                         wordsIn[1] = 0f

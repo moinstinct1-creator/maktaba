@@ -95,39 +95,28 @@ class TextGeometryTest {
     }
 
     @Test
-    fun theWordsStandAtTheRightOfTheirFrameWhenTheWritingIsArabic() {
-        val span = TextGeometry.wordsSpan(floatArrayOf(0.2f), 0.86f, TextGeometry.wordsSide(box("كلام")))
-        assertEquals(0.66f, span[0], 0.0001f)
-        assertEquals(0.86f, span[1], 0.0001f)
-    }
-
-    @Test
-    fun theWordsStandAtTheLeftOfTheirFrameWhenTheyAreWrittenLeftToRight() {
-        val held = box("words").copy(direction = 1)
-        val span = TextGeometry.wordsSpan(floatArrayOf(0.2f), 0.86f, TextGeometry.wordsSide(held))
-        assertEquals(0f, span[0], 0.0001f)
-        assertEquals(0.2f, span[1], 0.0001f)
-    }
-
-    @Test
-    fun centredWordsStandInTheMiddleOfTheirFrame() {
-        val span = TextGeometry.wordsSpan(floatArrayOf(0.2f), 0.86f, 1)
-        assertEquals(0.33f, span[0], 0.0001f)
-        assertEquals(0.53f, span[1], 0.0001f)
-    }
-
-    @Test
-    fun aParagraphIsHeldByTheLongestOfItsLines() {
-        // Two lines of different lengths, right to left: the span reaches the long one and no further.
-        val span = TextGeometry.wordsSpan(floatArrayOf(0.6f, 0.3f), 0.86f, 2)
+    fun theSpanOfTheWordsIsTheUnionOfTheirLines() {
+        // Three lines of an Arabic paragraph, right to left: the span reaches the longest and no
+        // further, whatever the alignment put where.
+        val span = TextGeometry.wordsSpan(
+            lefts = floatArrayOf(0.66f, 0.4f, 0.26f),
+            rights = floatArrayOf(0.86f, 0.7f, 0.56f),
+        )
         assertEquals(0.26f, span[0], 0.0001f)
         assertEquals(0.86f, span[1], 0.0001f)
     }
 
     @Test
-    fun theSpanIsTheWordsAndNotTheWidthOfTheFrame() {
-        val span = TextGeometry.wordsSpan(floatArrayOf(0.2f), 0.86f, 2)
+    fun aShortLineDoesNotWidenTheWords() {
+        val span = TextGeometry.wordsSpan(lefts = floatArrayOf(0.66f), rights = floatArrayOf(0.86f))
         assertEquals(0.2f, span[1] - span[0], 0.0001f)
+    }
+
+    @Test
+    fun aLineWrittenLeftToRightSpansFromTheLeft() {
+        val span = TextGeometry.wordsSpan(lefts = floatArrayOf(0f), rights = floatArrayOf(0.2f))
+        assertEquals(0f, span[0], 0.0001f)
+        assertEquals(0.2f, span[1], 0.0001f)
     }
 
     @Test
@@ -162,15 +151,6 @@ class TextGeometryTest {
         val held = box("كلام")
         assertTrue(TextGeometry.wordsHold(held, null, 0.12f, 0.12f))
         assertFalse(TextGeometry.wordsHold(held, null, 0.99f, 0.12f))
-    }
-
-    @Test
-    fun theSideOfTheWordsFollowsTheAlignmentAndTheWriting() {
-        assertEquals(2, TextGeometry.wordsSide(box("كلام")))
-        assertEquals(0, TextGeometry.wordsSide(box("words")))
-        assertEquals(1, TextGeometry.wordsSide(box("كلام").copy(align = 1)))
-        assertEquals(0, TextGeometry.wordsSide(box("كلام").copy(align = 2)))
-        assertEquals(2, TextGeometry.wordsSide(box("words").copy(align = 2)))
     }
 
     @Test
