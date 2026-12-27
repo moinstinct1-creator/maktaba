@@ -595,8 +595,12 @@ object Dictionaries {
     internal fun bestOf(found: List<Meaning?>): Meaning? =
         found.filterNotNull().minByOrNull { it.match.ordinal }
 
-    /** The entries in the order of certainty, the closest entries last, cut to what he asked for. */
-    internal fun surestFirst(hits: Collection<Meaning>, limit: Int): List<Meaning> =
+    /**
+     * The entries in the order of certainty, the closest entries last, cut to what he asked for.
+     * [Iterable], not [Collection]: this package has a `Collection` of its own — the shelf a book
+     * stands on — and the simple name would name that one here.
+     */
+    internal fun surestFirst(hits: Iterable<Meaning>, limit: Int): List<Meaning> =
         hits.sortedBy { it.match.ordinal }.take(limit)
 
     // ---- getting a pack onto the phone ---------------------------------------
