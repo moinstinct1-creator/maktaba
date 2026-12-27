@@ -196,6 +196,43 @@ class TextGeometryTest {
         assertEquals(140f / 255f, TextGeometry.washOf(140, 87), 0.0001f)
     }
 
+    @Test
+    fun aQuoteIsReadTheWayThePageWouldReadIt() {
+        // A mark keeps only its words: no box and no direction of its own, so the letters say it.
+        assertTrue(TextGeometry.writesRightToLeft("كلام عربي"))
+        assertFalse(TextGeometry.writesRightToLeft("a sentence in Latin"))
+        // Nothing with a direction in it: the app writes Arabic, so the mark stands at the left.
+        assertTrue(TextGeometry.writesRightToLeft("1234"))
+    }
+
+    @Test
+    fun theNoteTagStandsAtTheEndOfTheLineAndNotOnIt() {
+        // An Arabic line from 0.1 to 0.9 of the page: the writing finishes at its left, so the tag
+        // stands to the left of the words and never covers them.
+        val arabic = floatArrayOf(0.1f, 0.20f, 0.9f, 0.24f)
+        val tag = TextGeometry.noteMarker(arabic, rightToLeft = true)
+        assertTrue("the tag must sit left of the words", tag[0] + tag[2] <= 0.1f + 0.0001f)
+        // The same line read the other way: the tag stands to the right of it.
+        val latin = TextGeometry.noteMarker(arabic, rightToLeft = false)
+        assertTrue("the tag must sit right of the words", latin[0] >= 0.9f - 0.0001f)
+        // It is centred on the line it belongs to, so it reads as part of it.
+        assertEquals(0.22f, tag[1] + tag[3] / 2f, 0.0001f)
+        assertEquals(0.22f, latin[1] + latin[3] / 2f, 0.0001f)
+    }
+
+    @Test
+    fun aNoteTagNeverLeavesTheSheet() {
+        // A passage that reaches the margin: the tag is held inside the paper, not drawn off it.
+        val flush = floatArrayOf(0f, 0.5f, 1f, 0.55f)
+        for (rightToLeft in listOf(true, false)) {
+            val tag = TextGeometry.noteMarker(flush, rightToLeft)
+            assertTrue(tag[0] >= 0f)
+            assertTrue(tag[0] + tag[2] <= 1.0001f)
+            assertTrue(tag[1] >= 0f)
+            assertTrue(tag[1] + tag[3] <= 1.0001f)
+        }
+    }
+
     private fun assertArrayEquals(a: FloatArray, b: FloatArray) {
         assertEquals(a.size, b.size)
         for (i in a.indices) assertEquals(a[i], b[i], 0.0001f)

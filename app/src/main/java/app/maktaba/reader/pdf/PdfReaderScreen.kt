@@ -107,6 +107,7 @@ import app.maktaba.reader.ui.OcrOverlay
 import app.maktaba.reader.ui.rangeOfBoxes
 import app.maktaba.reader.ui.SelectionActions
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -901,6 +902,14 @@ fun PdfReaderScreen(
         }
     }
     var openMark by remember { mutableStateOf<String?>(null) }
+    // The note he just deleted, kept in hand until the line goes: a note is not worth losing to a
+    // finger that landed a little to the left. «تراجع» puts it back with its page and its words.
+    var undoNote by remember(loaded.id) { mutableStateOf<Note?>(null) }
+    LaunchedEffect(undoNote?.id) {
+        if (undoNote == null) return@LaunchedEffect
+        delay(6000)
+        undoNote = null
+    }
     var meaning by remember { mutableStateOf<Dictionaries.Meaning?>(null) }
     var meaningHits by remember { mutableStateOf<List<Dictionaries.Meaning>>(emptyList()) }
     var meaningNote by remember { mutableStateOf<String?>(null) }
@@ -1151,9 +1160,12 @@ fun PdfReaderScreen(
         pick = null
     }
 
+    /** Deletes a note and keeps it in hand: the line at the foot of the page offers it back. */
     fun deleteMark(id: String) {
+        val gone = notes.notes.firstOrNull { it.id == id }
         openMark = null
         pick = null
+        undoNote = gone
         scope.launch {
             withContext(Dispatchers.IO) { library.deleteNote(id) }
             notes.load()
@@ -1165,6 +1177,19 @@ fun PdfReaderScreen(
         val note = notes.notes.firstOrNull { it.id == id } ?: return
         notes.setIntensity(note, alpha)
     }
+
+    /** «تراجع»: the note goes back as it was, page, words, colour and all. */
+    fun restoreMark(note: Note) {
+        undoNote = null
+        scope.launch {
+            withContext(Dispatchers.IO) { library.putNote(note) }
+            notes.load()
+        }
+    }
+
+    // «حذف» من القائمة أو من بطاقة الملاحظة يمرّ من هنا، فيبقى المنذوف في اليد ويُعرض «تراجع».
+    // والكتاب لا يضبط هذا، فيحذف ملاحظاته كما كانت تحذف.
+    SideEffect { notes.deleter = { gone -> deleteMark(gone.id) } }
 
     /** The light goes, the words stay: a highlight with nothing written on it goes with the light. */
     fun eraseHighlight(id: String) {
@@ -2887,6 +2912,8 @@ fun PdfReaderScreen(
                     ComposeNoteDialog(notes, draft) { notes.composing = null }
                 }
                 notes.opened?.let { note ->
+                    // «حذف» هنا يمرّ من حذف الصفحة نفسه، فتبقى الملاحظة في اليد ويقدر «تراجع»
+                    // أن يرجعها (انظر SideEffect تحت).
                     OpenedNoteDialog(notes, note) { notes.opened = null }
                 }
 
@@ -3184,6 +3211,17 @@ fun PdfReaderScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         TextButton(onClick = {
+                            // «الملاحظات» has its door here and not on the top bar: that bar is
+                            // full once the lock stands in it, and a button squeezed to nothing is
+                            // worse than a door one tap further in. It comes first in this window,
+                            // above the page note and the bookmark, because it is the one he opens.
+                            marksOpen = false
+                            notes.sheetOpen = true
+                            bars.hide()
+                        }) {
+                            Text("الملاحظات", color = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton(onClick = {
                             // «ملاحظة على الصفحة» lived on the top bar until the «+» became the
                             // text box; it keeps its door here, beside the bookmark.
                             marksOpen = false
@@ -3277,11 +3315,39 @@ fun PdfReaderScreen(
                         if (scrolling) {
                             scope.launch { listState.animateScrollToItem(at) }
                         }
+                        // The note comes back with its page: the bar that carries «تعديل» and
+                        // «حذف» stands on the passage it was written on.
+                        openMark = note.id
+                        pick = markRange(note.id)
                     }
                 },
                 onExport = { notes.export() },
                 onClose = { notes.sheetOpen = false },
             )
+        }
+
+        // «تراجع»: the line that stands after a note is deleted, from the page or from the list.
+        // It is composed after the list so it shows over it, it keeps clear of the bars, and it goes
+        // by itself, so nothing is left lying over the page he is reading.
+        undoNote?.let { gone ->
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                shadowElevation = 3.dp,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 120.dp),
+            ) {
+                Row(
+                    Modifier.padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("حُذفت الملاحظة", fontSize = 12.sp, color = Soft)
+                    TextButton(onClick = { restoreMark(gone) }) {
+                        Text("تراجع", color = Accent, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
 
         if (testOpen) {

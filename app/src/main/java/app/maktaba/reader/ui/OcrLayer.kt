@@ -91,6 +91,26 @@ fun OcrOverlay(
                     )
                 }
             }
+            // A passage he wrote about is not the same thing as one he only marked: it carries a
+            // small tag at the end of its last line, so he can see at a glance which of his marks
+            // have words of his own on them without opening one after another.
+            for (mark in marks) {
+                if (mark.note.isBlank()) continue
+                val band = lineBands(mark.boxes).lastOrNull() ?: continue
+                val tag = TextGeometry.noteMarker(band, TextGeometry.writesRightToLeft(mark.quote))
+                // A mark whose light he erased keeps its words: the tag takes the reader's own
+                // ink then, so the note stays findable on the page.
+                val ink = if (android.graphics.Color.alpha(mark.colour) == 0) {
+                    HANDLE
+                } else {
+                    Color(mark.colour)
+                }
+                drawRect(
+                    color = ink,
+                    topLeft = page.topLeft + Offset(tag[0] * page.width, tag[1] * page.height),
+                    size = Size(tag[2] * page.width, tag[3] * page.height),
+                )
+            }
             // The word a search brought him to, lit in its own colour for a moment: a selection is
             // something he is making, this is something he is being shown.
             if (found != null && words != null && words.isNotEmpty()) {
