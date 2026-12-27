@@ -385,9 +385,17 @@ object EpubToPdf {
                 }
             }
             if (!stopped) {
-                drawNotes(pager.page)
-                document.finishPage(page)
-                pagesWritten++
+                // A note carried off the last page still has to be printed: the book does not end
+                // with a marker pointing at nothing.
+                if (pager.hasCarried()) {
+                    pager.newPage()
+                    goTo(pager.page)
+                }
+                if (!stopped) {
+                    drawNotes(pager.page)
+                    document.finishPage(page)
+                    pagesWritten++
+                }
             }
         }
         return document

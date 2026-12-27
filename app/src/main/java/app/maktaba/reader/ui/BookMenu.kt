@@ -73,6 +73,9 @@ fun BookMenuHost(
     var detail by remember(book.id) { mutableStateOf(book) }
     var askingDelete by remember(book.id) { mutableStateOf(false) }
     var converting by remember(book.id) { mutableStateOf(false) }
+    // Which direction the conversion window opens on, so «تحويل إلى PDF» opens on PDF rather than
+    // on the first direction in the list.
+    var convertTo by remember(book.id) { mutableStateOf<String?>(null) }
     var message by remember(book.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(book.id, mode) {
@@ -154,19 +157,18 @@ fun BookMenuHost(
                             "UNSUPPORTED" -> Unit
                             "DOCX" -> {
                                 MenuRow("تحويل إلى EPUB", Icons.Outlined.Description) {
+                                    convertTo = "epub"
                                     converting = true
                                 }
+                                // The look is chosen and the first page is shown before anything is
+                                // written: a PDF cannot be edited afterwards.
                                 MenuRow("تحويل إلى PDF", Icons.Outlined.PictureAsPdf) {
-                                    message = "يحوّل المستند إلى PDF…"
-                                    scope.launch {
-                                        message = library.docxToPdf(current).fold(
-                                            onSuccess = { "أُضيفت «${it.title}» إلى المكتبة، نسخةً في PDF." },
-                                            onFailure = { "تعذّر التحويل: ${it.message ?: "سبب غير معروف"}" },
-                                        )
-                                    }
+                                    convertTo = "pdf"
+                                    converting = true
                                 }
                             }
                             else -> MenuRow("تحويل الكتاب", Icons.Outlined.PictureAsPdf) {
+                                convertTo = null
                                 converting = true
                             }
                         }
@@ -190,7 +192,12 @@ fun BookMenuHost(
     }
 
     if (converting) {
-        ConvertDialog(library = library, book = current, onDismiss = { converting = false })
+        ConvertDialog(
+            library = library,
+            book = current,
+            onDismiss = { converting = false },
+            startDirection = convertTo,
+        )
     }
 
     if (askingDelete) {

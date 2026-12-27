@@ -38,7 +38,10 @@ internal class Pager(
     fun notesRoom(): Float = notesHeight
 
     /** The room left for the body on the page being filled. */
-    fun room(): Float = pageHeight - margin - y - notesHeight
+    fun room(): Float = (pageHeight - margin - y - notesHeight).coerceAtLeast(0f)
+
+    /** Whether a note was carried off the page it was called on and is still waiting to print. */
+    fun hasCarried(): Boolean = carried.isNotEmpty()
 
     fun newPage() {
         page++
@@ -47,7 +50,12 @@ internal class Pager(
         // What did not fit the page before stands at the foot of this one.
         val carry = carried.toList()
         carried.clear()
-        for ((id, height) in carry) reserve(id, height)
+        for ((id, height) in carry) {
+            // It stands at the foot of this page whatever its length: it was carried because no
+            // page could hold it beside the body, and there is no page further to carry it to.
+            notesOnPage.getOrPut(page) { ArrayList() } += id
+            notesHeight += height + noteGap
+        }
     }
 
     fun advance(by: Float) {
@@ -58,15 +66,13 @@ internal class Pager(
         val list = notesOnPage.getOrPut(page) { ArrayList() }
         if (list.contains(id) || carried.any { it.first == id }) return
         val foot = pageHeight - 2 * margin
-        if (list.isNotEmpty() && notesHeight + height + noteGap > foot) {
-            // The foot of this page cannot hold it. It is not cut and it is not squeezed: it is
-            // carried to the next page, and marked as moved so the page can say so.
+        if (notesHeight + height + noteGap > foot + 0.01f) {
+            // The foot of this page cannot hold it, and a note is never cut and never squeezed: it
+            // is carried to the page that follows and marked as moved, so that page can say so.
             movedNotes += id
             carried += id to height
             return
         }
-        // A page with nothing at its foot takes the note whatever its length: there is nowhere
-        // further to carry it, and a note is never cut.
         list += id
         notesHeight += height + noteGap
     }
@@ -85,10 +91,16 @@ internal class Pager(
         if (startsNewPage && y > margin + 0.5f) newPage()
         if (lineHeights.isEmpty()) return out
         // A note is printed on the page its marker is on, so the paragraph and the room its notes
-        // need begin on the same page: if both do not fit here, both move to the next one.
+        // need begin on the same page: if both do not fit here, both move to the next one. A note
+        // too long for any page's foot is not waited for — the paragraph stays and the note is
+        // carried to the page after it, marked as moved.
         val already = notesOnPage[page].orEmpty()
+        val foot = pageHeight - 2 * margin
         var needed = 0f
-        for ((id, height) in blockNotes) if (id !in already) needed += height + noteGap
+        for ((id, height) in blockNotes) {
+            if (id in already) continue
+            if (height + noteGap <= foot + 0.01f) needed += height + noteGap
+        }
         if (y > margin + 0.5f && lineHeights[0] + needed > room()) newPage()
         for ((id, height) in blockNotes) reserve(id, height)
         var line = 0

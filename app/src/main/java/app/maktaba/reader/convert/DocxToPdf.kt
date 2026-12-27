@@ -58,19 +58,87 @@ object DocxToPdf {
         }
     }
 
+    /**
+     * The first page of the same document, drawn as a picture. It is built by the same writer with
+     * the same look, and the writer stops after that page, so what he is shown is what he will get
+     * rather than an imitation of it.
+     */
+    fun preview(
+        context: Context,
+        docx: ByteArray,
+        title: String,
+        look: PdfLook = PdfLook(page = "a4"),
+    ): Bitmap? = runCatching {
+        val epub = DocxToEpub.toEpubBytes(docx, title).getOrThrow()
+        val temp = File(context.cacheDir, "docx-preview-${System.nanoTime()}.epub")
+        temp.writeBytes(epub)
+        try {
+            previewOnce(context, temp, look)
+        } finally {
+            runCatching { temp.delete() }
+        }
+    }.getOrNull()
+
+    private fun previewOnce(context: Context, epub: File, look: PdfLook): Bitmap? {
+        val out = File(context.cacheDir, "docx-preview-${System.nanoTime()}.pdf")
+        val document = PdfDocument()
+        try {
+            draw(context, epub, look, document, {}, 1)
+            java.io.FileOutputStream(out).use { document.writeTo(it) }
+            android.graphics.pdf.PdfRenderer(
+                android.os.ParcelFileDescriptor.open(
+                    out,
+                    android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+                ),
+            ).use { renderer ->
+                if (renderer.pageCount <= 0) return null
+                renderer.openPage(0).use { page ->
+                    val width = 760
+                    val height = (page.height.toFloat() * width / page.width).toInt().coerceAtLeast(1)
+                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    Canvas(bitmap).drawColor(Color.WHITE)
+                    page.render(
+                        bitmap,
+                        null,
+                        null,
+                        android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY,
+                    )
+                    return bitmap
+                }
+            }
+        } finally {
+            document.close()
+            runCatching { out.delete() }
+        }
+    }
+
     private fun peak(): Long = runCatching { Debug.getNativeHeapAllocatedSize() }.getOrDefault(0L)
 
     // ---- the blocks the document is read into ---------------------------------
 
     private sealed interface Block
-    private class Para(val runs: List<Run>, val heading: Int, val marker: String?) : Block
+    private class Para(
+        val runs: List<Run>,
+        val heading: Int,
+        val marker: String?,
+        /** The notes whose markers stand in this paragraph: they print at the foot of its page. */
+        val notes: List<String> = emptyList(),
+        /** True when the whole paragraph is set in bold: the book saying "this is a title". */
+        val strong: Boolean = false,
+    ) : Block
+
     private class Grid(val rows: List<List<List<Run>>>) : Block
     private class Pic(val bitmap: Bitmap) : Block
     private class Run(val text: String, val bold: Boolean, val italic: Boolean)
 
     // ---- reading one part of the book -----------------------------------------
 
-    private fun blocks(html: String, base: String, zip: ZipFile): List<Block> {
+    private fun blocks(
+        html: String,
+        base: String,
+        zip: ZipFile,
+        notes: Set<String> = emptySet(),
+    ): List<Block> {
         val body = html
             .replace(Regex("(?is)<head.*?</head>"), " ")
             .replace(Regex("(?is)<script.*?</script>"), " ")
@@ -83,6 +151,8 @@ object DocxToPdf {
         var italic = 0
         var heading = 0
         var marker: String? = null
+        // The notes whose markers stand in the paragraph being read: they print at its foot.
+        var pending = ArrayList<String>()
         var list: String? = null
         var counted = 0
         var table: ArrayList<ArrayList<ArrayList<Run>>>? = null
@@ -101,7 +171,12 @@ object DocxToPdf {
             }
             val text = target.toList()
             target.clear()
-            out += Para(text, heading, marker)
+            val words = text.joinToString("") { it.text }.trim()
+            // A short paragraph set whole in bold is the book saying «this is a title»: no style
+            // carries it, and a bold word inside a sentence is not a title at all.
+            val strong = words.isNotEmpty() && words.length <= 80 && text.all { it.bold }
+            out += Para(text, heading, marker, pending.toList(), strong)
+            pending = ArrayList()
             marker = null
         }
 
@@ -134,6 +209,12 @@ object DocxToPdf {
                     if (bitmap != null) out += Pic(bitmap)
                 }
                 "br" -> add("\n")
+                "a" -> if (!closing) {
+                    // The marker of a note: the paragraph keeps the id, so the note is printed on
+                    // the page the marker landed on rather than the page it was written on.
+                    val id = EpubToPdf.attr(tag, "href")?.removePrefix("#")
+                    if (id != null && id in notes && id !in pending) pending += id
+                }
                 "h1", "h2", "h3", "h4" -> {
                     if (closing) {
                         flush()
@@ -222,6 +303,28 @@ object DocxToPdf {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }.getOrNull()
 
+    /**
+     * The notes, taken out of the pages they were written on and kept by the id their markers point
+     * at. A note is not a paragraph of the book: it is printed at the foot of the page that calls
+     * it, and it is never cut — what does not fit the foot of its own page moves to the next one.
+     */
+    internal fun extractNotes(html: String, into: MutableMap<String, String>): String {
+        val aside = Regex("(?is)<aside\\b[^>]*class\\s*=\\s*\"mk-note\"[^>]*>.*?</aside>")
+        return aside.replace(html) { match ->
+            val open = Regex("(?is)^<aside\\b[^>]*>").find(match.value)?.value ?: ""
+            val id = EpubToPdf.attr(open, "id")
+            if (id != null) {
+                val body = match.value
+                    .replace(Regex("(?is)^<aside\\b[^>]*>"), " ")
+                    .replace(Regex("(?is)</aside>\\s*$"), " ")
+                    .replace(Regex("(?is)<[^>]*>"), " ")
+                val text = clean(body).replace(Regex("\\s+"), " ").trim()
+                if (text.isNotEmpty()) into[id] = text
+            }
+            " "
+        }
+    }
+
     private fun clean(raw: String): String = raw
         .replace("&nbsp;", " ")
         .replace("&amp;", "&")
@@ -239,37 +342,99 @@ object DocxToPdf {
         look: PdfLook,
         document: PdfDocument,
         onProgress: (Float) -> Unit,
+        limit: Int = Int.MAX_VALUE,
     ) {
         val face = EpubToPdf.typeface(context, look)
         val pageW = 595
         val pageH = 842
         val margin = look.marginPt
         val contentW = (pageW - 2 * margin).coerceAtLeast(80f)
-        val bottom = pageH - margin
+        val noteGap = look.sizePt * 0.5f
+        // The whole book is placed before a line is drawn: the pager decides, the canvas obeys.
+        val pager = Pager(pageH.toFloat(), margin, noteGap)
+        val notesById = LinkedHashMap<String, String>()
+        val noteLayouts = HashMap<String, StaticLayout>()
 
-        var number = 1
-        var page = document.startPage(info(pageW, pageH, number))
-        var canvas: Canvas = page.canvas
-        var y = margin
-
-        fun newPage() {
-            document.finishPage(page)
-            number++
-            page = document.startPage(info(pageW, pageH, number))
-            canvas = page.canvas
-            y = margin
+        fun noteLayout(text: String): StaticLayout {
+            val small = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = face
+                textSize = look.sizePt * 0.72f
+                color = Color.BLACK
+            }
+            return StaticLayout.Builder
+                .obtain(text, 0, text.length, small, contentW.toInt())
+                .setLineSpacing(0f, 1.25f)
+                .setIncludePad(false)
+                .build()
         }
 
-        fun room(): Float = bottom - y
+        var drawnPage = 0
+        var page = document.startPage(info(pageW, pageH, 1))
+        var canvas = page.canvas
+        var written = 0
+        var stopped = false
+
+        /** The notes of a page, at its foot, under a hairline — the way a book prints them. */
+        fun drawNotes(which: Int) {
+            val ids = pager.notesOf(which)
+            if (ids.isEmpty()) return
+            var total = 0f
+            for (id in ids) total += (noteLayouts[id]?.height?.toFloat() ?: 0f) + noteGap
+            var at = pageH - margin - total
+            val rule = Paint().apply { color = 0x66000000; strokeWidth = 0.6f }
+            canvas.drawLine(
+                margin, at - look.sizePt * 0.45f,
+                margin + contentW, at - look.sizePt * 0.45f, rule,
+            )
+            for (id in ids) {
+                val layout = noteLayouts[id] ?: continue
+                if (pager.movedNote(id)) {
+                    // It would not fit the foot of the page its marker is on: it stands here, and
+                    // the page says that it moved rather than cutting a word of it.
+                    val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0x99000000
+                        textSize = look.sizePt * 0.62f
+                        typeface = face
+                    }
+                    canvas.drawText("حاشية متنقّلة", margin, at + look.sizePt * 0.55f, label)
+                    at += look.sizePt * 0.8f
+                }
+                canvas.save()
+                canvas.translate(margin, at)
+                layout.draw(canvas)
+                canvas.restore()
+                at += layout.height + noteGap
+            }
+        }
+
+        /** Finishes the page being drawn and opens the pages up to the one the plan asks for. */
+        fun goTo(target: Int) {
+            while (!stopped && drawnPage < target) {
+                drawNotes(drawnPage)
+                document.finishPage(page)
+                written++
+                drawnPage++
+                if (written >= limit) {
+                    stopped = true
+                    return
+                }
+                page = document.startPage(info(pageW, pageH, drawnPage + 1))
+                canvas = page.canvas
+            }
+        }
 
         val parts = EpubToPdf.spine(epub)
         ZipFile(epub).use { zip ->
             parts.forEachIndexed { index, entry ->
-                val html = runCatching {
+                val raw = runCatching {
                     zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
                 }.getOrNull() ?: return@forEachIndexed
+                // The notes are taken out of the page they were written on and kept by the id the
+                // text refers to them with: they are printed at the foot of the page that refers.
+                val html = extractNotes(raw, notesById)
                 val base = entry.name.substringBeforeLast('/', "")
-                blocks(html, base, zip).forEach { block ->
+                blocks(html, base, zip, notesById.keys).forEach { block ->
+                    if (stopped) return@forEach
                     when (block) {
                         is Para -> {
                             val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -303,27 +468,33 @@ object DocxToPdf {
                                 builder.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
                             }
                             val layout = builder.build()
-                            var line = 0
-                            while (line < layout.lineCount) {
-                                if (room() <= look.sizePt && y > margin) newPage()
-                                var last = line
-                                while (last < layout.lineCount &&
-                                    layout.getLineBottom(last) - layout.getLineTop(line) <= room()
-                                ) {
-                                    last++
-                                }
-                                if (last == line) last = line + 1
+                            if (layout.lineCount == 0) return@forEach
+                            val heights = FloatArray(layout.lineCount) {
+                                (layout.getLineBottom(it) - layout.getLineTop(it)).toFloat()
+                            }
+                            val notes = ArrayList<Pair<String, Float>>()
+                            for (id in block.notes) {
+                                val body = notesById[id] ?: continue
+                                val note = noteLayout(body)
+                                noteLayouts[id] = note
+                                notes += id to note.height.toFloat()
+                            }
+                            // A heading, a chapter line, or a paragraph set whole in bold opens a
+                            // page of its own; a bold word inside a sentence does not.
+                            val starts = Chapter.starts(block.heading, text.toString()) || block.strong
+                            val slices = pager.placeParagraph(heights, notes, starts)
+                            for (slice in slices) {
+                                if (stopped) break
+                                goTo(slice.page)
+                                if (stopped) break
                                 canvas.save()
-                                canvas.translate(margin + indent, y)
-                                canvas.clipRect(0f, 0f, width.toFloat(), room())
-                                canvas.translate(0f, -layout.getLineTop(line).toFloat())
+                                canvas.translate(margin + indent, slice.top)
+                                canvas.clipRect(0f, 0f, width.toFloat(), slice.height)
+                                canvas.translate(0f, -layout.getLineTop(slice.first).toFloat())
                                 layout.draw(canvas)
                                 canvas.restore()
-                                y += (layout.getLineBottom(last - 1) - layout.getLineTop(line)).toFloat()
-                                line = last
-                                if (line < layout.lineCount) newPage()
                             }
-                            y += if (block.heading > 0) look.sizePt * 0.8f else look.sizePt * 0.35f
+                            pager.advance(if (block.heading > 0) look.sizePt * 0.8f else look.sizePt * 0.35f)
                         }
                         is Pic -> {
                             val maxH = pageH - 2 * margin
@@ -333,15 +504,17 @@ object DocxToPdf {
                                 h = maxH
                                 w = h * block.bitmap.width / block.bitmap.height
                             }
-                            if (y + h > bottom && y > margin) newPage()
+                            val top = pager.placePicture(h)
+                            goTo(pager.page)
+                            if (stopped) return@forEach
                             val left = margin + (contentW - w) / 2f
                             canvas.drawBitmap(
                                 block.bitmap,
                                 null,
-                                RectF(left, y, left + w, y + h),
+                                RectF(left, top, left + w, top + h),
                                 Paint(Paint.FILTER_BITMAP_FLAG),
                             )
-                            y += h + look.sizePt * 0.6f
+                            pager.advance(look.sizePt * 0.6f)
                         }
                         is Grid -> {
                             val columns = block.rows.maxOfOrNull { it.size } ?: 0
@@ -358,6 +531,7 @@ object DocxToPdf {
                                 color = Color.GRAY
                             }
                             block.rows.forEach { cells ->
+                                if (stopped) return@forEach
                                 val layouts = cells.map { runs ->
                                     val text = styled(runs)
                                     val builder = StaticLayout.Builder
@@ -370,28 +544,42 @@ object DocxToPdf {
                                     builder.build()
                                 }
                                 val height = (layouts.maxOfOrNull { it.height } ?: 0).toFloat() + 8f
-                                if (y + height > bottom && y > margin) newPage()
+                                if (pager.room() < height) {
+                                    pager.newPage()
+                                    goTo(pager.page)
+                                    if (stopped) return@forEach
+                                }
+                                val top = pager.y
                                 var x = margin
                                 layouts.forEach { layout ->
-                                    val top = y + 4f
                                     canvas.save()
-                                    canvas.translate(x + 4f, top)
+                                    canvas.translate(x + 4f, top + 4f)
                                     canvas.clipRect(0f, 0f, colW - 8f, height)
                                     layout.draw(canvas)
                                     canvas.restore()
-                                    canvas.drawRect(x, y, x + colW, y + height, line)
+                                    canvas.drawRect(x, top, x + colW, top + height, line)
                                     x += colW
                                 }
-                                y += height
+                                pager.advance(height)
                             }
-                            y += look.sizePt * 0.6f
+                            pager.advance(look.sizePt * 0.6f)
                         }
                     }
                 }
+                if (stopped) return@use
                 onProgress((index + 1).toFloat() / parts.size.coerceAtLeast(1))
             }
         }
-        document.finishPage(page)
+        if (!stopped) {
+            // A note carried off the last page still has to be printed: the book does not end with
+            // a marker pointing at nothing.
+            if (pager.hasCarried()) pager.newPage()
+            goTo(pager.page)
+            if (!stopped) {
+                drawNotes(pager.page)
+                document.finishPage(page)
+            }
+        }
     }
 
     /** The paragraph's runs as one string, with the face's own bold and italic where he had them. */
