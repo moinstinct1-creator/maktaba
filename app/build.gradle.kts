@@ -66,6 +66,11 @@ android {
 
     packaging {
         resources { excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/*.kotlin_module") }
+        // The native libraries are stored compressed in the file and unpacked when the app is
+        // installed. Stored, they were 26.9 MB of the 33.4 MB he downloaded, and the same code
+        // compresses to 10.2 MB: the file he fetches on his data is 16.8 MB smaller, and the phone
+        // pays about 27 MB of its own storage once, at install.
+        jniLibs { useLegacyPackaging = true }
     }
 }
 

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Edit
 import app.maktaba.reader.R
+import app.maktaba.reader.ui.AMIRI_REGULAR
 import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Bookmarks
 import androidx.compose.material.icons.Icons
@@ -420,7 +421,7 @@ fun PdfReaderScreen(
     // in the file as on the page.
     val inkFaces = remember(context) {
         listOf(
-            runCatching { ResourcesCompat.getFont(context, R.font.amiri_regular) }
+            runCatching { Typeface.createFromAsset(context.assets, AMIRI_REGULAR) }
                 .getOrNull() ?: Typeface.SERIF,
             Typeface.SERIF,
             Typeface.SANS_SERIF,

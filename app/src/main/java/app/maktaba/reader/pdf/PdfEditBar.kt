@@ -1,6 +1,7 @@
 package app.maktaba.reader.pdf
 
 import androidx.compose.foundation.background
+import app.maktaba.reader.ui.rememberAmiri
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -492,6 +493,8 @@ fun PdfEditBar(
 /** The faces he may write in, the app's own first so a box keeps the face it was written in. */
 @Composable
 internal fun FaceRow(selected: Int, onPick: (Int) -> Unit) {
+    // The app's own face, read once from the one copy the APK carries.
+    val amiri = rememberAmiri()
     Row(
         Modifier
             .fillMaxWidth()
@@ -505,7 +508,7 @@ internal fun FaceRow(selected: Int, onPick: (Int) -> Unit) {
             Text(
                 name,
                 fontSize = 13.sp,
-                fontFamily = faceFamily(index),
+                fontFamily = faceFamily(index, amiri),
                 color = if (active) Cream else Charcoal,
                 modifier = Modifier
                     .clickable { onPick(index) }

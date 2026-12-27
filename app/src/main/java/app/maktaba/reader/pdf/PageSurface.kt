@@ -55,6 +55,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import app.maktaba.reader.ui.rememberAmiri
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.sp
@@ -380,20 +381,15 @@ private fun BoxScope.Corner(
 }
 
 /** The face the app writes in unless he chooses another: it carries Arabic and its marks. */
-private val AmiriFace = FontFamily(
-    Font(R.font.amiri_regular, FontWeight.Normal),
-    Font(R.font.amiri_bold, FontWeight.Bold),
-)
-
 /** The faces he may write a box in, the app's own first. A box keeps the face it was written in. */
 val INK_FACES = listOf("أميري", "مُنسَّق", "عريض الحرف", "آلة كاتبة", "مائل")
 
-fun faceFamily(face: Int): FontFamily = when (face) {
+fun faceFamily(face: Int, amiri: FontFamily): FontFamily = when (face) {
     1 -> FontFamily.Serif
     2 -> FontFamily.SansSerif
     3 -> FontFamily.Monospace
     4 -> FontFamily.Cursive
-    else -> AmiriFace
+    else -> amiri
 }
 
 /** The number a line of a numbered list carries, in the digits he reads. */
@@ -435,7 +431,7 @@ internal fun TextOnPage(
     val padX = with(density) { TextGeometry.PAD_X_DP.dp.toPx() } / pageWidth
     val padY = with(density) { TextGeometry.PAD_Y_DP.dp.toPx() } / pageHeight
     val sizePx = box.size * pageHeight
-    val face = faceFamily(box.face)
+    val face = faceFamily(box.face, rememberAmiri())
     val style = TextStyle(
         color = Color(box.colour),
         fontSize = with(density) { sizePx.toSp() },
