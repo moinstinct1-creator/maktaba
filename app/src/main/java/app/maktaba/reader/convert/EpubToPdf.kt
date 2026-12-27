@@ -178,10 +178,7 @@ object EpubToPdf {
                 else -> Layout.Alignment.ALIGN_NORMAL
             }
             val justify = look.align == "justify"
-            val (pageW, pageH) = when (look.page) {
-                "a4" -> 595 to 842
-                else -> 420 to 595
-            }
+            val (pageW, pageH) = pageSize(look.page)
             // The margins are the reader's to choose, and a margin that leaves no room is refused
             // rather than quietly squeezed: a page of nothing is worse than a word of explanation.
             val contentW = pageW - 2 * look.marginPt
@@ -191,7 +188,7 @@ object EpubToPdf {
 
             val noteGap = look.sizePt * 0.5f
             // The whole book is placed before a line is drawn: the pager decides, the canvas obeys.
-            val pager = Pager(pageH.toFloat(), look.marginPt, noteGap)
+            val pager = Pager(pageH.toFloat(), look.marginPt, noteGap, look.sizePt * 0.8f)
             val notesById = LinkedHashMap<String, String>()
             val noteLayouts = HashMap<String, StaticLayout>()
 
@@ -216,7 +213,11 @@ object EpubToPdf {
                 val ids = pager.notesOf(which)
                 if (ids.isEmpty()) return
                 var total = 0f
-                for (id in ids) total += (noteLayouts[id]?.height?.toFloat() ?: 0f) + noteGap
+                for (id in ids) {
+                    total += (noteLayouts[id]?.height?.toFloat() ?: 0f) + noteGap
+                    // The line that says the note moved is part of what the foot has to hold.
+                    if (pager.movedNote(id)) total += look.sizePt * 0.8f
+                }
                 var at = pageH - look.marginPt - total
                 val rule = Paint().apply { color = 0x66000000; strokeWidth = 0.6f }
                 canvas.drawLine(
@@ -225,6 +226,16 @@ object EpubToPdf {
                 )
                 for (id in ids) {
                     val layout = noteLayouts[id] ?: continue
+                    if (pager.movedNote(id)) {
+                        // It would not fit the foot of the page its marker is on: it stands here,
+                        // and the page says that it moved rather than cutting a word of it.
+                        val label = TextPaint(paint).apply {
+                            color = 0x99000000.toInt()
+                            textSize = look.sizePt * 0.62f
+                        }
+                        canvas.drawText("حاشية متنقّلة", look.marginPt, at + look.sizePt * 0.55f, label)
+                        at += look.sizePt * 0.8f
+                    }
                     canvas.save()
                     canvas.translate(look.marginPt, at)
                     layout.draw(canvas)
@@ -256,7 +267,12 @@ object EpubToPdf {
                     val html = runCatching {
                         zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
                     }.getOrNull() ?: continue
-                    for (block in blocks(html, entry.name.substringBeforeLast('/', ""), zip)) {
+                    for (block in blocks(
+                        html,
+                        entry.name.substringBeforeLast('/', ""),
+                        zip,
+                        notesById.keys.toList(),
+                    )) {
                         if (block is Note) notesById[block.id] = block.text
                     }
                 }
@@ -266,7 +282,7 @@ object EpubToPdf {
                         zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
                     }.getOrNull() ?: return@forEachIndexed
                     val base = entry.name.substringBeforeLast('/', "")
-                    blocks(html, base, zip).forEach { block ->
+                    blocks(html, base, zip, notesById.keys.toList()).forEach { block ->
                         if (stopped) return@forEach
                         when (block) {
                             is Para -> {
@@ -289,16 +305,20 @@ object EpubToPdf {
                                 val notes = ArrayList<Pair<String, Float>>()
                                 for (id in block.notes) {
                                     val text = notesById[id] ?: continue
-                                    val note = noteLayout(text)
+                                    // The note carries the number of its own marker, so a note
+                                    // printed away from its page can still be found.
+                                    val note = noteLayout("${notesById.keys.indexOf(id) + 1}. " + text)
                                     noteLayouts[id] = note
                                     notes += id to note.height.toFloat()
                                 }
-                                // A heading opens a page of its own; a bold word inside a
-                                // sentence does not, because it is not a heading.
-                                val startsPage = block.heading in 1..6 || block.strong
-                                if (startsPage) {
-                                    if (block.heading in 1..6) counts.headings++ else counts.bold++
-                                }
+                                // Three things open a page of their own: a heading the book
+                                // declares, a short line that names a chapter in the words an
+                                // Arabic book uses, and a paragraph set whole in bold — the book
+                                // saying "this is a title". A bold word inside a sentence is not
+                                // any of them: it is emphasis, and it stays in its line.
+                                val chapter = Chapter.starts(block.heading, marked.text)
+                                val startsPage = chapter || block.strong
+                                if (chapter) counts.headings++ else if (block.strong) counts.bold++
                                 val slices = pager.placeParagraph(heights, notes, startsPage)
                                 for (slice in slices) {
                                     goTo(slice.page)
@@ -383,9 +403,17 @@ object EpubToPdf {
                 }
             }
             if (!stopped) {
-                drawNotes(pager.page)
-                document.finishPage(page)
-                pagesWritten++
+                // A note carried off the last page still has to be printed: the book does not end
+                // with a marker pointing at nothing.
+                if (pager.hasCarried()) {
+                    pager.newPage()
+                    goTo(pager.page)
+                }
+                if (!stopped) {
+                    drawNotes(pager.page)
+                    document.finishPage(page)
+                    pagesWritten++
+                }
             }
         }
         return document
@@ -531,7 +559,12 @@ object EpubToPdf {
 
     // ---- reading one part of the book ----
 
-    internal fun blocks(html: String, base: String, zip: ZipFile): List<Block> {
+    internal fun blocks(
+        html: String,
+        base: String,
+        zip: ZipFile,
+        order: List<String> = emptyList(),
+    ): List<Block> {
         val out = ArrayList<Block>()
         // A note is taken out of the running text first, and its place is kept: the marker in the
         // text will point at it, and it will be printed under the page that carries the marker.
@@ -589,7 +622,20 @@ object EpubToPdf {
             val text = StringBuilder(cleaned.length)
             val marks = ArrayList<Int>()
             for (c in cleaned) {
-                if (c == MARK) marks += text.length else text.append(c)
+                if (c != MARK) {
+                    text.append(c)
+                    continue
+                }
+                // The note's number stands in the text, the way a book prints it, and the same
+                // number is printed under the page: a note is found from the marker that calls it.
+                marks += text.length
+                val id = referenced.getOrNull(marks.size - 1)
+                val number = when {
+                    id == null -> 0
+                    order.contains(id) -> order.indexOf(id) + 1
+                    else -> notes.keys.indexOf(id) + 1
+                }
+                if (number > 0) text.append(number)
             }
             if (text.isNotEmpty()) {
                 // Whole and bold, with no ordinary word in it: the book is saying "this is a

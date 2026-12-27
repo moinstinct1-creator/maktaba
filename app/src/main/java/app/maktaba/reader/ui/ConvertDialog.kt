@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.maktaba.reader.convert.DocxToEpub
+import app.maktaba.reader.convert.DocxToPdf
 import app.maktaba.reader.convert.EpubToDocx
 import app.maktaba.reader.convert.EpubToCbz
 import app.maktaba.reader.convert.EpubToFb2
@@ -69,7 +70,13 @@ import kotlinx.coroutines.withContext
  * control here is one the writer honours; nothing is shown that does nothing.
  */
 @Composable
-fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
+fun ConvertDialog(
+    library: Library,
+    book: Book,
+    onDismiss: () -> Unit,
+    // «تحويل إلى PDF» من قائمة الكتاب يفتح النافذة على الوجهة التي طلبها، لا على أول وجهة فيها.
+    startDirection: String? = null,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val fonts = remember { Fonts(context) }
@@ -84,7 +91,9 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
     // this file is simply not there.
     val directions = when (book.format.uppercase()) {
         "PDF" -> listOf("epub" to "إلى EPUB", "docx" to "إلى DOCX")
-        "DOCX" -> listOf("epub" to "إلى EPUB")
+        // A Word document becomes a PDF inside the library: the look is chosen here, and the page
+        // he is shown is the writer's own first page.
+        "DOCX" -> listOf("epub" to "إلى EPUB", "pdf" to "إلى PDF")
         else -> listOf(
             "pdf" to "إلى PDF",
             "docx" to "إلى DOCX",
@@ -93,9 +102,14 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
             "odt" to "إلى ODT",
         )
     }
-    var direction by remember(book.id) { mutableStateOf(directions.firstOrNull()?.first ?: "pdf") }
+    var direction by remember(book.id) {
+        mutableStateOf(startDirection ?: directions.firstOrNull()?.first ?: "pdf")
+    }
 
-    var look by remember { mutableStateOf(PdfLook()) }
+    // A Word document was converted at A4 before this window existed, so that is where it opens.
+    var look by remember {
+        mutableStateOf(PdfLook(page = if (book.format.uppercase() == "DOCX") "a4" else "a5"))
+    }
     var busy by remember { mutableStateOf(false) }
     // What the file will look like, built before anything is written. A PDF or a DOCX carries his
     // look, so the page he is shown is the writer's own first page; a DOCX turned into an EPUB
@@ -108,6 +122,9 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
     var previewText by remember { mutableStateOf<String?>(null) }
     var previewing by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
+    // A Word document converted to PDF lands in the library, not in the downloads: the sentence at
+    // the end has to say which of the two happened.
+    var addedTitle by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     // What the book gave the writer to break pages on, so a book with no titles at all can say so.
     var noTitles by remember(book.id) { mutableStateOf(false) }
@@ -149,6 +166,11 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                     val source = library.sourceFile(book) ?: return@runCatching null
                     DocxToEpub.toEpubBytes(source.readBytes(), book.title)
                         .getOrNull()?.let { firstChapter(it) }
+                } else if (book.format.uppercase() == "DOCX") {
+                    // The Word document is built by its own writer, and that writer is asked for
+                    // its first page: the same code that will print the book, stopped after one.
+                    val source = library.sourceFile(book) ?: return@runCatching null
+                    DocxToPdf.preview(context, source.readBytes(), book.title, look)
                 } else {
                     EpubToPdf.preview(context, library.bookFile(book), look)
                 }
@@ -212,7 +234,11 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                     } else {
                         EpubToDocx.KEEPS to EpubToDocx.LOSS
                     }
-                    else -> EpubToPdf.KEEPS to EpubToPdf.LOSS
+                    else -> if (book.format.uppercase() == "DOCX") {
+                        DocxToEpub.KEEPS to DocxToEpub.LOSS
+                    } else {
+                        EpubToPdf.KEEPS to EpubToPdf.LOSS
+                    }
                 }
                 val limit = when (direction) {
                     "fb2" -> EpubToFb2.LIMIT
@@ -220,7 +246,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                     "odt" -> EpubToOdt.LIMIT
                     "epub" -> if (book.format.uppercase() == "PDF") PdfToEpub.LIMIT else DocxToEpub.LIMIT
                     "docx" -> if (book.format.uppercase() == "PDF") PdfToDocx.LIMIT else EpubToDocx.LIMIT
-                    else -> EpubToPdf.LIMIT
+                    else -> if (book.format.uppercase() == "DOCX") DocxToEpub.LIMIT else EpubToPdf.LIMIT
                 }
                 Text(keeps, fontSize = 11.sp, color = Charcoal)
                 if (loses.isNotEmpty()) Text(loses, fontSize = 11.sp, color = Soft)
@@ -390,6 +416,7 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                 busy = true
                                 progress = 0f
                                 note = null
+                                addedTitle = null
                                 scope.launch {
                                     val result = withContext(Dispatchers.IO) {
                                         when (direction) {
@@ -436,7 +463,14 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                                     context, library.bookFile(book), book.title, look,
                                                 ) { progress = it }
                                             }
-                                            else -> EpubToPdf.convert(
+                                            else -> if (book.format.uppercase() == "DOCX") {
+                                                // The Word document becomes a book in the library,
+                                                // the same copy the menu used to make, now with the
+                                                // look he chose and the page he was shown.
+                                                val added = library.docxToPdf(book, look) { progress = it }
+                                                addedTitle = added.getOrNull()?.title
+                                                added.map { }
+                                            } else EpubToPdf.convert(
                                                 context, library.bookFile(book), book.title, look,
                                                 onProgress = { progress = it },
                                                 onCounts = { counts ->
@@ -448,7 +482,10 @@ fun ConvertDialog(library: Library, book: Book, onDismiss: () -> Unit) {
                                     busy = false
                                     note = result.fold(
                                         onSuccess = {
-                                            "حُوِّل الكتابُ، وملفُّه في التنزيلات. " + loses +
+                                            val added = addedTitle
+                                            if (added != null) {
+                                                "أُضيفت «" + added + "» إلى المكتبة، نسخةً في PDF."
+                                            } else "حُوِّل الكتابُ، وملفُّه في التنزيلات. " + loses +
                                                 if (noTitles) {
                                                     " ولا عنوان ولا فقرة غليظة في هذا الكتاب، " +
                                                         "فالصفحات لا تنكسر عند بداية باب."
