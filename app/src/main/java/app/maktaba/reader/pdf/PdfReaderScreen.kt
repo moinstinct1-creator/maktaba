@@ -162,6 +162,8 @@ import app.maktaba.reader.ui.paperPage
 import app.maktaba.reader.ui.rememberReadingBars
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -437,6 +439,21 @@ fun PdfReaderScreen(
     // as shares of the page. A finger on the words is a finger on the box, and the empty part of a
     // wide frame is the page.
     val wordsOn = remember { HashMap<Long, FloatArray>() }
+    /** Goes up when a page has laid out the words of a box, so the column knows to look again. */
+    var wordsStamp by remember { mutableStateOf(0) }
+
+    /**
+     * The words a page has laid out in a box, kept for the finger that lands on them. The count goes
+     * up only when they have really changed, so a pass of the layout that says the same thing does
+     * not send the column looking again.
+     */
+    fun keepWords(id: Long, l: Float, t: Float, r: Float, b: Float) {
+        val after = floatArrayOf(l, t, r, b)
+        val before = wordsOn[id]
+        if (before != null && before.contentEquals(after)) return
+        wordsOn[id] = after
+        wordsStamp++
+    }
     var editing by remember { mutableStateOf(false) }
     var pagesInk by remember(loaded.id) { mutableStateOf<Map<Int, List<InkLayer>>>(emptyMap()) }
     var layerId by remember { mutableStateOf(FIRST_LAYER) }
@@ -1419,17 +1436,23 @@ fun PdfReaderScreen(
     /**
      * A box opened in «تمرير» comes into sight. The column now ends above the keyboard, so a box in
      * the lower half of a page is no longer written in under it — but it can still be open and out
-     * of view, which is the same complaint. The column moves by the rule in [PdfPlacement.toShowBox],
-     * and the effect runs again when the room changes, because the keyboard arrives after the box
-     * does.
+     * of view, which is the same complaint. The column moves by the rule in [PdfPlacement.toShowBox].
+     *
+     * The sheet is not in the column's layout on the frame the box opens, and the words the page lays
+     * out in a new box arrive after it, so the effect waits for the sheet to be there instead of
+     * giving up on the first pass, and runs again when the room changes or a box's words are measured.
      */
-    LaunchedEffect(scrolling, openText, openTextPage, viewHeight, barHeight) {
+    LaunchedEffect(scrolling, openText, openTextPage, wordsStamp, viewHeight, barHeight) {
         if (!scrolling) return@LaunchedEffect
         val id = openText ?: return@LaunchedEffect
         val on = openTextPage ?: return@LaunchedEffect
         val box = layersOf(on).flatMap { it.texts }.firstOrNull { it.id == id } ?: return@LaunchedEffect
-        val sheet = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == on }
-            ?: return@LaunchedEffect
+        // The sheet arrives in the layout a frame or more after the box opens: wait for it.
+        val sheet = snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == on }
+        }.filterNotNull().first()
+        // The box may have been closed while the effect waited for the sheet: then nothing is moved.
+        if (openText != id) return@LaunchedEffect
         // LazyListItemInfo.size is the item's height in pixels, not a Size.
         val tall = sheet.size.toFloat()
         // A box with no height of its own is as tall as the words the page laid out in it.
@@ -2156,7 +2179,7 @@ fun PdfReaderScreen(
                             onMoveBox = { id, dx, dy -> moveTextOn(index, id, dx, dy) },
                             onGrabBox = { id -> keepUndo(); movingText = id },
                             onDropBox = { movingText = null },
-                            onWords = { id, l, t, r, b -> wordsOn[id] = floatArrayOf(l, t, r, b) },
+                            onWords = { id, l, t, r, b -> keepWords(id, l, t, r, b) },
                             onBounds = { area ->
                                 columnBounds[index] = area
                                 // In «تمرير» the sheet in the column is the page, and its width is
@@ -2291,7 +2314,7 @@ fun PdfReaderScreen(
                         onMoveText = { id, dx, dy -> moveText(id, dx, dy) },
                         onGrabText = { id -> keepUndo(); movingText = id },
                         onDropText = { movingText = null },
-                        onWords = { id, l, t, r, b -> wordsOn[id] = floatArrayOf(l, t, r, b) },
+                        onWords = { id, l, t, r, b -> keepWords(id, l, t, r, b) },
                     )
                 } else if (showRenderError) {
                     Text(
