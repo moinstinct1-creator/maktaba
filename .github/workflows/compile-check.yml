@@ -57,17 +57,19 @@ jobs:
       - name: Unit tests
         run: |
           set -uo pipefail
+          # The shell runs with -e, which would end the step on the first failing pipeline and leave
+          # the loop with nothing to retry: the run is a condition here, not a step of its own.
           for attempt in 1 2 3; do
             log="$RUNNER_TEMP/tests-$attempt.log"
-            ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee "$log"
-            status=${PIPESTATUS[0]}
-            if [ "$status" -eq 0 ]; then exit 0; fi
+            if ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee "$log"; then
+              exit 0
+            fi
             if [ "$attempt" -lt 3 ] && grep -q "MavenArtifactFetcher" "$log"; then
               echo "::warning::Robolectric could not fetch its android-all jar on attempt $attempt of 3; retrying in 20s"
               sleep 20
               continue
             fi
-            exit "$status"
+            exit 1
           done
           exit 1
 
