@@ -1912,14 +1912,16 @@ fun PdfReaderScreen(
 
     /** A movement of his finger, answered by the rule: the lock holds, the edges stop him. */
     fun drag(dx: Float, dy: Float) {
+        val wasY = pan.y
         pan = Offset(
             PdfPlacement.movedX(pan.x, dx, roomX(zoom), lockX, heldX),
             PdfPlacement.movedY(pan.y, dy, roomY(zoom)),
         )
         // His hand on the page in «صفحات» takes it out of the reveal's keeping: where he moved to is
-        // his, and the page is not moved again nor put back under him. A movement of the reveal is
-        // not a hand on the page: it writes pan itself, never through here.
-        if (dy != 0f) {
+        // his, and the page is not moved again nor put back under him. A finger that moves no further
+        // than the edge allows has not moved it: the place is compared with the one it left.
+        // A movement of the reveal is not a hand on the page: it writes pan itself, never through here.
+        if (pan.y != wasY) {
             userMoved = true
             panChosen = pan.y
         }
@@ -1943,6 +1945,7 @@ fun PdfReaderScreen(
             lockX = false
             heldX = 0f
         }
+        val wasY = pan.y
         zoom = target
         val room = roomX(target)
         if (lockX) heldX = heldX.coerceIn(-room, room)
@@ -1950,8 +1953,9 @@ fun PdfReaderScreen(
             PdfPlacement.movedX(pan.x + by.x, 0f, room, lockX, heldX),
             PdfPlacement.movedY(pan.y + by.y, 0f, roomY(target)),
         )
-        // A pinch that moves the page is his hand on it too.
-        if (by.y != 0f) {
+        // A pinch that moves the page is his hand on it too, judged by the place it left as well: a
+        // pinch held at the edge changes nothing, and the reveal keeps the page.
+        if (pan.y != wasY) {
             userMoved = true
             panChosen = pan.y
         }
