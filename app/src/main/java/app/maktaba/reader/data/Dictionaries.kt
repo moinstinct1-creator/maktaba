@@ -610,7 +610,6 @@ object Dictionaries {
                 previous = k
             }
         }
-        return null
         // The table of forms answers a word its own forms do not: a pack whose table is out of
         // order answers every search with a scan, and saying so is better than a slow silence.
         val forms = File(folder(context, id), "aliases.tsv")

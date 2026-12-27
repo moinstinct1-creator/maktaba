@@ -238,6 +238,41 @@ class Library(private val context: Context) {
         backupOf(book).takeIf { it.isFile && it.length() > 0L }?.lastModified()
 
     /**
+     * A book whose own file will not open is put back from the copy kept before its last save — and
+     * nothing is ever replaced on a guess:
+     *
+     * - a file that opens is never touched, whatever the copy says;
+     * - a file that is gone is written again, because there is nothing to lose;
+     * - a file that is there but is not a PDF is **moved aside** to `.broken`, not deleted, and only
+     *   then is the copy put in its place — so both are still on the phone afterwards;
+     * - a file that cannot be moved aside is left exactly where it is, and the copy is not used.
+     *
+     * Runs off the drawing thread: it may copy the whole book. Answers whether it put a copy back.
+     */
+    suspend fun repairFromBackup(book: Book): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            if (book.sourceUri != null || !book.format.equals("PDF", true)) return@runCatching false
+            val own = File(booksDir, book.fileName)
+            val copy = backupOf(book)
+            if (!copy.isFile || copy.length() == 0L) return@runCatching false
+            if (isPdf(own)) return@runCatching false
+            if (own.isFile && own.length() > 0L) {
+                val aside = File(booksDir, "${book.fileName}.broken")
+                aside.delete()
+                if (!own.renameTo(aside)) return@runCatching false
+            }
+            val fresh = File(booksDir, "${book.fileName}.restore")
+            copy.copyTo(fresh, overwrite = true)
+            FileOutputStream(fresh, true).use { it.fd.sync() }
+            if (!fresh.renameTo(own)) {
+                fresh.delete()
+                return@runCatching false
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
      * «رجّع النسخة»: the copy kept before the last save takes the book's file's place again. It is
      * the way back for a book that lives in his own folder, where the save writes into a stream
      * that cannot be swapped for a finished file.
@@ -288,14 +323,6 @@ class Library(private val context: Context) {
     fun bookFile(book: Book): File {
         openedBooks[book.id] = book
         val own = File(booksDir, book.fileName)
-        // A book whose own file is gone or was cut short is put back from the copy kept before its
-        // last save: a book that opens to nothing is worse than a copy written again.
-        if (book.sourceUri == null && book.format.equals("PDF", true) && !isPdf(own)) {
-            val copy = backupOf(book)
-            if (copy.isFile && copy.length() > 0L) {
-                runCatching { copy.copyTo(own, overwrite = true) }
-            }
-        }
         val uri = book.sourceUri ?: return own
         // A book from his folder that has to be turned into an EPUB before it can be read. The copy
         // is made when he opens it and dropped when he leaves, so a folder costs him the space once,

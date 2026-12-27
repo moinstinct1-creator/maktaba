@@ -776,6 +776,9 @@ fun PdfReaderScreen(
     }
 
     LaunchedEffect(loaded.id) {
+        // A book whose file will not open is put back from the copy kept before its last save —
+        // here, off the drawing thread, and only after the file itself says it is not a PDF.
+        withContext(Dispatchers.IO) { library.repairFromBackup(loaded) }
         runCatching {
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             descriptor = fd
