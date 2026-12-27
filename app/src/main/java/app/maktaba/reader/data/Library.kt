@@ -1,15 +1,3 @@
-/**
- * What a repair may do to a book's own file: nothing when it opens or there is no copy to put back,
- * a fresh write when there is no file at all, and a move aside first when there is one that does not
- * open — a file is never written over on a guess, and never deleted to make room.
- */
-internal fun repairFor(hasFile: Boolean, readable: Boolean, hasBackup: Boolean): Library.Repair = when {
-    !hasBackup -> Library.Repair.NONE
-    readable -> Library.Repair.NONE
-    hasFile -> Library.Repair.MOVE_ASIDE
-    else -> Library.Repair.WRITE
-}
-
 package app.maktaba.reader.data
 
 import android.content.Context
@@ -37,6 +25,18 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+/**
+ * What a repair may do to a book's own file: nothing when it opens or there is no copy to put back,
+ * a fresh write when there is no file at all, and a move aside first when there is one that does not
+ * open — a file is never written over on a guess, and never deleted to make room.
+ */
+internal fun repairFor(hasFile: Boolean, readable: Boolean, hasBackup: Boolean): Library.Repair = when {
+    !hasBackup -> Library.Repair.NONE
+    readable -> Library.Repair.NONE
+    hasFile -> Library.Repair.MOVE_ASIDE
+    else -> Library.Repair.WRITE
+}
 
 /** A refusal the library screen can show as-is: the message is the sentence for the reader. */
 class ImportError(message: String) : Exception(message)
