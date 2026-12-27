@@ -1346,6 +1346,12 @@ fun PdfReaderScreen(
         openText = id
         selectedText = id
         openTextPage = on
+        // A box placed by a tap opens a new one, in the same gesture that may have closed the last:
+        // the reveal starts over for it, with nothing kept from the box before it.
+        revealOwed = true
+        panBeforeReveal = null
+        userMoved = false
+        panChosen = null
         textPlace = false
         // The step just taken is the box and the words it will hold: the first letter does not
         // take a second one.
@@ -1571,18 +1577,15 @@ fun PdfReaderScreen(
     LaunchedEffect(scrolling, openText, imeHeight) {
         if (scrolling) return@LaunchedEffect
         if (openText == null || imeHeight == 0f) {
+            // The room the page has once the keyboard and the strip lend it nothing: the ordinary
+            // edges, not the wider ones the reveal was given. Worked out before either branch, so a
+            // page he moved is kept inside them even when no reveal ever moved it.
+            val room = PdfPlacement.roomY(false, zoom, fitted.y, viewHeight.toFloat())
             val before = panBeforeReveal
-            if (before != null) {
-                pan = pan.copy(
-                    y = if (userMoved) {
-                        // His place, kept inside the room the page has once the keyboard and the
-                        // strip no longer lend it any: the ordinary edges, not the wider ones.
-                        val room = PdfPlacement.roomY(false, zoom, fitted.y, viewHeight.toFloat())
-                        (panChosen ?: pan.y).coerceIn(-room, room)
-                    } else {
-                        before
-                    },
-                )
+            if (userMoved) {
+                pan = pan.copy(y = (panChosen ?: pan.y).coerceIn(-room, room))
+            } else if (before != null) {
+                pan = pan.copy(y = before.coerceIn(-room, room))
             }
             panBeforeReveal = null
             panChosen = null
@@ -1904,7 +1907,10 @@ fun PdfReaderScreen(
 
     // While a box is open in «صفحات» the page may be moved as far as the keyboard and the strip
     // cover it: the reveal puts it there, and a drag has to be able to move it without being snapped
-    // back. Closing the box takes the room away again.
+    // back. The two heights are exactly what covers the foot of the page then — the keyboard, which
+    // «صفحات» no longer takes off the surface, and the strip of tools standing over it — so the last
+    // line of the page can be brought into the band that is left. Closing the box takes the room away
+    // again, and the page is cut back to the ordinary edges.
     val revealRoom = if (scrolling || openText == null) 0f else imeHeight + barHeight
 
     fun roomY(at: Float): Float =
@@ -1932,12 +1938,22 @@ fun PdfReaderScreen(
         // Neither view shrinks past the width of the screen: once the page fits, the pinch stops.
         val floor = PdfPlacement.MIN_COLUMN
         val target = PdfPlacement.zoomedTo(zoom, factor, floor)
+        // The room the page will have at the size it is going to, worked out before either branch
+        // takes it there, and the ordinary one: the reveal's extra room is not his to keep.
+        val roomHere = PdfPlacement.roomY(scrolling, target, fittedNow.y, viewHeight.toFloat())
+        val wasY = pan.y
         if (!scrolling && target <= PdfPlacement.OWN_SIZE) {
             // Back at its own size there is nothing to hold, so the lock lets go by itself.
             zoom = 1f
             lockX = false
             heldX = 0f
             pan = Offset.Zero
+            // Coming back to its own size is a movement of his, and the page stays where it landed:
+            // the reveal must not bring back a place he held while the page was still closer.
+            if (pan.y != wasY) {
+                userMoved = true
+                panChosen = pan.y.coerceIn(-roomHere, roomHere)
+            }
             return
         }
         // A column narrower than the screen has nothing to move sideways, so the lock lets go.
@@ -1945,7 +1961,6 @@ fun PdfReaderScreen(
             lockX = false
             heldX = 0f
         }
-        val wasY = pan.y
         zoom = target
         val room = roomX(target)
         if (lockX) heldX = heldX.coerceIn(-room, room)
@@ -1957,7 +1972,7 @@ fun PdfReaderScreen(
         // pinch held at the edge changes nothing, and the reveal keeps the page.
         if (pan.y != wasY) {
             userMoved = true
-            panChosen = pan.y
+            panChosen = pan.y.coerceIn(-roomHere, roomHere)
         }
     }
 
