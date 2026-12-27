@@ -168,7 +168,6 @@ import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.draw.shadow
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** The most pixels one page may be drawn at: past this the picture costs more than the phone has. */
@@ -549,6 +548,8 @@ fun PdfReaderScreen(
     // and in editing it became a stroke, while the strip itself stood still.
     var barTop by remember { mutableStateOf(Float.MAX_VALUE) }
     var topBarBottom by remember { mutableStateOf(0f) }
+    /** The bottom strip's own height: the keyboard moves the strip up, it never changes its size. */
+    var barHeight by remember { mutableStateOf(0f) }
 
     val listState = rememberLazyListState()
     // One renderer, one page open at a time: PdfRenderer cannot be used from two places at once.
@@ -1118,19 +1119,15 @@ fun PdfReaderScreen(
     // therefore loses its title under the top one and its last lines under the bottom one; it is
     // fitted to what is left between them, so the page he sees is the page in the file, whole.
     val chromeTop = if (topBarBottom > 0f) topBarBottom else 0f
-    val chromeBottom = if (barTop < Float.MAX_VALUE && barTop > 0f) {
-        (viewHeight - barTop).coerceAtLeast(0f)
-    } else {
-        0f
-    }
+    // The bottom strip's own height, and not the place its top edge has been pushed to: the keyboard
+    // lifts that edge, and a page fitted to it was fitted again, and moved under his finger, every
+    // time the keyboard changed height while he wrote in a box. The keyboard's own room is taken off
+    // the surface below instead (imePadding), so the page counts it once and the strip counts only
+    // itself.
+    val chromeBottom = barHeight
     val fitted = remember(pageAspect, viewWidth, viewHeight, chromeTop, chromeBottom) {
-        if (pageAspect <= 0f || viewWidth == 0 || viewHeight == 0) {
-            Offset.Zero
-        } else {
-            val usable = (viewHeight - chromeTop - chromeBottom).coerceAtLeast(viewHeight * 0.45f)
-            val wide = min(viewWidth * 0.99f, usable * pageAspect)
-            Offset(wide, wide / pageAspect)
-        }
+        val size = PageFit.fitted(pageAspect, viewWidth, viewHeight, chromeTop, chromeBottom)
+        Offset(size[0], size[1])
     }
     // The page's width in dp, kept for the file he exports: in «صفحات» it is the fitted page, and in
     // «تمرير» the sheet in the column says it (see onBounds below).
@@ -1792,6 +1789,11 @@ fun PdfReaderScreen(
             // In full screen the page uses the whole screen, camera cutout and curved edges
             // included; otherwise it keeps the safe area.
             .then(if (prefs.fullscreen) Modifier else Modifier.safeDrawingPadding())
+            // The keyboard is a part of the screen the page cannot use. Taken off here, it reaches
+            // the page, the column of «تمرير» and the two strips alike: the page is fitted to the
+            // room that is left above the keyboard, and the column ends there and scrolls, so a box
+            // in the lower half of a page is not written in under the keyboard.
+            .imePadding()
             .onSizeChanged {
                 viewWidth = it.width
                 viewHeight = it.height
@@ -3155,7 +3157,10 @@ fun PdfReaderScreen(
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .imePadding()
-                        .onGloballyPositioned { barTop = it.positionInParent().y },
+                        .onGloballyPositioned {
+                            barTop = it.positionInParent().y
+                            barHeight = it.size.height.toFloat()
+                        },
                 ) {
                     if (tool == EditTool.Text) {
                         // His writing strip, with the keyboard under it: the tools of a box of words
