@@ -86,6 +86,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import app.maktaba.reader.data.Dictionaries
+import app.maktaba.reader.ui.RootLine
+import app.maktaba.reader.ui.shownRoot
 import app.maktaba.reader.data.OcrLog
 import app.maktaba.reader.data.OcrModels
 import app.maktaba.reader.data.OcrText
@@ -2920,23 +2922,60 @@ fun PdfReaderScreen(
                         title = { Text("معنى", fontWeight = FontWeight.Bold) },
                         text = {
                             Column(Modifier.heightIn(max = 420.dp)) {
-                                OutlinedTextField(
-                                    value = meaningTyped,
-                                    onValueChange = { meaningTyped = it },
-                                    singleLine = true,
-                                    label = { Text("الكلمة أو جذرها") },
-                                    modifier = Modifier.fillMaxWidth(),
+                                // «الجذر: عون» مع «تعديل»، أو سطر فاضي مع «اكتب الجذر»: البطاقة
+                                // تقول الجذر اللي وصلت بيه، ولو ما عرفتهوش يكتبه هو ويبحث بيه على
+                                // طول. البحث التلقائي زي ما هو، وده مسار يدوي جنبه.
+                                var rootEditing by remember { mutableStateOf(false) }
+                                var rootTyped by remember { mutableStateOf("") }
+                                var rootNote by remember { mutableStateOf<String?>(null) }
+                                RootLine(
+                                    root = shownRoot(meaning),
+                                    editing = rootEditing,
+                                    typed = rootTyped,
+                                    note = rootNote,
+                                    onEdit = {
+                                        rootTyped = shownRoot(meaning) ?: meaningTyped
+                                        rootNote = null
+                                        rootEditing = true
+                                    },
+                                    onTyped = { rootTyped = it },
+                                    onSearch = {
+                                        val word = Dictionaries.oneWord(rootTyped)
+                                        if (word.isEmpty()) {
+                                            rootNote = "اكتب جذرًا أولًا."
+                                        } else {
+                                            scope.launch {
+                                                val answer = withContext(Dispatchers.IO) {
+                                                    Dictionaries.byRoot(context, word)
+                                                }
+                                                when {
+                                                    answer == null -> {
+                                                        meaning = null
+                                                        meaningHits = emptyList()
+                                                        rootNote = "لم يُنزَّل قاموس بعد."
+                                                    }
+                                                    answer.first == null && answer.second.isEmpty() -> {
+                                                        meaning = null
+                                                        meaningHits = emptyList()
+                                                        // A root the packs do not know: said plainly,
+                                                        // and the field stays open to change it.
+                                                        rootNote = "لا مدخل للجذر «$word» في القواميس المثبَّتة."
+                                                    }
+                                                    else -> {
+                                                        meaning = answer.first
+                                                        meaningHits = answer.second
+                                                        rootNote = null
+                                                        rootEditing = false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onClose = {
+                                        rootEditing = false
+                                        rootNote = null
+                                    },
                                 )
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                ) {
-                                    TextButton(onClick = {
-                                        meaningAsk = meaningTyped.trim()
-                                    }) {
-                                        Text("بحث", fontWeight = FontWeight.Bold)
-                                    }
-                                }
                                 Column(Modifier.verticalScroll(rememberScrollState())) {
                                     val found = meaning
                                     if (found != null) {

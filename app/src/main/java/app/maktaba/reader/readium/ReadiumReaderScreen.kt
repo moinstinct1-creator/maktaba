@@ -75,7 +75,9 @@ import androidx.fragment.app.commit
 import app.maktaba.reader.R
 import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Dictionaries
+import app.maktaba.reader.ui.RootLine
 import app.maktaba.reader.ui.meaningCardOpen
+import app.maktaba.reader.ui.shownRoot
 import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.data.MarkIntensity
@@ -157,6 +159,11 @@ fun ReadiumReaderScreen(
     var meaningNote by remember { mutableStateOf<String?>(null) }
     /** The word he asked about, for the line that says what the entries below it are. */
     var meaningWord by remember { mutableStateOf("") }
+    // «الجذر»: what the card stands on, and the field he writes his own in when the app did not
+    // know it.
+    var rootEditing by remember { mutableStateOf(false) }
+    var rootTyped by remember { mutableStateOf("") }
+    var rootNote by remember { mutableStateOf<String?>(null) }
     // Closing the card is one act: the meaning, the entries under it and the sentence all go, or
     // the card stays standing with nothing in it.
     fun closeMeaning() {
@@ -635,6 +642,53 @@ fun ReadiumReaderScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                    // The root the card stands on, or the field for the one he writes himself.
+                    RootLine(
+                        root = shownRoot(meaning),
+                        editing = rootEditing,
+                        typed = rootTyped,
+                        note = rootNote,
+                        onEdit = {
+                            rootTyped = shownRoot(meaning) ?: meaningWord
+                            rootNote = null
+                            rootEditing = true
+                        },
+                        onTyped = { rootTyped = it },
+                        onSearch = {
+                            val word = Dictionaries.oneWord(rootTyped)
+                            if (word.isEmpty()) {
+                                rootNote = "اكتب جذرًا أولًا."
+                            } else {
+                                scope.launch {
+                                    val answer = withContext(Dispatchers.IO) {
+                                        Dictionaries.byRoot(context, word)
+                                    }
+                                    when {
+                                        answer == null -> {
+                                            rootNote = "لم يُنزَّل قاموس بعد."
+                                        }
+                                        answer.first == null && answer.second.isEmpty() -> {
+                                            meaning = null
+                                            meaningHits = emptyList()
+                                            meaningNote = null
+                                            rootNote = "لا مدخل للجذر «$word» في القواميس المثبَّتة."
+                                        }
+                                        else -> {
+                                            meaning = answer.first
+                                            meaningHits = answer.second
+                                            meaningNote = null
+                                            rootNote = null
+                                            rootEditing = false
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        onClose = {
+                            rootEditing = false
+                            rootNote = null
+                        },
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Text(
                             "رجوع",
