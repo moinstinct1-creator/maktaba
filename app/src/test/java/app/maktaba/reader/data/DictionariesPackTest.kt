@@ -147,6 +147,34 @@ class DictionariesPackTest {
     }
 
     @Test
+    fun aSearchRunningThroughASwapAnswersOnePackOrTheOther() {
+        val first = packZip("test-race", "كتب", "الأول")
+        val second = packZip("test-race", "كتب", "الثاني")
+        try {
+            Dictionaries.unpack(context, first)
+            val answers = java.util.Collections.synchronizedList(ArrayList<String>())
+            val searching = Thread {
+                repeat(200) {
+                    Dictionaries.lookup(context, "test-race", "كتب")?.text?.let { answers += it }
+                }
+            }
+            searching.start()
+            // Swapped again and again under the search: a search that read the old index and one
+            // that read the new files may never both see the same generation.
+            repeat(5) { Dictionaries.unpack(context, if (it % 2 == 0) second else first) }
+            searching.join(20_000)
+            assertTrue("البحث رجّع إجابات", answers.isNotEmpty())
+            for (text in answers) {
+                assertTrue("إجابة من حزمة واحدة: $text", text.contains("الأول") || text.contains("الثاني"))
+                assertFalse("ما فيهاش خلط: $text", text.contains("الأول") && text.contains("الثاني"))
+            }
+        } finally {
+            first.delete()
+            second.delete()
+        }
+    }
+
+    @Test
     fun aPackInstalledAgainUnderTheSameIdIsReadAfresh() {
         writePack("test-swap", listOf("كتب" to "الأول"))
         assertTrue(Dictionaries.lookup(context, "test-swap", "كتب")?.text?.contains("الأول") == true)

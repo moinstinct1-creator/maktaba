@@ -806,16 +806,21 @@ object Dictionaries {
                         File(staging, name).outputStream().use { output -> input.copyTo(output) }
                     }
                 }
+                // The pack is a different pack from here on, and the swap happens under the same
+                // lock the reader's cache is kept under: the number goes up before the files are
+                // touched and again when they are in place, so a search that read the old index and
+                // one that reads the new files can never both see the same number — and a search
+                // that does sees it and asks again on the pack as it is now.
                 val target = File(root, id)
-                target.deleteRecursively()
-                if (!staging.renameTo(target)) error("تعذّر تثبيت الحزمة.")
+                forget(id)
+                synchronized(cacheLock) {
+                    target.deleteRecursively()
+                    if (!staging.renameTo(target)) error("تعذّر تثبيت الحزمة.")
+                }
+                forget(id)
             } finally {
                 staging.deleteRecursively()
             }
-            // A pack installed again under the same id is a different pack: what was read of the
-            // old one goes with it, or its table of forms points at places in the new index and
-            // answers as if it had matched.
-            forget(id)
             id
         }
     }

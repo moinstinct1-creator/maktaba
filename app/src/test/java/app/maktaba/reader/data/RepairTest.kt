@@ -13,24 +13,23 @@ class RepairTest {
     fun aFileThatIsThereIsNeverTouched() {
         // Even when it cannot be opened: a copy may be older than what is on the phone, and a check
         // that cannot open the file cannot promise it is the worse one. «رجّع النسخة» is his to tap.
-        assertEquals(Library.Repair.NONE, repairFor(hasFile = true, readable = true, hasBackup = true))
-        assertEquals(Library.Repair.NONE, repairFor(hasFile = true, readable = false, hasBackup = true))
+        assertEquals(Library.Repair.NONE, repairFor(hasFile = true, hasBackup = true))
     }
 
     @Test
     fun noCopyMeansNoRepair() {
-        assertEquals(Library.Repair.NONE, repairFor(hasFile = true, readable = false, hasBackup = false))
-        assertEquals(Library.Repair.NONE, repairFor(hasFile = false, readable = false, hasBackup = false))
+        assertEquals(Library.Repair.NONE, repairFor(hasFile = true, hasBackup = false))
+        assertEquals(Library.Repair.NONE, repairFor(hasFile = false, hasBackup = false))
     }
 
     @Test
     fun aMissingFileIsWrittenAgain() {
-        assertEquals(Library.Repair.WRITE, repairFor(hasFile = false, readable = false, hasBackup = true))
+        assertEquals(Library.Repair.WRITE, repairFor(hasFile = false, hasBackup = true))
     }
 
     @Test
     fun onlyAMissingFileIsWrittenAgain() {
-        assertEquals(Library.Repair.WRITE, repairFor(hasFile = false, readable = false, hasBackup = true))
-        assertEquals(Library.Repair.NONE, repairFor(hasFile = true, readable = false, hasBackup = true))
+        assertEquals(Library.Repair.WRITE, repairFor(hasFile = false, hasBackup = true))
+        assertEquals(Library.Repair.NONE, repairFor(hasFile = true, hasBackup = true))
     }
 }

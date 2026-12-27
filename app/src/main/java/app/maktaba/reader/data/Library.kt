@@ -27,11 +27,11 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * What a repair may do to a book's own file: nothing when it opens or there is no copy to put back,
- * a fresh write when there is no file at all, and a move aside first when there is one that does not
- * open — a file is never written over on a guess, and never deleted to make room.
+ * What a repair may do to a book's own file: nothing when the file is there, and nothing when there
+ * is no copy to put back — a fresh write only when there is no file at all. A file that is there is
+ * never replaced on a guess, however it looks.
  */
-internal fun repairFor(hasFile: Boolean, readable: Boolean, hasBackup: Boolean): Library.Repair = when {
+internal fun repairFor(hasFile: Boolean, hasBackup: Boolean): Library.Repair = when {
     // A file that is there is never replaced on a guess: a copy may be older than what is on the
     // phone, and a check that cannot open the file cannot promise it is the worse one. That case is
     // left to «رجّع النسخة» in the book's menu, where he decides.
@@ -258,14 +258,11 @@ class Library(private val context: Context) {
     internal enum class Repair { NONE, WRITE }
 
     /**
-     * A book whose own file will not open is put back from the copy kept before its last save — and
-     * nothing is ever replaced on a guess:
-     *
-     * - a file that opens is never touched, whatever the copy says;
-     * - a file that is gone is written again, because there is nothing to lose;
-     * - a file that is there but is not a PDF is **moved aside** to `.broken`, not deleted, and only
-     *   then is the copy put in its place — so both are still on the phone afterwards;
-     * - a file that cannot be moved aside is left exactly where it is, and the copy is not used.
+     * A book whose own file is **gone** is put back from the copy kept before its last save, because
+     * there is nothing to lose. A file that is there is never touched, whatever it looks like and
+     * whatever the copy says: a copy may be older than what is on the phone, and a check that cannot
+     * open the file cannot promise it is the worse one. That case is «رجّع النسخة» in the book's
+     * menu, where he decides.
      *
      * Runs off the drawing thread: it may copy the whole book. Answers whether it put a copy back.
      */
@@ -276,7 +273,7 @@ class Library(private val context: Context) {
             val copy = backupOf(book)
             val hasBackup = copy.isFile && copy.length() > 0L
             val there = own.isFile && own.length() > 0L
-            val plan = repairFor(hasFile = there, readable = false, hasBackup = hasBackup)
+            val plan = repairFor(hasFile = there, hasBackup = hasBackup)
             if (plan == Repair.NONE) return@runCatching false
             val fresh = File(booksDir, "${book.fileName}.restore")
             copy.copyTo(fresh, overwrite = true)
