@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -195,9 +197,20 @@ fun ReaderTopBar(
                 color = content,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                // The title yields before the buttons do: on a narrow bar it gives up its room
+                // rather than squeezing the row of buttons into each other.
+                modifier = Modifier.weight(1f, fill = false).padding(horizontal = 6.dp),
             )
-            actions()
+            Spacer(Modifier.weight(1f, fill = false))
+            // The buttons keep one gap between them and never shrink: the same in either way he
+            // holds the phone, and the same when the bar is read right to left.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.wrapContentWidth(),
+            ) {
+                actions()
+            }
         }
     }
 }

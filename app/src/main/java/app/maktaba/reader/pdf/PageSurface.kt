@@ -9,6 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.Image
@@ -238,28 +244,125 @@ fun PageSurface(
     }
 }
 
-/** One handle of the frame he is writing in: pull it, and the box takes the size he gives it. */
+/**
+ * One owner of the touch on a box: a tap selects it, a second tap opens it for writing, and a drag
+ * moves it. Two detectors on one node used to race, and the race is what made the box feel wrong.
+ */
+private fun Modifier.boxTouch(
+    id: Long,
+    pageWidth: Float,
+    pageHeight: Float,
+    onSelect: ((Long) -> Unit)?,
+    onOpen: ((Long) -> Unit)?,
+    onGrab: (Long) -> Unit,
+    onMove: (Long, Float, Float) -> Unit,
+    onDrop: () -> Unit,
+): Modifier = this.pointerInput(id, pageWidth, pageHeight) {
+    var lastTap = 0L
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var total = Offset.Zero
+        var dragged = false
+        var lifted = false
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) {
+                lifted = true
+                break
+            }
+            val step = change.positionChange()
+            total += step
+            if (!dragged && total.getDistance() > viewConfiguration.touchSlop) {
+                dragged = true
+                onGrab(id)
+            }
+            if (dragged) {
+                change.consume()
+                onMove(id, step.x / pageWidth, step.y / pageHeight)
+            }
+        }
+        if (dragged) {
+            onDrop()
+        } else if (lifted) {
+            val now = System.currentTimeMillis()
+            if (now - lastTap < 320L && onOpen != null) {
+                onOpen(id)
+                lastTap = 0L
+            } else {
+                onSelect?.invoke(id)
+                lastTap = now
+            }
+        }
+    }
+}
+
+/**
+ * A corner of the frame. The touch area is a finger wide and the dot is small, so a corner can be
+ * taken hold of without covering the words. The new size is counted from the size the box had when
+ * the finger took it, so a fast pull never computes from a stale value and never snaps back.
+ */
 @Composable
-private fun BoxScope.Handle(
+private fun BoxScope.Corner(
     where: Alignment,
     sx: Float,
     sy: Float,
-    onPull: (Float, Float) -> Unit,
+    box: InkText,
+    pageWidth: Float,
+    pageHeight: Float,
+    startHigh: Float,
+    onBox: (Long, Float, Float, Float, Float) -> Unit,
+    onGrab: (Long) -> Unit = {},
 ) {
+    var from by remember(box.id) { mutableStateOf<FloatArray?>(null) }
+    var moved by remember(box.id) { mutableStateOf(Offset.Zero) }
     Box(
         Modifier
             .align(where)
-            .offset(x = 7.dp * sx, y = 7.dp * sy)
-            .size(if (sx == 0f || sy == 0f) 11.dp else 14.dp)
-            .background(Color.White, RoundedCornerShape(3.dp))
-            .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(3.dp))
-            .pointerInput(sx, sy) {
-                detectDragGestures { change, drag ->
-                    change.consume()
-                    onPull(drag.x, drag.y)
-                }
+            .offset(x = 11.dp * sx, y = 11.dp * sy)
+            .size(28.dp)
+            .pointerInput(box.id, pageWidth, pageHeight) {
+                detectDragGestures(
+                    onDragStart = {
+                        // One step in «تراجع» for the whole pull, taken when he takes hold.
+                        onGrab(box.id)
+                        from = floatArrayOf(box.x, box.y, box.wide.coerceIn(0.12f, 1f), startHigh)
+                        moved = Offset.Zero
+                    },
+                    onDragEnd = { from = null; moved = Offset.Zero },
+                    onDragCancel = { from = null; moved = Offset.Zero },
+                    onDrag = { change, drag ->
+                        change.consume()
+                        val from0 = from ?: floatArrayOf(
+                            box.x,
+                            box.y,
+                            box.wide.coerceIn(TextGeometry.MIN_WIDE, 1f),
+                            startHigh,
+                        )
+                        from = from0
+                        moved += drag
+                        // The size is counted from the box as it was when the finger took it, by the
+                        // arithmetic that is tested on its own in TextGeometry.
+                        val after = TextGeometry.pulledCorner(
+                            sx = sx,
+                            sy = sy,
+                            start = from0,
+                            dx = moved.x / pageWidth,
+                            dy = moved.y / pageHeight,
+                        )
+                        onBox(box.id, after[0], after[1], after[2], after[3])
+                    },
+                )
             },
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(13.dp)
+                .background(Color.White, RoundedCornerShape(3.dp))
+                .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(3.dp)),
+        )
+    }
 }
 
 /** The face the app writes in unless he chooses another: it carries Arabic and its marks. */
@@ -350,94 +453,80 @@ internal fun TextOnPage(
     // and as tall as the words make it.
     val wide = with(density) { (pageWidth * box.wide.coerceIn(0.12f, 1f)).toDp() }
     var autoHigh by remember(box.id) { mutableStateOf(0f) }
+    // The height the box has right now, whether he set it or the words make it: a corner starts
+    // from this, never from zero.
+    val startHigh = if (box.high > 0f) box.high else (autoHigh / pageHeight).coerceAtLeast(0.02f)
     val high = if (box.high > 0f) with(density) { (box.high * pageHeight).toDp() } else null
     val focus = remember { FocusRequester() }
     LaunchedEffect(open) {
         if (open) runCatching { focus.requestFocus() }
     }
     if (open || selected) {
-        // The frame he writes in, and the corners he pulls to set its size. Both only while the box
-        // is his: once he leaves it the frame goes and the words stay on the page as part of it.
-        // A box he has taken hold of keeps the frame and the corners without the keyboard, so he can
-        // move it and size it, and only a second tap on it opens it for writing.
-        Box(
-            Modifier
-                .offset(x = x, y = y)
-                .width(wide)
-                .let { base -> if (high != null) base.height(high) else base }
-                .onSizeChanged { autoHigh = it.height.toFloat() }
-                .background(Color.White.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
-                .border(1.5.dp, Color(0xFFC0633C), RoundedCornerShape(4.dp))
-                // A box he has taken hold of follows the finger, as it does in the notes app: the
-                // whole frame is the handle, and the handles on its edges are for its size.
-                .let { base ->
-                    if (open) base else base.pointerInput(box.id, pageWidth, pageHeight) {
-                        detectDragGestures(
-                            onDragStart = { onGrab(box.id) },
-                            onDragEnd = { onDrop() },
-                            onDragCancel = { onDrop() },
-                            onDrag = { change, drag ->
-                                change.consume()
-                                onMove(box.id, drag.x / pageWidth, drag.y / pageHeight)
-                            },
+        // The frame he writes in. One owner of the touch: a tap selects, a drag moves, a pull on a
+        // corner sizes it. A grip across the top moves the box even while the keyboard is up, so
+        // moving it never means leaving it first.
+        val shape = RoundedCornerShape(4.dp)
+        Box(Modifier.offset(x = x, y = y)) {
+            Box(
+                Modifier
+                    .width(wide)
+                    // His height is a floor, not a lid: the box grows with the words he types, so
+                    // they never spill out of a frame that stopped growing.
+                    .let { base -> if (high != null) base.heightIn(min = high) else base }
+                    .onSizeChanged { autoHigh = it.height.toFloat() }
+                    .background(Color.White.copy(alpha = 0.55f), shape)
+                    .border(1.5.dp, Color(0xFFC0633C), shape)
+                    // A closed box follows the finger from anywhere on it; while it is open the
+                    // words take the touch and the grip above them does the moving.
+                    .let { base ->
+                        if (open) base else base.boxTouch(box.id, pageWidth, pageHeight, onSelect, onOpen, onGrab, onMove, onDrop)
+                    },
+            ) {
+                if (open) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(20.dp)
+                            .background(Color(0x22C0633C), RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                            .boxTouch(box.id, pageWidth, pageHeight, null, null, onGrab, onMove, onDrop),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .width(26.dp)
+                                .height(3.dp)
+                                .background(Color(0xFFC0633C), RoundedCornerShape(2.dp)),
                         )
                     }
-                },
-        ) {
-            if (open) BasicTextField(
-                value = shown,
-                onValueChange = { typed ->
-                    // The marks of a list are drawn, never typed: they are taken back out here.
-                    onText(typed.lines().joinToString("\n") { line ->
-                        line.removePrefix("•  ").replace(Regex("^[٠-٩]+\\.\\s+"), "")
-                    })
-                },
-                textStyle = style,
-                cursorBrush = SolidColor(Color(box.colour)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .let { base -> if (high != null) base.height(high) else base }
-                    .defaultMinSize(minHeight = with(density) { (sizePx * 1.3f).toDp() })
-                    .focusRequester(focus)
-                    .padding(horizontal = 4.dp, vertical = 3.dp),
-            ) else Text(
-                shown,
-                style = style,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp),
-            )
-            // Eight handles, as his picture of the box has them: four corners that take both
-            // directions, and four on the middle of each edge that take one. A handle on the left
-            // or the top moves that edge, so the box grows the way the finger goes.
-            val pull: (Float, Float, Float, Float) -> Unit = { sx, sy, dx, dy ->
-                val stepX = dx / pageWidth
-                val stepY = dy / pageHeight
-                var nextX = box.x
-                var nextY = box.y
-                var nextWide = box.wide.coerceIn(0.12f, 1f)
-                var nextHigh = if (box.high > 0f) box.high
-                else (autoHigh / pageHeight).coerceAtLeast(0.02f)
-                if (sx < 0f) { nextX += stepX; nextWide -= stepX }
-                if (sx > 0f) nextWide += stepX
-                if (sy < 0f) { nextY += stepY; nextHigh -= stepY }
-                if (sy > 0f) nextHigh += stepY
-                if (nextWide < 0.12f) { nextX -= 0.12f - nextWide; nextWide = 0.12f }
-                if (nextHigh < 0.02f) { nextY -= 0.02f - nextHigh; nextHigh = 0.02f }
-                // The paper is the bound, on every side: a box never leaves the sheet, and pulling
-                // an edge past it stops the edge there instead of sliding the box off.
-                nextX = nextX.coerceIn(0f, 1f - 0.12f)
-                nextY = nextY.coerceIn(0f, 1f - 0.02f)
-                nextWide = nextWide.coerceIn(0.12f, 1f - nextX)
-                nextHigh = nextHigh.coerceIn(0.02f, 1f - nextY)
-                onBox(box.id, nextX, nextY, nextWide, nextHigh)
+                }
+                Box(Modifier.padding(horizontal = 4.dp, vertical = 3.dp)) {
+                    if (open) BasicTextField(
+                        value = shown,
+                        onValueChange = { typed ->
+                            // The marks of a list are drawn, never typed: they are taken back out
+                            // here, and the field is handed the same decorated string it shows, so
+                            // the cursor never jumps while he writes.
+                            onText(typed.lines().joinToString("\n") { line ->
+                                line.removePrefix("•  ").replace(Regex("^[٠-٩]+\\.\\s+"), "")
+                            })
+                        },
+                        textStyle = style,
+                        cursorBrush = SolidColor(Color(box.colour)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = with(density) { (sizePx * 1.3f).toDp() })
+                            .focusRequester(focus),
+                    ) else Text(shown, style = style, modifier = Modifier.fillMaxWidth())
+                }
             }
-            Handle(Alignment.TopStart, -1f, -1f) { dx, dy -> pull(-1f, -1f, dx, dy) }
-            Handle(Alignment.TopCenter, 0f, -1f) { dx, dy -> pull(0f, -1f, dx, dy) }
-            Handle(Alignment.TopEnd, 1f, -1f) { dx, dy -> pull(1f, -1f, dx, dy) }
-            Handle(Alignment.CenterStart, -1f, 0f) { dx, dy -> pull(-1f, 0f, dx, dy) }
-            Handle(Alignment.CenterEnd, 1f, 0f) { dx, dy -> pull(1f, 0f, dx, dy) }
-            Handle(Alignment.BottomStart, -1f, 1f) { dx, dy -> pull(-1f, 1f, dx, dy) }
-            Handle(Alignment.BottomCenter, 0f, 1f) { dx, dy -> pull(0f, 1f, dx, dy) }
-            Handle(Alignment.BottomEnd, 1f, 1f) { dx, dy -> pull(1f, 1f, dx, dy) }
+            // Four corners, each with a touch area wide enough for a finger: pull one and the box
+            // takes the size he gives it, counted from the size it had when he took hold of it, so a
+            // quick pull never snaps back.
+            Corner(Alignment.TopStart, -1f, -1f, box, pageWidth, pageHeight, startHigh, onBox, onGrab)
+            Corner(Alignment.TopEnd, 1f, -1f, box, pageWidth, pageHeight, startHigh, onBox, onGrab)
+            Corner(Alignment.BottomStart, -1f, 1f, box, pageWidth, pageHeight, startHigh, onBox, onGrab)
+            Corner(Alignment.BottomEnd, 1f, 1f, box, pageWidth, pageHeight, startHigh, onBox, onGrab)
         }
     } else if (box.text.isNotEmpty()) {
         // «نمط الصندوق»: the words can stand alone, sit inside a line, or lie on a wash. Nothing is
@@ -452,28 +541,12 @@ internal fun TextOnPage(
                     else -> base
                 }
             }
-            // A tap takes hold of the box and a real double tap opens it for writing, which is how
-            // a box he made before is written in again. Nothing of this is armed unless the writing
-            // tool is in his hand, so reading, selecting words and turning the page are untouched.
+            // One gesture path, not two: a tap takes hold of the box, a second tap opens it for
+            // writing, and a drag moves it. Nothing of this is armed unless the writing tool is in
+            // his hand, so reading and turning the page are untouched.
             .let { base ->
-                if (!active) base else base
-                    .pointerInput(box.id, pageWidth, pageHeight) {
-                        detectTapGestures(
-                            onTap = { onSelect(box.id) },
-                            onDoubleTap = { onOpen(box.id) },
-                        )
-                    }
-                    .pointerInput(box.id, pageWidth, pageHeight) {
-                        detectDragGestures(
-                            onDragStart = { onGrab(box.id) },
-                            onDragEnd = { onDrop() },
-                            onDragCancel = { onDrop() },
-                            onDrag = { change, drag ->
-                                change.consume()
-                                onMove(box.id, drag.x / pageWidth, drag.y / pageHeight)
-                            },
-                        )
-                    }
+                if (!active) base
+                else base.boxTouch(box.id, pageWidth, pageHeight, onSelect, onOpen, onGrab, onMove, onDrop)
             }
             .padding(horizontal = 3.dp, vertical = 2.dp)
         Text(shown, style = style, modifier = frame)

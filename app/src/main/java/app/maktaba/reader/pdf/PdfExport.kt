@@ -10,6 +10,10 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextDirectionHeuristics
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -34,7 +38,13 @@ object PdfExport {
      * Reads [source] page by page, lays his marks over each page as it is, and writes the result to
      * [out]. Returns the file and how many pages it has, or null when the file could not be read.
      */
-    fun write(source: File, pagesInk: Map<Int, List<InkLayer>>, out: File): Written? {
+    fun write(
+        source: File,
+        pagesInk: Map<Int, List<InkLayer>>,
+        out: File,
+        /** The faces a text box may be written in, in the order the app offers them. */
+        faces: List<Typeface>? = null,
+    ): Written? {
         val descriptor = runCatching {
             ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
         }.getOrNull() ?: return null
@@ -70,7 +80,7 @@ object PdfExport {
                                 drawStroke(canvas, stroke, sheet.width.toFloat(), sheet.height.toFloat())
                             }
                             layer.texts.forEach { box ->
-                                drawText(canvas, box, sheet.width.toFloat(), sheet.height.toFloat())
+                                drawText(canvas, box, sheet.width.toFloat(), sheet.height.toFloat(), faces)
                             }
                         }
                         document.finishPage(page)
@@ -170,61 +180,73 @@ object PdfExport {
         }
     }
 
-    private fun drawText(canvas: Canvas, box: InkText, pageWidth: Float, pageHeight: Float) {
+    /** The number a line of a numbered list carries, in the digits he reads. */
+    private fun arabicDigits(value: Int): String {
+        val digits = "٠١٢٣٤٥٦٧٨٩"
+        return value.toString().map { digits[it - '0'] }.joinToString("")
+    }
+
+    /**
+     * His words written into the file the way they stand on the page: the face he chose, the
+     * direction he set, the list he made, and the lines laid out right to left when the writing is
+     * Arabic. A plain drawText paints the string in its logical order, which turns an Arabic line
+     * round in the file while it reads correctly on the screen.
+     */
+    private fun drawText(
+        canvas: Canvas,
+        box: InkText,
+        pageWidth: Float,
+        pageHeight: Float,
+        faces: List<Typeface>?,
+    ) {
         if (box.text.isBlank()) return
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val sizePx = box.size * pageHeight
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
         paint.color = box.colour
-        paint.textSize = box.size * pageHeight
-        val bold = box.weight == 2
-        paint.typeface = Typeface.create(
-            Typeface.SERIF,
-            when {
-                bold && box.italic -> Typeface.BOLD_ITALIC
-                bold -> Typeface.BOLD
-                box.italic -> Typeface.ITALIC
-                else -> Typeface.NORMAL
-            },
-        )
-        val lines = box.text.split('\n')
-        val step = paint.textSize * 1.35f * box.spacing.coerceIn(0.7f, 2.4f)
+        paint.textSize = sizePx
+        paint.typeface = faces?.getOrNull(box.face) ?: Typeface.SERIF
+        paint.isFakeBoldText = box.weight == 2
+        paint.textSkewX = if (box.italic) -0.2f else 0f
+        paint.isUnderlineText = box.underline
+        // The marks of a list are drawn, never typed: the same rule the page keeps.
+        val shown = when (box.list) {
+            1 -> box.text.lines().joinToString("\n") { "•  " + it }
+            2 -> box.text.lines().mapIndexed { i, line -> arabicDigits(i + 1) + ".  " + line }
+                .joinToString("\n")
+            else -> box.text
+        }
         val x = box.x * pageWidth
-        // The box is the one shape he set with the corners on the page, so the file keeps it whole
-        // round the words rather than one strip per line.
-        val frameWide = box.wide.coerceIn(0.12f, 1f) * pageWidth
         val top = box.y * pageHeight
-        val wordsHigh = paint.textSize + (lines.size - 1) * step
-        val frameHigh = if (box.high > 0f) box.high * pageHeight else wordsHigh + paint.textSize * 0.5f
-        val pad = if (box.boxStyle != 0) paint.textSize * 0.15f else 0f
+        val frameWide = box.wide.coerceIn(0.12f, 1f) * pageWidth
+        val pad = if (box.boxStyle != 0) sizePx * 0.15f else 0f
+        val rtl = box.direction != 1
+        val builder = StaticLayout.Builder
+            .obtain(shown, 0, shown.length, paint, (frameWide - 2f * pad).toInt().coerceAtLeast(1))
+            .setAlignment(
+                when (box.align) {
+                    1 -> Layout.Alignment.ALIGN_CENTER
+                    2 -> Layout.Alignment.ALIGN_OPPOSITE
+                    else -> Layout.Alignment.ALIGN_NORMAL
+                },
+            )
+            .setIncludePad(false)
+            .setLineSpacing(0f, 1.35f * box.spacing.coerceIn(0.7f, 2.4f))
+            .setTextDirection(if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
+        val layout = builder.build()
+        val frameHigh = if (box.high > 0f) box.high * pageHeight else layout.height + sizePx * 0.5f
         if (box.boxStyle != 0) {
             // «نمط الصندوق»: a line round the words or a wash behind them, written into the file as
             // well, so the page keeps what he saw on the screen.
             val frame = Paint(paint)
             frame.style = if (box.boxStyle == 1) Paint.Style.STROKE else Paint.Style.FILL
-            frame.strokeWidth = (paint.textSize * 0.06f).coerceAtLeast(0.6f)
+            frame.strokeWidth = (sizePx * 0.06f).coerceAtLeast(0.6f)
             frame.alpha = if (box.boxStyle == 1) 180 else 26
             canvas.drawRect(x, top, x + frameWide, top + frameHigh, frame)
         }
-        lines.forEachIndexed { row, line ->
-            val baseline = top + paint.textSize + row * step
-            val lineWide = paint.measureText(line)
-            val start = when (box.align) {
-                1 -> x + (frameWide - lineWide) / 2f
-                2 -> x + frameWide - lineWide - pad
-                else -> x + pad
-            }
-            canvas.drawText(line, start, baseline, paint)
-            if (box.underline) {
-                val line_ = Paint(paint)
-                line_.strokeWidth = (paint.textSize * 0.06f).coerceAtLeast(0.6f)
-                canvas.drawLine(
-                    start,
-                    baseline + paint.textSize * 0.12f,
-                    start + paint.measureText(line),
-                    baseline + paint.textSize * 0.12f,
-                    line_,
-                )
-            }
-        }
+        canvas.save()
+        canvas.translate(x + pad, top)
+        layout.draw(canvas)
+        canvas.restore()
     }
 
     private const val CALLIGRAPHY = 0.7853982f

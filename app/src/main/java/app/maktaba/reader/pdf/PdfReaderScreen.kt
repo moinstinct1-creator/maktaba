@@ -48,10 +48,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Edit
+import app.maktaba.reader.R
 import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Bookmarks
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Lock
@@ -66,7 +66,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import android.graphics.Typeface
+import androidx.core.content.res.ResourcesCompat
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -408,6 +416,18 @@ fun PdfReaderScreen(
     // Writing on the page. His marks are their own record, kept by page and by layer; the file he
     // opened is never written to.
     val context = LocalContext.current
+    // The face the app writes in, loaded for the export: a box keeps the face it was written in,
+    // in the file as on the page.
+    val inkFaces = remember(context) {
+        listOf(
+            runCatching { ResourcesCompat.getFont(context, R.font.amiri_regular) }
+                .getOrNull() ?: Typeface.SERIF,
+            Typeface.SERIF,
+            Typeface.SANS_SERIF,
+            Typeface.MONOSPACE,
+            Typeface.create("cursive", Typeface.NORMAL),
+        )
+    }
     val inkStore = remember { InkStore(context.applicationContext) }
     var editing by remember { mutableStateOf(false) }
     var pagesInk by remember(loaded.id) { mutableStateOf<Map<Int, List<InkLayer>>>(emptyMap()) }
@@ -454,6 +474,10 @@ fun PdfReaderScreen(
     // A note made by hand on a page whose text cannot be selected: he arms it, drags a rectangle
     // over the picture, and types what he wants to say. Nothing happens until he arms it.
     var noteArmed by remember { mutableStateOf(false) }
+    /** «مربع نص»: the top-bar button arms one placement, and it disarms the moment the box is made. */
+    var textPlace by remember { mutableStateOf(false) }
+    /** The page the open box stands on: what he types follows the box, not whatever page the reader has. */
+    var openTextPage by remember { mutableStateOf<Int?>(null) }
     // Which sheet the box he is drawing belongs to, and where every sheet of the column stands on
     // the screen: in «تمرير» the note must land on the page under his finger, not on the page the
     // reader happens to be standing at.
@@ -626,7 +650,8 @@ fun PdfReaderScreen(
         scope.launch {
             val written = withContext(Dispatchers.IO) {
                 val draft = File(context.cacheDir, "maktaba-${System.currentTimeMillis()}.pdf")
-                PdfExport.write(file, pagesInk, draft)
+                // The faces a box may carry, so the exported file keeps the one he wrote in.
+                PdfExport.write(file, pagesInk, draft, inkFaces)
             }
             if (written == null) {
                 saveNote = "تعذّر تجهيز الملف."
@@ -692,7 +717,14 @@ fun PdfReaderScreen(
     }
 
     LaunchedEffect(loaded.id) {
-        pagesInk = inkStore.load(loaded.id)
+        // Boxes older versions stored with no words are dropped as the file is read, so a book
+        // marked before this fix is cleaned too, not only the ones made now.
+        val stored = inkStore.load(loaded.id)
+        pagesInk = if (stored.values.any { TextGeometry.hasEmpty(it) }) {
+            stored.mapValues { (_, layers) -> TextGeometry.withoutEmpty(layers) }
+        } else {
+            stored
+        }
     }
     LaunchedEffect(pagesInk) {
         inkStore.save(loaded.id, pagesInk)
@@ -1188,10 +1220,14 @@ fun PdfReaderScreen(
     fun placeText(spot: InkPoint) {
         keepUndo()
         val id = System.currentTimeMillis()
+        // The box opens where he tapped and stays on the sheet: the clamp takes its width into
+        // account, so a box placed at the right edge no longer runs off the page.
+        val at = TextGeometry.placement(spot.x, spot.y)
+        val wide = at[2]
         val fresh = InkText(
             id = id,
-            x = spot.x.coerceIn(0f, 0.8f),
-            y = spot.y.coerceIn(0f, 0.9f),
+            x = at[0],
+            y = at[1],
             text = "",
             size = textHeight(),
             colour = inkColour,
@@ -1205,10 +1241,14 @@ fun PdfReaderScreen(
             face = textSet.face,
             spacing = textSet.spacing,
             boxStyle = textSet.boxStyle,
-            wide = 0.86f,
+            wide = wide,
             high = 0f,
         )
-        val target = layersOf(page).firstOrNull { it.id == layerId }?.id
+        // A box of words is a mark like any other: it goes into the layer he chose only while that
+        // layer is showing, and otherwise into the first one that is. A box written into a hidden
+        // layer is a box he never sees again, which is the same fault the highlight had.
+        val target = layersOf(page).firstOrNull { it.id == layerId && it.visible }?.id
+            ?: layersOf(page).firstOrNull { it.visible }?.id
             ?: layersOf(page).firstOrNull()?.id
             ?: FIRST_LAYER
         withLayers(
@@ -1219,12 +1259,45 @@ fun PdfReaderScreen(
         )
         openText = id
         selectedText = id
+        openTextPage = page
+        textPlace = false
+    }
+
+    /** A box he leaves without writing a word in is taken away: an empty box is nothing on the page. */
+    fun dropEmptyText() {
+        val id = openText ?: return
+        val empty = TextGeometry.isEmpty(
+            layersOf(openTextPage ?: page).flatMap { it.texts }.firstOrNull { it.id == id }
+                ?: return,
+        )
+        if (empty) {
+            val on = openTextPage ?: page
+            withLayers(on, layersOf(on).map { layer ->
+                layer.copy(texts = layer.texts.filterNot { it.id == id })
+            })
+        }
+        openText = null
+        openTextPage = null
+        if (selectedText == id) selectedText = null
+    }
+
+    /** «حذف»: the box in his hand goes, words and all, in one step that «تراجع» puts back. */
+    fun deleteOpenText() {
+        val id = openText ?: selectedText ?: return
+        val on = openTextPage ?: page
+        keepUndo()
+        withLayers(on, layersOf(on).map { layer ->
+            layer.copy(texts = layer.texts.filterNot { it.id == id })
+        })
+        openText = null
+        openTextPage = null
+        if (selectedText == id) selectedText = null
     }
 
     /** The box under a finger on the page: the last one laid, because that is the one drawn on top. */
     fun textBoxAt(spot: InkPoint): InkText? =
         layersOf(page).filter { it.visible }.flatMap { it.texts }
-            .lastOrNull { it.holds(spot.x, spot.y) }
+            .lastOrNull { it.text.isNotBlank() && it.holds(spot.x, spot.y, slack = 0.02f) }
 
     /** His words in a box, ready to be typed in again: the box keeps the way it was set. */
     fun openBox(box: InkText) {
@@ -1249,6 +1322,7 @@ fun PdfReaderScreen(
     fun openTextFor(id: Long) {
         val box = layersOf(page).flatMap { it.texts }.firstOrNull { it.id == id } ?: return
         openBox(box)
+        openTextPage = page
     }
 
     /**
@@ -1280,8 +1354,9 @@ fun PdfReaderScreen(
 
     fun openTextOn(index: Int, id: Long) {
         val box = layersOf(index).flatMap { it.texts }.firstOrNull { it.id == id } ?: return
-        page = index
         openBox(box)
+        // The reader stays where he is: the box remembers the page it stands on instead.
+        openTextPage = index
     }
 
     /** A box he has hold of follows his finger. */
@@ -1305,9 +1380,12 @@ fun PdfReaderScreen(
 
     /** The words he types, and the way he set them, put back into the record of the page. */
     fun changeText(id: Long, change: (InkText) -> InkText) {
+        // The box carries its own page: typing in a box in «تمرير» writes to that page without
+        // moving the reader to it.
+        val on = openTextPage ?: page
         withLayers(
-            page,
-            layersOf(page).map { layer ->
+            on,
+            layersOf(on).map { layer ->
                 if (layer.texts.any { it.id == id }) {
                     layer.copy(texts = layer.texts.map { if (it.id == id) change(it) else it })
                 } else {
@@ -1319,6 +1397,7 @@ fun PdfReaderScreen(
 
     /** What the writing strip changes, put on the box he is in and kept for the next box. */
     fun applyTextSet(updated: TextSet) {
+        if (updated != textSet && openText != null) keepUndo()
         textSet = updated
         openText?.let { id ->
             changeText(id) {
@@ -1407,7 +1486,10 @@ fun PdfReaderScreen(
         if (tool == EditTool.Select) {
             restyleSelection(colour = picked)
         } else {
-            openText?.let { id -> changeText(id) { it.copy(colour = picked) } }
+            openText?.let { id ->
+                keepUndo()
+                changeText(id) { it.copy(colour = picked) }
+            }
         }
     }
 
@@ -1819,12 +1901,19 @@ fun PdfReaderScreen(
                             }
                             taken = true
                         } else if (tool == EditTool.Text) {
+                            // One placement per arm of the button: a tap on the page makes a box
+                            // only when he asked for one, and a tap anywhere else lets the box go
+                            // instead of making another.
                             if (!pinching && travelled.getDistance() < viewConfiguration.touchSlop) {
                                 val spot = onPage(down.position)
-                                if (spot != null && textBoxAt(spot) == null) {
+                                if (textPlace && spot != null && textBoxAt(spot) == null) {
                                     selectedText = null
                                     openText = null
                                     placeText(spot)
+                                } else {
+                                    textPlace = false
+                                    dropEmptyText()
+                                    selectedText = null
                                 }
                             }
                         } else {
@@ -1953,8 +2042,12 @@ fun PdfReaderScreen(
                                     )
                                 }
                             },
-                            onSelectBox = { id -> selectedText = id; openText = null },
-                            onOpenBox = { id -> openTextOn(index, id) },
+                            onSelectBox = { id ->
+                                if (openText != id) dropEmptyText()
+                                selectedText = id
+                                openText = null
+                            },
+                            onOpenBox = { id -> dropEmptyText(); openTextOn(index, id) },
                             onMoveBox = { id, dx, dy -> moveTextOn(index, id, dx, dy) },
                             onGrabBox = { id -> keepUndo(); movingText = id },
                             onDropBox = { movingText = null },
@@ -2074,8 +2167,12 @@ fun PdfReaderScreen(
                             }
                         },
                         textActive = editing && tool == EditTool.Text,
-                        onSelectText = { id -> selectedText = id; openText = null },
-                        onOpenText = { id -> openTextFor(id) },
+                        onSelectText = { id ->
+                            if (openText != id) dropEmptyText()
+                            selectedText = id
+                            openText = null
+                        },
+                        onOpenText = { id -> dropEmptyText(); openTextFor(id) },
                         onMoveText = { id, dx, dy -> moveText(id, dx, dy) },
                         onGrabText = { id -> keepUndo(); movingText = id },
                         onDropText = { movingText = null },
@@ -2715,6 +2812,17 @@ fun PdfReaderScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         TextButton(onClick = {
+                            // «ملاحظة على الصفحة» lived on the top bar until the «+» became the
+                            // text box; it keeps its door here, beside the bookmark.
+                            marksOpen = false
+                            noteArmed = true
+                            noteSpot = null
+                            marquee = null
+                            bars.reveal()
+                        }) {
+                            Text("ملاحظة على الصفحة", color = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton(onClick = {
                             val mark = Bookmark(
                                 href = "pdf:$page",
                                 progression = if (pages > 1) page.toDouble() / (pages - 1) else 0.0,
@@ -2899,62 +3007,60 @@ fun PdfReaderScreen(
                         Spacer(Modifier.size(4.dp))
                     }
                     if (prefs.pdfEditing) {
-                        IconButton(onClick = {
-                            // Editing no longer throws him out of «تمرير»: the mode he reads in is
-                            // the mode he marks in, and a box there is written in where it stands.
-                            editing = !editing
+                        TopBarButton(
+                            icon = if (editing) Icons.Filled.Check else Icons.Filled.Create,
+                            name = if (editing) "إنهاء الكتابة" else "الكتابة على الصفحة",
+                            tint = if (editing) Accent else Charcoal,
+                            onClick = {
+                                // Editing no longer throws him out of «تمرير»: the mode he reads in
+                                // is the mode he marks in, and a box there is written in where it
+                                // stands.
+                                editing = !editing
+                                textPlace = false
+                                bars.reveal()
+                            },
+                        )
+                    }
+                    if (textPlace) {
+                        Text("انقر على الصفحة لتكتب", fontSize = 11.sp, color = Accent)
+                    }
+                    // The «+» he circled is the text box: tap it, then tap the page, and a box
+                    // opens there to write in. One placement per tap of the button.
+                    TopBarButton(
+                        icon = Icons.Filled.TextFields,
+                        name = "مربع نص على الصفحة",
+                        tint = if (textPlace) Accent else Charcoal,
+                        onClick = {
+                            if (textPlace) {
+                                textPlace = false
+                            } else {
+                                if (!editing) editing = true
+                                tool = EditTool.Text
+                                textPlace = true
+                            }
                             bars.reveal()
-                        }) {
-                            Icon(
-                                if (editing) Icons.Filled.Check else Icons.Filled.Create,
-                                contentDescription = if (editing) "إنهاء الكتابة" else "الكتابة على الصفحة",
-                                tint = if (editing) Accent else Charcoal,
-                            )
-                        }
-                    }
-                    if (noteArmed) {
-                        Text("اسحب على الصفحة", fontSize = 11.sp, color = Accent)
-                    }
-                    IconButton(onClick = {
-                        noteArmed = !noteArmed
-                        marquee = null
-                        noteSpot = null
-                        bars.reveal()
-                    }) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = if (noteArmed) "إلغاء الملاحظة" else "ملاحظة على الصفحة",
-                            tint = if (noteArmed) Accent else Charcoal,
-                        )
-                    }
-                    IconButton(onClick = { searchOpen = true; bars.reveal() }) {
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = "بحث في الكتاب",
-                            tint = Charcoal,
-                        )
-                    }
-                    IconButton(onClick = { marksOpen = true; bars.reveal() }) {
-                        Icon(
-                            Icons.Filled.BookmarkBorder,
-                            contentDescription = "الإشارات المرجعية",
-                            tint = Charcoal,
-                        )
-                    }
-                    IconButton(onClick = { saveNote = null; saveOpen = true }) {
-                        Icon(
-                            Icons.Outlined.Save,
-                            contentDescription = "حفظ",
-                            tint = Charcoal,
-                        )
-                    }
-                    IconButton(onClick = { settingsOpen = true }) {
-                        Icon(
-                            Icons.Outlined.Settings,
-                            contentDescription = "إعدادات الصفحة",
-                            tint = Charcoal,
-                        )
-                    }
+                        },
+                    )
+                    TopBarButton(
+                        icon = Icons.Filled.Search,
+                        name = "بحث في الكتاب",
+                        onClick = { searchOpen = true; bars.reveal() },
+                    )
+                    TopBarButton(
+                        icon = Icons.Filled.BookmarkBorder,
+                        name = "الإشارات المرجعية",
+                        onClick = { marksOpen = true; bars.reveal() },
+                    )
+                    TopBarButton(
+                        icon = Icons.Outlined.Save,
+                        name = "حفظ",
+                        onClick = { saveNote = null; saveOpen = true },
+                    )
+                    TopBarButton(
+                        icon = Icons.Outlined.Settings,
+                        name = "إعدادات الصفحة",
+                        onClick = { settingsOpen = true },
+                    )
                 },
             )
 
@@ -3005,9 +3111,11 @@ fun PdfReaderScreen(
                                     pagesInk = next
                                 }
                             },
+                            onDelete = { deleteOpenText() },
                             onToPen = {
                                 // The pen in the circle at the end of the strip: the same page, and
                                 // the hand draws on it instead of writing.
+                                dropEmptyText()
                                 openText = null
                                 panelOpen = true
                                 tool = EditTool.Pen
@@ -3021,9 +3129,13 @@ fun PdfReaderScreen(
                             if (it != EditTool.Text) {
                                 // Leaving the writing tool puts the box away: its frame goes, and
                                 // the keyboard with it.
+                                dropEmptyText()
                                 openText = null
                                 selectedText = null
                                 movingText = null
+                            } else {
+                                // Picking the writing tool arms one box, as the top-bar button does.
+                                textPlace = true
                             }
                         },
                         nib = nib,
@@ -3059,7 +3171,15 @@ fun PdfReaderScreen(
                         onEraseAll = {
                             // Every mark on this page, in one step that «تراجع» puts back.
                             keepUndo()
-                            withLayers(page, layersOf(page).map { it.copy(strokes = emptyList()) })
+                            // Every mark on this page, words included: «مسح كل العلامات» used to
+                            // leave the text boxes behind.
+                            withLayers(
+                                page,
+                                layersOf(page).map { it.copy(strokes = emptyList(), texts = emptyList()) },
+                            )
+                            openText = null
+                            openTextPage = null
+                            selectedText = null
                             selection = emptySet()
                             selectionBox = null
                         },
@@ -3098,9 +3218,11 @@ fun PdfReaderScreen(
                         onLayers = { layersOpen = true },
                         onDone = {
                             editing = false
+                            dropEmptyText()
                             openText = null
                             selectedText = null
                             movingText = null
+                            textPlace = false
                         },
                         panelOpen = panelOpen,
                         onPanel = { panelOpen = it },
@@ -3657,5 +3779,52 @@ private fun SaveChoice(title: String, subtitle: String, onPick: () -> Unit) {
         Text(title, fontSize = 15.sp, color = Charcoal)
         Spacer(Modifier.height(3.dp))
         Text(subtitle, fontSize = 11.sp, color = Soft)
+    }
+}
+
+/**
+ * One button of the reader's top bar: the same size for every one of them, so the row reads as
+ * separate buttons with an even gap rather than a strip of shapes pressed together, and the name
+ * shows on a long press instead of taking room in the bar.
+ */
+@Composable
+private fun TopBarButton(
+    icon: ImageVector,
+    name: String,
+    onClick: () -> Unit,
+    tint: Color = Charcoal,
+) {
+    var named by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { named = true },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = name, tint = tint, modifier = Modifier.size(22.dp))
+        if (named) {
+            Popup(
+                alignment = Alignment.BottomCenter,
+                offset = IntOffset(0, 26),
+                onDismissRequest = { named = false },
+            ) {
+                Text(
+                    name,
+                    fontSize = 11.sp,
+                    color = Cream,
+                    modifier = Modifier
+                        .background(Charcoal, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            LaunchedEffect(named) {
+                delay(1400)
+                named = false
+            }
+        }
     }
 }

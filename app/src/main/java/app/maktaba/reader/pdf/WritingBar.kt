@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Close
@@ -84,6 +85,8 @@ fun WritingBar(
     onUndo: () -> Unit,
     canRedo: Boolean,
     onRedo: () -> Unit,
+    /** «حذف»: the box in his hand goes, words and all. */
+    onDelete: () -> Unit,
     onToPen: () -> Unit,
 ) {
     var card by remember { mutableStateOf(WriteCard.None) }
@@ -246,6 +249,8 @@ fun WritingBar(
             WriteMark(Icons.Filled.FormatColorText, "لون النص", card == WriteCard.Colour) {
                 open(WriteCard.Colour)
             }
+            Spacer(Modifier.width(3.dp))
+            WriteMark(Icons.Filled.DeleteOutline, "حذف المربع", false, true, onDelete)
             Spacer(Modifier.width(3.dp))
             // The pen, in a circle, as his picture ends the strip: it takes him back to drawing.
             Box(
