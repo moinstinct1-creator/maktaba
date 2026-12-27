@@ -178,10 +178,7 @@ object EpubToPdf {
                 else -> Layout.Alignment.ALIGN_NORMAL
             }
             val justify = look.align == "justify"
-            val (pageW, pageH) = when (look.page) {
-                "a4" -> 595 to 842
-                else -> 420 to 595
-            }
+            val (pageW, pageH) = pageSize(look.page)
             // The margins are the reader's to choose, and a margin that leaves no room is refused
             // rather than quietly squeezed: a page of nothing is worse than a word of explanation.
             val contentW = pageW - 2 * look.marginPt
@@ -289,7 +286,9 @@ object EpubToPdf {
                                 val notes = ArrayList<Pair<String, Float>>()
                                 for (id in block.notes) {
                                     val text = notesById[id] ?: continue
-                                    val note = noteLayout(text)
+                                    // The note carries the number of its own marker, so a note
+                                    // printed away from its page can still be found.
+                                    val note = noteLayout("${notesById.keys.indexOf(id) + 1}. " + text)
                                     noteLayouts[id] = note
                                     notes += id to note.height.toFloat()
                                 }

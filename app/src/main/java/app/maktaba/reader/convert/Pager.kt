@@ -1,5 +1,11 @@
 package app.maktaba.reader.convert
 
+/** The page he chose, in points: A4 for a document meant for print, A5 for a book. */
+internal fun pageSize(page: String): Pair<Int, Int> = when (page) {
+    "a4" -> 595 to 842
+    else -> 420 to 595
+}
+
 /**
  * Where every line of the book goes, worked out before anything is drawn. Pagination is
  * arithmetic: a line is placed whole on one page or moved whole to the next, and the room the

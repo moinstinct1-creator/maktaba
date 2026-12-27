@@ -17,8 +17,17 @@ object Chapter {
     /** A chapter line is short: a long line is a sentence, whatever it begins with. */
     const val MOST = 60
 
-    /** The punctuation that turns a chapter line back into a sentence. */
-    private val ENDS = listOf(':', '،', ',', '؛', ';')
+    /** The punctuation that turns a chapter line, or a title, back into a sentence. */
+    private val ENDS = listOf(':', '،', ',', '؛', ';', '.', '؟', '?', '!', '…', '۔')
+
+    /** The diacritics a reader's eye skips: «الفَصْل» is «الفصل», and it still opens a chapter. */
+    private val TASHKEEL = Regex("[\\u064B-\\u0652\\u0670]")
+
+    /** The line as it reads: no diacritics, no surrounding space. */
+    fun plain(text: String): String = TASHKEEL.replace(text.trim(), "").trim()
+
+    /** Whether this line ends the way a sentence ends rather than the way a title stands. */
+    fun endsSentence(line: String): Boolean = line.isNotEmpty() && line.last() in ENDS
 
     /**
      * Whether this paragraph opens a chapter. [heading] is the level the document declared, 0 when
@@ -26,9 +35,9 @@ object Chapter {
      */
     fun starts(heading: Int, text: String): Boolean {
         if (heading in 1..6) return true
-        val line = text.trim()
+        val line = plain(text)
         if (line.isEmpty() || line.length > MOST) return false
-        if (line.last() in ENDS) return false
+        if (endsSentence(line)) return false
         // The word has to be a word of its own: «الباب» opens a chapter, «البابا» does not, and
         // «البحث» never did.
         for (opener in OPENERS) {

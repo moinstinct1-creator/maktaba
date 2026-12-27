@@ -153,6 +153,9 @@ object DocxToPdf {
         var marker: String? = null
         // The notes whose markers stand in the paragraph being read: they print at its foot.
         var pending = ArrayList<String>()
+        // Whether the block just read was a picture: the line under a picture is its caption, and
+        // a caption set in bold is still a caption, not a title.
+        var afterPicture = false
         var list: String? = null
         var counted = 0
         var table: ArrayList<ArrayList<ArrayList<Run>>>? = null
@@ -169,15 +172,35 @@ object DocxToPdf {
                 cell = target
                 return
             }
-            val text = target.toList()
+            val text = target.toMutableList()
             target.clear()
-            val words = text.joinToString("") { it.text }.trim()
-            // A short paragraph set whole in bold is the book saying «this is a title»: no style
-            // carries it, and a bold word inside a sentence is not a title at all.
-            val strong = words.isNotEmpty() && words.length <= 80 && text.all { it.bold }
+            // A break at the end of a paragraph leaves an empty line nobody asked for.
+            while (text.isNotEmpty()) {
+                val last = text.last()
+                if (last.text.isEmpty()) {
+                    text.removeAt(text.size - 1)
+                    continue
+                }
+                if (!last.text.endsWith('\n')) break
+                text[text.size - 1] = Run(last.text.trimEnd('\n'), last.bold, last.italic)
+                break
+            }
+            if (text.isEmpty()) return
+            // The line a title would stand on: what is set before the first break inside the
+            // paragraph, because a break means the body starts there.
+            var lead = StringBuilder()
+            var leadBold = true
+            for (run in text) {
+                val piece = run.text.substringBefore('\n')
+                lead.append(piece)
+                if (piece.isNotEmpty() && !run.bold) leadBold = false
+                if (run.text.contains('\n')) break
+            }
+            val strong = titleLike(lead.toString(), leadBold, marker != null, afterPicture)
             out += Para(text, heading, marker, pending.toList(), strong)
             pending = ArrayList()
             marker = null
+            afterPicture = false
         }
 
         fun add(text: String) {
@@ -206,7 +229,10 @@ object DocxToPdf {
                         zip.getEntry(path)?.let { e -> zip.getInputStream(e).use { it.readBytes() } }
                     }.getOrNull()
                     val bitmap = bytes?.let { picture(it) }
-                    if (bitmap != null) out += Pic(bitmap)
+                    if (bitmap != null) {
+                        out += Pic(bitmap)
+                        afterPicture = true
+                    }
                 }
                 "br" -> add("\n")
                 "a" -> if (!closing) {
@@ -310,7 +336,8 @@ object DocxToPdf {
      */
     internal fun extractNotes(html: String, into: MutableMap<String, String>): String {
         val aside = Regex("(?is)<aside\\b[^>]*class\\s*=\\s*\"mk-note\"[^>]*>.*?</aside>")
-        return aside.replace(html) { match ->
+        val blank = ArrayList<String>()
+        var out = aside.replace(html) { match ->
             val open = Regex("(?is)^<aside\\b[^>]*>").find(match.value)?.value ?: ""
             val id = EpubToPdf.attr(open, "id")
             if (id != null) {
@@ -319,10 +346,67 @@ object DocxToPdf {
                     .replace(Regex("(?is)</aside>\\s*$"), " ")
                     .replace(Regex("(?is)<[^>]*>"), " ")
                 val text = clean(body).replace(Regex("\\s+"), " ").trim()
-                if (text.isNotEmpty()) into[id] = text
+                if (text.isNotEmpty()) into[id] = text else blank += id
             }
             " "
         }
+        // A note with nothing in it leaves no marker behind: a marker pointing at nothing is worse
+        // than no marker at all.
+        for (id in blank) {
+            val escaped = Regex.escape(id)
+            out = out.replace(
+                Regex(
+                    "(?is)<sup\\b[^>]*>\\s*<a\\b[^>]*href\\s*=\\s*\"#" + escaped +
+                        "\"[^>]*>.*?</a>\\s*</sup>",
+                ),
+                " ",
+            )
+            out = out.replace(
+                Regex("(?is)<a\\b[^>]*href\\s*=\\s*\"#" + escaped + "\"[^>]*>.*?</a>"),
+                " ",
+            )
+        }
+        return out
+    }
+
+    /**
+     * The markers in the text, numbered the way the notes are printed. A document's own numbering is
+     * not the order its notes stand in once the pages are laid out again, so both sides are given
+     * the same number here.
+     */
+    internal fun numberReferences(html: String, numbers: Map<String, Int>): String {
+        var out = html
+        for ((id, number) in numbers) {
+            val marker = Regex(
+                "(?is)(<a\\b[^>]*href\\s*=\\s*\"#" + Regex.escape(id) + "\"[^>]*>)(.*?)(</a>)",
+            )
+            out = marker.replace(out) { match ->
+                match.groupValues[1] + number + match.groupValues[3]
+            }
+        }
+        return out
+    }
+
+    /** The longest line set whole in bold that is still a title rather than a paragraph of prose. */
+    const val TITLE_MOST = 40
+
+    /**
+     * Whether a paragraph is the book's own way of writing a title: set whole in bold, and short.
+     * A list item, a caption under a picture, a sentence that ends like a sentence and a line of
+     * prose are not titles, however bold they are. A line that names a chapter in the words Arabic
+     * books use gets the longer length that rule already allows.
+     */
+    internal fun titleLike(
+        text: String,
+        bold: Boolean,
+        listItem: Boolean,
+        afterPicture: Boolean,
+    ): Boolean {
+        if (!bold || listItem || afterPicture) return false
+        val line = Chapter.plain(text)
+        if (line.isEmpty() || Chapter.endsSentence(line)) return false
+        val named = Chapter.OPENERS.any { line.startsWith(it) }
+        return line.length <= if (named) Chapter.MOST else TITLE_MOST
     }
 
     private fun clean(raw: String): String = raw
@@ -345,10 +429,9 @@ object DocxToPdf {
         limit: Int = Int.MAX_VALUE,
     ) {
         val face = EpubToPdf.typeface(context, look)
-        val pageW = 595
-        val pageH = 842
+        val (pageW, pageH) = pageSize(look.page)
         val margin = look.marginPt
-        val contentW = (pageW - 2 * margin).coerceAtLeast(80f)
+        val contentW = (pageW.toFloat() - 2 * margin).coerceAtLeast(80f)
         val noteGap = look.sizePt * 0.5f
         // The whole book is placed before a line is drawn: the pager decides, the canvas obeys.
         val pager = Pager(pageH.toFloat(), margin, noteGap)
@@ -365,6 +448,10 @@ object DocxToPdf {
                 .obtain(text, 0, text.length, small, contentW.toInt())
                 .setLineSpacing(0f, 1.25f)
                 .setIncludePad(false)
+                .setTextDirection(
+                    if (arabic(text)) TextDirectionHeuristics.RTL
+                    else TextDirectionHeuristics.LTR,
+                )
                 .build()
         }
 
@@ -379,7 +466,11 @@ object DocxToPdf {
             val ids = pager.notesOf(which)
             if (ids.isEmpty()) return
             var total = 0f
-            for (id in ids) total += (noteLayouts[id]?.height?.toFloat() ?: 0f) + noteGap
+            for (id in ids) {
+                total += (noteLayouts[id]?.height?.toFloat() ?: 0f) + noteGap
+                // The line that says the note moved is part of what the foot has to hold.
+                if (pager.movedNote(id)) total += look.sizePt * 0.8f
+            }
             var at = pageH - margin - total
             val rule = Paint().apply { color = 0x66000000; strokeWidth = 0.6f }
             canvas.drawLine(
@@ -432,8 +523,13 @@ object DocxToPdf {
                 // The notes are taken out of the page they were written on and kept by the id the
                 // text refers to them with: they are printed at the foot of the page that refers.
                 val html = extractNotes(raw, notesById)
+                // The markers are numbered as the notes are printed: a note taken out of its page
+                // is found under the number that stands in the text.
+                val numbers = LinkedHashMap<String, Int>()
+                notesById.keys.forEachIndexed { i, id -> numbers[id] = i + 1 }
+                val numbered = numberReferences(html, numbers)
                 val base = entry.name.substringBeforeLast('/', "")
-                blocks(html, base, zip, notesById.keys).forEach { block ->
+                blocks(numbered, base, zip, notesById.keys).forEach { block ->
                     if (stopped) return@forEach
                     when (block) {
                         is Para -> {
@@ -447,7 +543,14 @@ object DocxToPdf {
                                 }
                                 color = Color.BLACK
                             }
-                            val text = styled(block.runs)
+                            // The marker is part of the line: it is set in the indent that was
+                            // kept for it, and it reads in the direction the paragraph reads.
+                            val marked = if (block.marker != null) {
+                                listOf(Run(block.marker, false, false)) + block.runs
+                            } else {
+                                block.runs
+                            }
+                            val text = styled(marked)
                             val arabic = arabic(text)
                             val align = when (look.align) {
                                 "center" -> Layout.Alignment.ALIGN_CENTER
@@ -475,13 +578,18 @@ object DocxToPdf {
                             val notes = ArrayList<Pair<String, Float>>()
                             for (id in block.notes) {
                                 val body = notesById[id] ?: continue
-                                val note = noteLayout(body)
+                                // The note carries the number of its own marker, so a note printed
+                                // on the page after its marker can still be found.
+                                val note = noteLayout("${notesById.keys.indexOf(id) + 1}. " + body)
                                 noteLayouts[id] = note
                                 notes += id to note.height.toFloat()
                             }
                             // A heading, a chapter line, or a paragraph set whole in bold opens a
                             // page of its own; a bold word inside a sentence does not.
-                            val starts = Chapter.starts(block.heading, text.toString()) || block.strong
+                            val starts = Chapter.starts(
+                                block.heading,
+                                text.toString().substringBefore('\n'),
+                            ) || block.strong
                             val slices = pager.placeParagraph(heights, notes, starts)
                             for (slice in slices) {
                                 if (stopped) break

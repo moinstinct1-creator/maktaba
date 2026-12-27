@@ -35,6 +35,24 @@ class ChapterTest {
     }
 
     @Test
+    fun aLineThatEndsLikeASentenceOpensNothing() {
+        // Every way an Arabic sentence ends: a full stop, a question, an exclamation, an ellipsis.
+        assertFalse(Chapter.starts(0, "الباب الأول."))
+        assertFalse(Chapter.starts(0, "الفصل الثاني؟"))
+        assertFalse(Chapter.starts(0, "مقدمة!"))
+        assertFalse(Chapter.starts(0, "تمهيد…"))
+        assertFalse(Chapter.starts(0, "الخاتمة؛"))
+    }
+
+    @Test
+    fun theDiacriticsAReaderSkipsDoNotStopTheMatch() {
+        // «الفَصْل» is «الفصل»: the marks over the letters are not letters.
+        assertTrue(Chapter.starts(0, "الفَصْل الأوَّل"))
+        assertTrue(Chapter.starts(0, "البَابُ الثَّاني"))
+        assertFalse(Chapter.starts(0, "الفَصْل الأوَّل."))
+    }
+
+    @Test
     fun aWordThatOnlyBeginsLikeAChapterDoesNot() {
         assertFalse("«البابا» ليست «الباب»", Chapter.starts(0, "البابا"))
         assertFalse("ولا كلمة تبدأ بالحروف نفسها", Chapter.starts(0, "البحث"))

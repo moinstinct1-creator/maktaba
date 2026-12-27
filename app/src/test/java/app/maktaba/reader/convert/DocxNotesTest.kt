@@ -28,6 +28,36 @@ class DocxNotesTest {
     }
 
     @Test
+    fun theMarkersAreNumberedAsTheNotesArePrinted() {
+        val into = LinkedHashMap<String, String>()
+        val page = "<p>أ<a href=\"#fn1\">7</a></p><p>ب<a href=\"#fn2\">9</a></p>" +
+            "<aside id=\"fn1\" class=\"mk-note\"><p>الأولى</p></aside>" +
+            "<aside id=\"fn2\" class=\"mk-note\"><p>الثانية</p></aside>"
+        val kept = DocxToPdf.extractNotes(page, into)
+        val numbers = LinkedHashMap<String, Int>()
+        into.keys.forEachIndexed { i, id -> numbers[id] = i + 1 }
+        val numbered = DocxToPdf.numberReferences(kept, numbers)
+
+        assertEquals(1, numbers["fn1"] ?: 0)
+        assertEquals(2, numbers["fn2"] ?: 0)
+        // The document's own numbering is replaced: the marker and the note say the same number.
+        assertTrue(numbered.contains(">1</a>"))
+        assertTrue(numbered.contains(">2</a>"))
+        assertFalse(numbered.contains(">7</a>"))
+        assertFalse(numbered.contains(">9</a>"))
+    }
+
+    @Test
+    fun anEmptyNoteLeavesNoMarkerBehind() {
+        val into = LinkedHashMap<String, String>()
+        val page = "<p>كلام<sup class=\"mk-ref\"><a href=\"#fn1\">1</a></sup></p>" +
+            "<aside id=\"fn1\" class=\"mk-note\"><p> </p></aside>"
+        val kept = DocxToPdf.extractNotes(page, into)
+        assertTrue("حاشية فاضية مش حاشية", into.isEmpty())
+        assertFalse("علامة يتيمة أحسن منها مفيش", kept.contains("#fn1"))
+    }
+
+    @Test
     fun aPageWithNoNotesIsLeftAsItIs() {
         val into = LinkedHashMap<String, String>()
         val page = "<p>كلام عادي</p>"

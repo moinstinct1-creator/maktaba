@@ -60,6 +60,19 @@ class PagerTest {
     }
 
     @Test
+    fun thePageIsTheSizeHeChose() {
+        assertEquals(595 to 842, pageSize("a4"))
+        assertEquals(420 to 595, pageSize("a5"))
+        assertEquals("أي مقاس تاني هو A5", 420 to 595, pageSize("anything"))
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun aLineTallerThanTheWholePageIsRefused() {
+        // No page can hold it whole, and a cut line is worse than a refusal.
+        pager.placeParagraph(floatArrayOf(900f))
+    }
+
+    @Test
     fun aChapterLineOpensAPageOfItsOwn() {
         pager.placeParagraph(FloatArray(5) { 20f })
         val slices = pager.placeParagraph(FloatArray(2) { 20f }, startsNewPage = true)
