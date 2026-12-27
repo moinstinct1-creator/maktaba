@@ -239,6 +239,14 @@ object Dictionaries {
      * with one knows what «استعانوا» is, and there is nothing left to guess.
      */
     fun lookup(context: Context, id: String, selected: String): Meaning? {
+        val began = changed(id)
+        val answer = lookupOnce(context, id, selected)
+        // The pack was replaced while this search was running: the answer may stand on an index
+        // that is gone and a table of forms that is not. Asked once more, on the pack as it is now.
+        return if (changed(id) == began) answer else lookupOnce(context, id, selected)
+    }
+
+    private fun lookupOnce(context: Context, id: String, selected: String): Meaning? {
         val pack = load(context, id) ?: return null
         val word = selected.trim().replace(Regex("\\s+"), " ")
         if (word.isEmpty()) return null
@@ -267,6 +275,12 @@ object Dictionaries {
      * with what he typed.
      */
     fun search(context: Context, id: String, typed: String, limit: Int = 20): List<Meaning> {
+        val began = changed(id)
+        val answer = searchOnce(context, id, typed, limit)
+        return if (changed(id) == began) answer else searchOnce(context, id, typed, limit)
+    }
+
+    private fun searchOnce(context: Context, id: String, typed: String, limit: Int): List<Meaning> {
         val pack = load(context, id) ?: return emptyList()
         val base = key(typed.trim())
         if (base.isEmpty()) return emptyList()

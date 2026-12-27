@@ -408,6 +408,9 @@ fun PdfReaderScreen(
     // Opened after the repair below: a file put back from its copy has to be read as it is now,
     // not as it was when the page was first drawn.
     var pdfText by remember(loaded.id) { mutableStateOf<PdfFile?>(null) }
+    // «Opened and empty» is an answer; «not opened yet» is not. Until the file has been tried, a
+    // page is not read as a picture, or the words it already carries would be cached over.
+    var textLayerTried by remember(loaded.id) { mutableStateOf(false) }
     var renderer by remember(loaded.id) { mutableStateOf<PdfRenderer?>(null) }
     var descriptor by remember(loaded.id) { mutableStateOf<ParcelFileDescriptor?>(null) }
     var pages by remember(loaded.id) { mutableStateOf(loaded.totalPages) }
@@ -794,6 +797,7 @@ fun PdfReaderScreen(
         // here, off the drawing thread, and only after the file itself says it is not a PDF.
         withContext(Dispatchers.IO) { library.repairFromBackup(loaded) }
         pdfText = withContext(Dispatchers.IO) { runCatching { PdfFile.open(file) }.getOrNull() }
+        textLayerTried = true
         runCatching {
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             descriptor = fd
@@ -2621,12 +2625,14 @@ fun PdfReaderScreen(
                 // are found in the background as soon as it rests on the screen, and kept beside the
                 // book, so selection works here as it does in an EPUB — in reading as in writing. A
                 // page read once costs nothing the second time.
-                LaunchedEffect(editing, page, scrolling) {
+                LaunchedEffect(editing, page, scrolling, textLayerTried) {
                     pick = null
                     // In «تمرير» every page passes under his eye, and reading each one is waste: the
                     // page is read in «صفحات», where it rests and where the selection is used.
                     if (scrolling) return@LaunchedEffect
                     if (words.containsKey(page) || reading) return@LaunchedEffect
+                    // The layer is still being opened: waiting is what keeps the page's own words.
+                    if (!textLayerTried) return@LaunchedEffect
                     val startedPage = page
                     reading = true
                     readNote = null

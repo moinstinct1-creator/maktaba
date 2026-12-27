@@ -255,7 +255,7 @@ class Library(private val context: Context) {
         backupOf(book).takeIf { it.isFile && it.length() > 0L }?.lastModified()
 
     /** What a repair may do to the file it finds, decided before anything is touched. */
-    internal enum class Repair { NONE, WRITE, MOVE_ASIDE }
+    internal enum class Repair { NONE, WRITE }
 
     /**
      * A book whose own file will not open is put back from the copy kept before its last save — and
@@ -315,14 +315,6 @@ class Library(private val context: Context) {
             }
         }
     }
-
-    /** Whether the file is a PDF at all: a save that stopped halfway leaves one that is not. */
-    private fun isPdf(file: File): Boolean = runCatching {
-        if (!file.isFile || file.length() < 5L) return false
-        val head = ByteArray(5)
-        file.inputStream().use { it.read(head) }
-        String(head, Charsets.US_ASCII) == "%PDF-"
-    }.getOrDefault(false)
 
     /**
      * The copies are a way back from one bad save, not an archive: the oldest go first, so a phone
