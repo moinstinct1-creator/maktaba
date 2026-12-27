@@ -383,16 +383,21 @@ object DocxToPdf {
      * the same number here.
      */
     internal fun numberReferences(html: String, numbers: Map<String, Int>): String {
-        var out = html
-        for ((id, number) in numbers) {
-            val marker = Regex(
-                "(?is)(<a\\b[^>]*href\\s*=\\s*\"#" + Regex.escape(id) + "\"[^>]*>)(.*?)(</a>)",
-            )
-            out = marker.replace(out) { match ->
-                match.groupValues[1] + number + match.groupValues[3]
+        if (numbers.isEmpty()) return html
+        // One pass over the page, not one pass per note: a book with a note on every page is a
+        // book whose conversion would otherwise cost more in re-reading the page than in reading it.
+        val marker = Regex(
+            "(?is)(<a\\b[^>]*href\\s*=\\s*\"#)([^\"]+)(\"[^>]*>)(.*?)(</a>)",
+        )
+        return marker.replace(html) { match ->
+            val number = numbers[match.groupValues[2]]
+            if (number == null) {
+                match.value
+            } else {
+                match.groupValues[1] + match.groupValues[2] + match.groupValues[3] +
+                    number + match.groupValues[5]
             }
         }
-        return out
     }
 
     /**
