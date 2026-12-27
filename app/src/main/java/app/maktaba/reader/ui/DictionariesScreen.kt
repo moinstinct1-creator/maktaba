@@ -38,6 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.maktaba.reader.data.Dictionaries
+import app.maktaba.reader.ui.RootLine
+import app.maktaba.reader.ui.shownRoot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -364,6 +366,10 @@ fun DictionariesScreen(
     }
 
     opened?.let { entry ->
+        // «الجذر»: ما وقف عليه المدخل، ومكان يكتب فيه جذره هو لو البرنامج ما عرفهوش.
+        var rootEditing by remember(entry.head) { mutableStateOf(false) }
+        var rootTyped by remember(entry.head) { mutableStateOf("") }
+        var rootNote by remember(entry.head) { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { opened = null },
             containerColor = Cream,
@@ -380,14 +386,55 @@ fun DictionariesScreen(
                 }
             },
             text = {
-                Text(
-                    entry.text,
-                    fontSize = 13.sp,
-                    color = Charcoal,
-                    modifier = Modifier
-                        .heightIn(max = 380.dp)
-                        .verticalScroll(rememberScrollState()),
-                )
+                Column {
+                    RootLine(
+                        root = shownRoot(entry),
+                        editing = rootEditing,
+                        typed = rootTyped,
+                        note = rootNote,
+                        onEdit = {
+                            rootTyped = shownRoot(entry) ?: entry.looked
+                            rootNote = null
+                            rootEditing = true
+                        },
+                        onTyped = { rootTyped = it },
+                        onSearch = {
+                            val word = Dictionaries.oneWord(rootTyped)
+                            if (word.isEmpty()) {
+                                rootNote = "اكتب جذرًا أولًا."
+                            } else {
+                                scope.launch {
+                                    val answer = withContext(Dispatchers.IO) {
+                                        Dictionaries.byRoot(context, word)
+                                    }
+                                    val first = answer?.first
+                                    when {
+                                        answer == null -> rootNote = "لم يُنزَّل قاموس بعد."
+                                        first == null && answer.second.isEmpty() ->
+                                            rootNote = "لا مدخل للجذر «$word» في القواميس المثبَّتة."
+                                        else -> {
+                                            opened = first ?: answer.second.first()
+                                            rootNote = null
+                                            rootEditing = false
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        onClose = {
+                            rootEditing = false
+                            rootNote = null
+                        },
+                    )
+                    Text(
+                        entry.text,
+                        fontSize = 13.sp,
+                        color = Charcoal,
+                        modifier = Modifier
+                            .heightIn(max = 380.dp)
+                            .verticalScroll(rememberScrollState()),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = { opened = null }) { Text("رجوع", color = Charcoal) }
