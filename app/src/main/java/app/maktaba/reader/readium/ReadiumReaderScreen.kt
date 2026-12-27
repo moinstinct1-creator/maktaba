@@ -532,6 +532,9 @@ fun ReadiumReaderScreen(
                     },
                     onMeaning = {
                         val word = quote.trim()
+                        // A word asked for on top of another starts clean: the card, the root field
+                        // and the sentence of the last one are not carried over to this one.
+                        closeMeaning()
                         meaningWord = word
                         handle.clearSelection()
                         scope.launch {
