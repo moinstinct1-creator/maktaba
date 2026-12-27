@@ -75,6 +75,7 @@ import androidx.fragment.app.commit
 import app.maktaba.reader.R
 import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Dictionaries
+import app.maktaba.reader.ui.meaningCardOpen
 import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.data.MarkIntensity
@@ -156,6 +157,14 @@ fun ReadiumReaderScreen(
     var meaningNote by remember { mutableStateOf<String?>(null) }
     /** The word he asked about, for the line that says what the entries below it are. */
     var meaningWord by remember { mutableStateOf("") }
+    // Closing the card is one act: the meaning, the entries under it and the sentence all go, or
+    // the card stays standing with nothing in it.
+    fun closeMeaning() {
+        meaning = null
+        meaningHits = emptyList()
+        meaningNote = null
+        meaningWord = ""
+    }
     // «وضع الشاشة الدائمة»: while the reader is open the screen stays awake, and it lets go the
     // moment he leaves or turns the setting off.
     DisposableEffect(prefs.keepAwake, activity) {
@@ -548,7 +557,7 @@ fun ReadiumReaderScreen(
 
         // «معنى»: the word he selected, read from the pack on the phone, in the same card a
         // footnote opens in. Nothing is fetched here: a pack that is not on the phone says so.
-        if (meaning != null || meaningNote != null) {
+        if (meaningCardOpen(meaning, meaningHits, meaningNote)) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -632,10 +641,7 @@ fun ReadiumReaderScreen(
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
-                                .clickable {
-                                    meaning = null
-                                    meaningNote = null
-                                }
+                                .clickable { closeMeaning() }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
