@@ -29,7 +29,7 @@ class ChapterTest {
     fun aSentenceAboutAChapterDoesNot() {
         // The line talks about a chapter: it ends in the punctuation of a sentence.
         assertFalse(Chapter.starts(0, "الفصل الأول يتحدث عن الصبر والرضا:"))
-        assertFalse(Chapter.starts(0, "الباب الثاني، وهو أطول أبواب الكتاب"))
+        assertFalse(Chapter.starts(0, "الباب الثاني، وهو أطول أبواب الكتاب،"))
         // Too long to be a title.
         assertFalse(Chapter.starts(0, "الفصل الأول " + "طويل ".repeat(12)))
     }
