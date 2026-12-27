@@ -171,6 +171,11 @@ fun ReadiumReaderScreen(
         meaningHits = emptyList()
         meaningNote = null
         meaningWord = ""
+        // The root he was writing belongs to the word he was writing it for: a new word starts
+        // from its own root, not from the last one's.
+        rootEditing = false
+        rootTyped = ""
+        rootNote = null
     }
     // «وضع الشاشة الدائمة»: while the reader is open the screen stays awake, and it lets go the
     // moment he leaves or turns the setting off.
@@ -564,7 +569,9 @@ fun ReadiumReaderScreen(
 
         // «معنى»: the word he selected, read from the pack on the phone, in the same card a
         // footnote opens in. Nothing is fetched here: a pack that is not on the phone says so.
-        if (meaningCardOpen(meaning, meaningHits, meaningNote)) {
+        // The card stays while the root field is open: a root the packs do not know must be
+        // answered in the card that asked for it, not by the card disappearing.
+        if (rootEditing || meaningCardOpen(meaning, meaningHits, meaningNote)) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -665,6 +672,11 @@ fun ReadiumReaderScreen(
                                     }
                                     when {
                                         answer == null -> {
+                                            // One sentence, not two: the card says it once, under
+                                            // the field, and the meaning it was showing goes.
+                                            meaning = null
+                                            meaningHits = emptyList()
+                                            meaningNote = null
                                             rootNote = "لم يُنزَّل قاموس بعد."
                                         }
                                         answer.first == null && answer.second.isEmpty() -> {

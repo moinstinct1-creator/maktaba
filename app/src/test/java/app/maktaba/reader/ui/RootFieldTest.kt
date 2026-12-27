@@ -31,6 +31,15 @@ class RootFieldTest {
     }
 
     @Test
+    fun lettersWrittenOneByOneAreOneRoot() {
+        // A root he is sounding out is written with spaces between its letters; it is one root.
+        assertEquals("عون", Dictionaries.oneWord("ع و ن"))
+        assertEquals("عون", Dictionaries.oneWord("  ع   و   ن  "))
+        // Two words that are not single letters are still one word: the first.
+        assertEquals("عون", Dictionaries.oneWord("عون كتاب"))
+    }
+
+    @Test
     fun aRootHeWritesIsCleanedLikeEveryOtherWord() {
         // Diacritics, the tatweel and the hamza forms go, exactly as they go in a word he selects.
         assertEquals("كتاب", Dictionaries.oneWord("كِتَاب"))

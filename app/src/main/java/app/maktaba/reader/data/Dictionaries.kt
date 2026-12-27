@@ -605,11 +605,17 @@ object Dictionaries {
      * words taken as the end of it, reduced as [key] reduces every head word.
      */
     internal fun oneWord(typed: String): String {
-        val first = typed.trim()
-            .substringBefore(' ')
-            .substringBefore('\t')
-            .substringBefore('\n')
-        return key(first)
+        val parts = typed.trim().split(Regex("[\\s\\u00A0\\u200F\\u200E]+"))
+            .filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return ""
+        // Letters written one by one — «ع و ن» — are one root, and a keyboard that spaces them is
+        // the common way of writing a root he is sounding out. Anything else is the first word.
+        val joined = if (parts.size > 1 && parts.all { it.length == 1 }) {
+            parts.joinToString("")
+        } else {
+            parts.first()
+        }
+        return key(joined)
     }
 
     /**

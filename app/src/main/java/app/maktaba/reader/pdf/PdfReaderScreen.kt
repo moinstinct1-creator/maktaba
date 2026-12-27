@@ -2972,11 +2972,16 @@ fun PdfReaderScreen(
                                                     answer == null -> {
                                                         meaning = null
                                                         meaningHits = emptyList()
+                                                        // The sentence that stood for the word goes
+                                                        // with it: the root's answer is the one to
+                                                        // read, and saying it twice says nothing.
+                                                        meaningNote = null
                                                         rootNote = "لم يُنزَّل قاموس بعد."
                                                     }
                                                     answer.first == null && answer.second.isEmpty() -> {
                                                         meaning = null
                                                         meaningHits = emptyList()
+                                                        meaningNote = null
                                                         // A root the packs do not know: said plainly,
                                                         // and the field stays open to change it.
                                                         rootNote = "لا مدخل للجذر «$word» في القواميس المثبَّتة."
@@ -2984,6 +2989,7 @@ fun PdfReaderScreen(
                                                     else -> {
                                                         meaning = answer.first
                                                         meaningHits = answer.second
+                                                        meaningNote = null
                                                         rootNote = null
                                                         rootEditing = false
                                                     }
