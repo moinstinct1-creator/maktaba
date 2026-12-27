@@ -17,6 +17,7 @@ import android.text.TextDirectionHeuristics
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import app.maktaba.reader.data.PdfMarks
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -47,6 +48,10 @@ object PdfExport {
         faces: List<Typeface>? = null,
         /** How wide the page stands on the screen, in dp: the padding round a box's words is in dp. */
         pageWideDp: Float = 0f,
+        /** The words he marked, page by page: the wash he sees on the page goes into the file too. */
+        marks: Map<Int, List<PdfMarks.Mark>> = emptyMap(),
+        /** The strength a mark takes when it carries none of its own, as the reader draws it, 0..1. */
+        markAlpha: Float = 0.34f,
     ): Written? {
         val descriptor = runCatching {
             ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -93,6 +98,18 @@ object PdfExport {
                                 )
                             }
                         }
+                        // «شدة التظليل»: the wash under the words he marked, at the strength each mark
+                        // carries, laid over the page the way the page draws it, so a highlight is in
+                        // the copy he keeps and not only on the screen.
+                        marks[index]?.forEach { mark ->
+                            drawMark(
+                                canvas,
+                                mark,
+                                sheet.width.toFloat(),
+                                sheet.height.toFloat(),
+                                markAlpha,
+                            )
+                        }
                         document.finishPage(page)
                         written++
                     } finally {
@@ -127,6 +144,36 @@ object PdfExport {
         sheet.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
         image
     }.getOrNull()
+
+    /**
+     * A mark's wash, written into the file: the bands the page draws, one for each line of the
+     * passage, at the colour and strength of the mark itself, multiplied into the page beneath so
+     * the words under it stay words. A mark with no strength of its own takes [fallback].
+     */
+    private fun drawMark(
+        canvas: Canvas,
+        mark: PdfMarks.Mark,
+        pageWidth: Float,
+        pageHeight: Float,
+        fallback: Float,
+    ) {
+        if (mark.boxes.isEmpty()) return
+        val strength = TextGeometry.washOf(mark.alpha, (fallback * 255f).roundToInt())
+        if (strength <= 0f) return
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = mark.colour
+        paint.alpha = (strength.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+        for (band in TextGeometry.lineBands(mark.boxes)) {
+            canvas.drawRect(
+                band[0] * pageWidth,
+                band[1] * pageHeight,
+                band[2] * pageWidth,
+                band[3] * pageHeight,
+                paint,
+            )
+        }
+    }
 
     private fun drawStroke(canvas: Canvas, stroke: InkStroke, pageWidth: Float, pageHeight: Float) {
         val points = stroke.points
