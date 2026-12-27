@@ -703,7 +703,12 @@ fun PdfReaderScreen(
                 // The words he marked go in too, at the strength each mark carries, so the file
                 // shows the highlights the page shows. They are read from the table as it stands
                 // now, not from whatever the screen was last drawing.
-                val marked = library.notesFor(loaded.id)
+                val everyNote = library.notesFor(loaded.id)
+                // A note whose record carries no page cannot be drawn on a page: it is counted and
+                // said out loud, because a highlight that leaves without a word is a lie about the
+                // file he is keeping.
+                val pageMissing = everyNote.count { PdfMarks.pageOf(it.cfi) == null }
+                val marked = everyNote
                     .mapNotNull { note ->
                         PdfMarks.markOf(
                             note.id,
@@ -730,11 +735,16 @@ fun PdfReaderScreen(
                 saving = false
                 return@launch
             }
+            val unplaced = if (pageMissing > 0) {
+                " ولم يُرسم تظليل $pageMissing ملاحظة، لأنها بلا صفحة معروفة."
+            } else {
+                ""
+            }
             if (onto) {
                 val result = library.saveOntoOriginal(loaded, written.file)
                 written.file.delete()
                 saveNote = result.fold(
-                    onSuccess = { "حُفظ على الملف نفسه، ونسخة مما كان محفوظة." },
+                    onSuccess = { "حُفظ على الملف نفسه، ونسخة مما كان محفوظة.$unplaced" },
                     onFailure = { it.message ?: "تعذّر إتمام الحفظ؛ الملف كما كان." },
                 )
             } else {
@@ -743,7 +753,7 @@ fun PdfReaderScreen(
                     "${loaded.title} - نسخة",
                     written.pages,
                 )
-                saveNote = "حُفظت نسخة في المكتبة: ${copy.title}"
+                saveNote = "حُفظت نسخة في المكتبة: ${copy.title}$unplaced"
             }
             saving = false
         }
@@ -937,7 +947,11 @@ fun PdfReaderScreen(
 
     LaunchedEffect(loaded.id) {
         // Marks written by an earlier build live in a file of their own: they are carried into the
-        // notes table once, and the file is set aside.
+        // notes table once, and the file is set aside. Once is once: the flag is what says so, not
+        // the file being gone.
+        if (withContext(Dispatchers.IO) { PdfMarks.migrated(context, loaded.id) }) {
+            return@LaunchedEffect
+        }
         val old = withContext(Dispatchers.IO) { PdfMarks.all(context, loaded.id) }
         if (old.isNotEmpty()) {
             withContext(Dispatchers.IO) {

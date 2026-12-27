@@ -114,9 +114,23 @@ object PdfMarks {
         return Mark(id, page, boxesOf(cfi), quote, note, colour, createdAt, MarkIntensity.of(cfi))
     }
 
-    /** The file an older build kept its marks in is set aside once they are in the notes table. */
+    /** The flag that says this book's marks have been carried into the notes table already. */
+    private fun marker(context: Context, bookId: String): File =
+        File(context.filesDir, "ocr/$bookId/marks.migrated")
+
+    /** Whether the carrying-over has already been done for this book. */
+    fun migrated(context: Context, bookId: String): Boolean = marker(context, bookId).isFile
+
+    /**
+     * The file an older build kept its marks in is set aside once they are in the notes table. The
+     * flag is written **first**: a rename that fails must not let the carrying-over run a second
+     * time and write the old mark over what he changed after it.
+     */
     fun markMigrated(context: Context, bookId: String) {
-        runCatching { file(context, bookId).renameTo(File(context.filesDir, "ocr/$bookId/marks.moved.json")) }
+        runCatching { marker(context, bookId).writeText("1", Charsets.UTF_8) }
+        runCatching {
+            file(context, bookId).renameTo(File(context.filesDir, "ocr/$bookId/marks.moved.json"))
+        }
     }
 
 
