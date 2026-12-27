@@ -6,6 +6,8 @@ name: Compile check
 on:
   push:
     branches: [highlight-fix]
+  pull_request:
+    branches: [highlight-fix]
   workflow_dispatch:
 
 permissions:

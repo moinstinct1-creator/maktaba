@@ -41,12 +41,6 @@ import app.maktaba.reader.R
 import androidx.compose.ui.unit.dp
 import java.io.File
 
-/** The font the default cover is written in: it carries Arabic and its marks, so no empty boxes. */
-private val Amiri = FontFamily(
-    Font(R.font.amiri_regular, FontWeight.Normal),
-    Font(R.font.amiri_bold, FontWeight.Medium),
-)
-
 fun decodeCover(path: String, maxWidth: Int = 420): Bitmap? = try {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
@@ -140,6 +134,8 @@ private fun FitText(
     modifier: Modifier = Modifier,
 ) {
     val measurer = rememberTextMeasurer()
+    // The app's own face, read from the one copy the APK carries.
+    val amiri = rememberAmiri()
     BoxWithConstraints(modifier) {
         val widthPx = constraints.maxWidth
         val heightPx = constraints.maxHeight
@@ -149,7 +145,7 @@ private fun FitText(
             val result = measurer.measure(
                 text = AnnotatedString(text),
                 style = TextStyle(
-                    fontFamily = Amiri,
+                    fontFamily = amiri,
                     fontWeight = weight,
                     fontSize = size.sp,
                     textAlign = TextAlign.Center,
@@ -172,7 +168,7 @@ private fun FitText(
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(
-                fontFamily = Amiri,
+                fontFamily = amiri,
                 fontWeight = weight,
                 fontSize = chosen.sp,
                 lineHeight = (chosen * 1.35f).sp,
