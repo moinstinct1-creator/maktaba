@@ -1,3 +1,15 @@
+/**
+ * What a repair may do to a book's own file: nothing when it opens or there is no copy to put back,
+ * a fresh write when there is no file at all, and a move aside first when there is one that does not
+ * open — a file is never written over on a guess, and never deleted to make room.
+ */
+internal fun repairFor(hasFile: Boolean, readable: Boolean, hasBackup: Boolean): Library.Repair = when {
+    !hasBackup -> Library.Repair.NONE
+    readable -> Library.Repair.NONE
+    hasFile -> Library.Repair.MOVE_ASIDE
+    else -> Library.Repair.WRITE
+}
+
 package app.maktaba.reader.data
 
 import android.content.Context
@@ -138,6 +150,9 @@ class Library(private val context: Context) {
         runCatching { db.notes().forBook(bookId) }.getOrDefault(emptyList())
     }
 
+    /** One note by its id, whatever the list in hand holds. */
+    suspend fun note(id: String): Note? = withContext(Dispatchers.IO) { db.notes().get(id) }
+
     suspend fun putNote(note: Note): Unit = withContext(Dispatchers.IO) {
         runCatching { db.notes().put(note) }.let { }
     }
@@ -237,6 +252,9 @@ class Library(private val context: Context) {
     fun backupTime(book: Book): Long? =
         backupOf(book).takeIf { it.isFile && it.length() > 0L }?.lastModified()
 
+    /** What a repair may do to the file it finds, decided before anything is touched. */
+    internal enum class Repair { NONE, WRITE, MOVE_ASIDE }
+
     /**
      * A book whose own file will not open is put back from the copy kept before its last save — and
      * nothing is ever replaced on a guess:
@@ -254,9 +272,11 @@ class Library(private val context: Context) {
             if (book.sourceUri != null || !book.format.equals("PDF", true)) return@runCatching false
             val own = File(booksDir, book.fileName)
             val copy = backupOf(book)
-            if (!copy.isFile || copy.length() == 0L) return@runCatching false
-            if (isPdf(own)) return@runCatching false
-            if (own.isFile && own.length() > 0L) {
+            val hasBackup = copy.isFile && copy.length() > 0L
+            val there = own.isFile && own.length() > 0L
+            val plan = repairFor(hasFile = there, readable = isPdf(own), hasBackup = hasBackup)
+            if (plan == Repair.NONE) return@runCatching false
+            if (plan == Repair.MOVE_ASIDE) {
                 val aside = File(booksDir, "${book.fileName}.broken")
                 aside.delete()
                 if (!own.renameTo(aside)) return@runCatching false

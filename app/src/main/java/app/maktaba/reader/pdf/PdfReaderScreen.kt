@@ -880,6 +880,9 @@ fun PdfReaderScreen(
         }
     }
     var openMark by remember { mutableStateOf<String?>(null) }
+    // The card at the foot belongs to the page it was opened on: turning the page closes it, so it
+    // never stands over a page it does not belong to while the edit still lands on the right one.
+    LaunchedEffect(page) { openMark = null }
     /**
      * The mark whose selection is still owed to him: a note opened from the list before its page has
      * been read has no words to stand on yet, and they arrive after it does.
