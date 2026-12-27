@@ -293,12 +293,14 @@ object EpubToPdf {
                                     noteLayouts[id] = note
                                     notes += id to note.height.toFloat()
                                 }
-                                // A heading opens a page of its own; a bold word inside a
-                                // sentence does not, because it is not a heading.
-                                val startsPage = block.heading in 1..6 || block.strong
-                                if (startsPage) {
-                                    if (block.heading in 1..6) counts.headings++ else counts.bold++
-                                }
+                                // Three things open a page of their own: a heading the book
+                                // declares, a short line that names a chapter in the words an
+                                // Arabic book uses, and a paragraph set whole in bold — the book
+                                // saying "this is a title". A bold word inside a sentence is not
+                                // any of them: it is emphasis, and it stays in its line.
+                                val chapter = Chapter.starts(block.heading, marked.text)
+                                val startsPage = chapter || block.strong
+                                if (chapter) counts.headings++ else if (block.strong) counts.bold++
                                 val slices = pager.placeParagraph(heights, notes, startsPage)
                                 for (slice in slices) {
                                     goTo(slice.page)

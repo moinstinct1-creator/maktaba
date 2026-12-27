@@ -15,6 +15,10 @@ internal class Pager(
     class Slice(val page: Int, val top: Float, val first: Int, val count: Int, val height: Float)
 
     private val notesOnPage = LinkedHashMap<Int, MutableList<String>>()
+    /** The notes that would not fit the foot of their own page and stand on the next one. */
+    private val movedNotes = LinkedHashSet<String>()
+    /** Notes called for on a page whose foot is full: they are carried to the page that follows. */
+    private val carried = ArrayList<Pair<String, Float>>()
 
     var page = 0
         private set
@@ -23,6 +27,12 @@ internal class Pager(
     private var notesHeight = 0f
 
     fun notesOf(which: Int): List<String> = notesOnPage[which].orEmpty()
+
+    /**
+     * Whether this note was moved off the page its marker is on: it did not fit at the foot, and a
+     * note is never cut, so it stands at the foot of the next page and says that it moved.
+     */
+    fun movedNote(id: String): Boolean = id in movedNotes
 
     /** The room the notes of the page being filled take at its foot. */
     fun notesRoom(): Float = notesHeight
@@ -34,6 +44,10 @@ internal class Pager(
         page++
         y = margin
         notesHeight = 0f
+        // What did not fit the page before stands at the foot of this one.
+        val carry = carried.toList()
+        carried.clear()
+        for ((id, height) in carry) reserve(id, height)
     }
 
     fun advance(by: Float) {
@@ -42,7 +56,17 @@ internal class Pager(
 
     private fun reserve(id: String, height: Float) {
         val list = notesOnPage.getOrPut(page) { ArrayList() }
-        if (list.contains(id)) return
+        if (list.contains(id) || carried.any { it.first == id }) return
+        val foot = pageHeight - 2 * margin
+        if (list.isNotEmpty() && notesHeight + height + noteGap > foot) {
+            // The foot of this page cannot hold it. It is not cut and it is not squeezed: it is
+            // carried to the next page, and marked as moved so the page can say so.
+            movedNotes += id
+            carried += id to height
+            return
+        }
+        // A page with nothing at its foot takes the note whatever its length: there is nowhere
+        // further to carry it, and a note is never cut.
         list += id
         notesHeight += height + noteGap
     }
