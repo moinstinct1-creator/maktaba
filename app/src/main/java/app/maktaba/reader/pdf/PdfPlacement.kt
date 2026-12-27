@@ -59,6 +59,31 @@ object PdfPlacement {
     /** Whether the page is closer than its own size, which is when the lock is offered to him. */
     fun holds(zoom: Float): Boolean = zoom > OWN_SIZE
 
+    /**
+     * How far the column must move so a box of a page is in sight: [top] and [high] are the box in
+     * the column's own pixels, [viewHeight] is what the column shows, and [bottomRoom] is what the
+     * strip covers at its foot. A box already in sight is left where it is. One past the foot comes
+     * up to it, one above the head comes down to it, and one taller than the room shows its first
+     * line, since no place in the column shows all of it.
+     */
+    fun toShowBox(
+        top: Float,
+        high: Float,
+        viewHeight: Float,
+        bottomRoom: Float,
+        margin: Float,
+    ): Float {
+        val head = margin
+        val foot = viewHeight - bottomRoom - margin
+        val room = (foot - head).coerceAtLeast(0f)
+        return when {
+            high >= room -> top - head
+            top + high > foot -> top + high - foot
+            top < head -> top - head
+            else -> 0f
+        }
+    }
+
     /** Not yet far enough to say which way the finger is going. */
     const val NOT_YET = 0
     /** Sideways: the way the lock holds, and the way a page turns. */

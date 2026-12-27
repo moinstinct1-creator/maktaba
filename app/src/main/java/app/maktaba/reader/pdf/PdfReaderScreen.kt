@@ -1416,6 +1416,34 @@ fun PdfReaderScreen(
         openTextPage = index
     }
 
+    /**
+     * A box opened in «تمرير» comes into sight. The column now ends above the keyboard, so a box in
+     * the lower half of a page is no longer written in under it — but it can still be open and out
+     * of view, which is the same complaint. The column moves by the rule in [PdfPlacement.toShowBox],
+     * and the effect runs again when the room changes, because the keyboard arrives after the box
+     * does.
+     */
+    LaunchedEffect(scrolling, openText, openTextPage, viewHeight, barHeight) {
+        if (!scrolling) return@LaunchedEffect
+        val id = openText ?: return@LaunchedEffect
+        val on = openTextPage ?: return@LaunchedEffect
+        val box = layersOf(on).flatMap { it.texts }.firstOrNull { it.id == id } ?: return@LaunchedEffect
+        val sheet = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == on }
+            ?: return@LaunchedEffect
+        val tall = sheet.size.height.toFloat()
+        // A box with no height of its own is as tall as the words the page laid out in it.
+        val words = wordsOn[id]
+        val highShare = if (box.high > 0f) box.high else (words?.get(3) ?: box.y) - box.y
+        val move = PdfPlacement.toShowBox(
+            top = sheet.offset + box.y * tall,
+            high = highShare.coerceAtLeast(0f) * tall,
+            viewHeight = viewHeight.toFloat(),
+            bottomRoom = barHeight,
+            margin = 24f * density.density,
+        )
+        if (move != 0f) listState.scrollBy(move)
+    }
+
     /** A box he has hold of follows his finger. */
     fun moveText(id: Long, dx: Float, dy: Float) {
         withLayers(
