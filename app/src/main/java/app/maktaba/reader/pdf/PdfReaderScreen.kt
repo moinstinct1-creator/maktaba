@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -162,13 +163,14 @@ import app.maktaba.reader.ui.paperPage
 import app.maktaba.reader.ui.rememberReadingBars
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.draw.shadow
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** The most pixels one page may be drawn at: past this the picture costs more than the phone has. */
@@ -438,6 +440,36 @@ fun PdfReaderScreen(
     // as shares of the page. A finger on the words is a finger on the box, and the empty part of a
     // wide frame is the page.
     val wordsOn = remember { HashMap<Long, FloatArray>() }
+    /** Goes up when the page has laid out the words of the open box, so the column looks again. */
+    var wordsStamp by remember { mutableStateOf(0) }
+    /**
+     * Whether the column owes the open box a look. Only two things ask for one: a box opening, and
+     * the keyboard changing the room. A measure of the words finishes a look that is already owed,
+     * and never asks for a new one.
+     */
+    var revealOwed by remember { mutableStateOf(false) }
+    /** Where the page stood when the reveal took hold of it, or nothing while it holds nothing. */
+    var panBeforeReveal by remember { mutableStateOf<Float?>(null) }
+    /**
+     * Whether a hand has moved the page in «صفحات» since the box opened. From then the page is his:
+     * the reveal does not move it again for that box, and it does not put it back when the box goes.
+     */
+    var userMoved by remember { mutableStateOf(false) }
+    /** The place he moved the page to by hand, kept for when the box goes and the page is let go. */
+    var panChosen by remember { mutableStateOf<Float?>(null) }
+
+    /**
+     * The words a page has laid out in a box, kept for the finger that lands on them. Says whether
+     * they have really changed, so a pass of the layout that says the same thing costs nothing, and
+     * the caller decides whether that change is the open box's business.
+     */
+    fun keepWords(id: Long, l: Float, t: Float, r: Float, b: Float): Boolean {
+        val after = floatArrayOf(l, t, r, b)
+        val before = wordsOn[id]
+        if (before != null && before.contentEquals(after)) return false
+        wordsOn[id] = after
+        return true
+    }
     var editing by remember { mutableStateOf(false) }
     var pagesInk by remember(loaded.id) { mutableStateOf<Map<Int, List<InkLayer>>>(emptyMap()) }
     var layerId by remember { mutableStateOf(FIRST_LAYER) }
@@ -549,6 +581,8 @@ fun PdfReaderScreen(
     // and in editing it became a stroke, while the strip itself stood still.
     var barTop by remember { mutableStateOf(Float.MAX_VALUE) }
     var topBarBottom by remember { mutableStateOf(0f) }
+    /** The bottom strip's own height: the keyboard moves the strip up, it never changes its size. */
+    var barHeight by remember { mutableStateOf(0f) }
 
     val listState = rememberLazyListState()
     // One renderer, one page open at a time: PdfRenderer cannot be used from two places at once.
@@ -1118,20 +1152,22 @@ fun PdfReaderScreen(
     // therefore loses its title under the top one and its last lines under the bottom one; it is
     // fitted to what is left between them, so the page he sees is the page in the file, whole.
     val chromeTop = if (topBarBottom > 0f) topBarBottom else 0f
-    val chromeBottom = if (barTop < Float.MAX_VALUE && barTop > 0f) {
-        (viewHeight - barTop).coerceAtLeast(0f)
-    } else {
-        0f
-    }
+    // The bottom strip's own height, and not the place its top edge has been pushed to: the keyboard
+    // lifts that edge, and a page fitted to it was fitted again, and moved under his finger, every
+    // time the keyboard changed height while he wrote in a box. The column takes the keyboard's own
+    // room off the surface below (imePadding) so its sheet counts it once, and «صفحات» keeps the
+    // whole height and reads the keyboard's height for itself (imeHeight), so the strip counts only
+    // itself in both.
+    val chromeBottom = barHeight
     val fitted = remember(pageAspect, viewWidth, viewHeight, chromeTop, chromeBottom) {
-        if (pageAspect <= 0f || viewWidth == 0 || viewHeight == 0) {
-            Offset.Zero
-        } else {
-            val usable = (viewHeight - chromeTop - chromeBottom).coerceAtLeast(viewHeight * 0.45f)
-            val wide = min(viewWidth * 0.99f, usable * pageAspect)
-            Offset(wide, wide / pageAspect)
-        }
+        val size = PageFit.fitted(pageAspect, viewWidth, viewHeight, chromeTop, chromeBottom)
+        Offset(size[0], size[1])
     }
+    // The keyboard's height, read from the window rather than taken off the surface: «صفحات» does
+    // not take the inset, so the page keeps the fit and the anchor it has with the keyboard closed,
+    // and the keyboard only covers the bottom of it. Closed, this is 0.
+    val imeBottom = WindowInsets.ime.getBottom(density).toFloat()
+    val imeHeight = if (scrolling) 0f else imeBottom
     // The page's width in dp, kept for the file he exports: in «صفحات» it is the fitted page, and in
     // «تمرير» the sheet in the column says it (see onBounds below).
     LaunchedEffect(fitted, zoom) {
@@ -1310,6 +1346,12 @@ fun PdfReaderScreen(
         openText = id
         selectedText = id
         openTextPage = on
+        // A box placed by a tap opens a new one, in the same gesture that may have closed the last:
+        // the reveal starts over for it, with nothing kept from the box before it.
+        revealOwed = true
+        panBeforeReveal = null
+        userMoved = false
+        panChosen = null
         textPlace = false
         // The step just taken is the box and the words it will hold: the first letter does not
         // take a second one.
@@ -1383,6 +1425,10 @@ fun PdfReaderScreen(
         val box = layersOf(page).flatMap { it.texts }.firstOrNull { it.id == id } ?: return
         openBox(box)
         openTextPage = page
+        revealOwed = true
+        panBeforeReveal = null
+        userMoved = false
+        panChosen = null
     }
 
     /**
@@ -1417,6 +1463,136 @@ fun PdfReaderScreen(
         openBox(box)
         // The reader stays where he is: the box remembers the page it stands on instead.
         openTextPage = index
+        revealOwed = true
+        panBeforeReveal = null
+        userMoved = false
+        panChosen = null
+    }
+
+    // The keyboard changes the room he reads in, and a new height is the other time the box is
+    // brought into sight. Read as its own effect so the change is seen as a change, and not as the
+    // first frame.
+    var lastRoom by remember { mutableStateOf(viewHeight) }
+    LaunchedEffect(viewHeight) {
+        if (viewHeight != lastRoom) {
+            lastRoom = viewHeight
+            revealOwed = true
+        }
+    }
+
+    /**
+     * A box opened in «تمرير» comes into sight. The column now ends above the keyboard, so a box in
+     * the lower half of a page is no longer written in under it — but it can still be open and out
+     * of view, which is the same complaint. The column moves by the rule in [PdfPlacement.toShowBox].
+     *
+     * The sheet is not in the column's layout on the frame the box opens, and the words the page lays
+     * out in a new box arrive after it, so the effect waits for the sheet to be there instead of
+     * giving up on the first pass, and the first measure of the words finishes the look it started.
+     *
+     * A later measure starts nothing: the page lays its words out again whenever the column moves,
+     * and a reader who scrolled away from the open box is not pulled back to it for that.
+     */
+    LaunchedEffect(scrolling, openText, openTextPage, wordsStamp, viewHeight, barHeight) {
+        if (!scrolling) return@LaunchedEffect
+        if (!revealOwed) return@LaunchedEffect
+        val id = openText ?: return@LaunchedEffect
+        val on = openTextPage ?: return@LaunchedEffect
+        val box = layersOf(on).flatMap { it.texts }.firstOrNull { it.id == id } ?: return@LaunchedEffect
+        // The sheet arrives in the layout a frame or more after the box opens: wait for it.
+        val sheet = snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == on }
+        }.filterNotNull().first()
+        // The box may have been closed while the effect waited for the sheet: then nothing is moved.
+        if (openText != id) return@LaunchedEffect
+        // LazyListItemInfo.size is the item's height in pixels, not a Size.
+        val tall = sheet.size.toFloat()
+        // A box with no height of its own is as tall as the words the page laid out in it.
+        val words = wordsOn[id]
+        val highShare = if (box.high > 0f) box.high else (words?.get(3) ?: box.y) - box.y
+        val move = PdfPlacement.toShowBox(
+            top = sheet.offset + box.y * tall,
+            high = highShare.coerceAtLeast(0f) * tall,
+            viewHeight = viewHeight.toFloat(),
+            bottomRoom = barHeight,
+            margin = 24f * density.density,
+        )
+        if (move != 0f) listState.scrollBy(move)
+        // A box with a height of its own is in sight now. One that is as tall as its words is not,
+        // until the page has laid them out, so the look stays owed until that measure comes.
+        if (box.high > 0f || words != null) revealOwed = false
+    }
+
+    // In «صفحات» the room does not change with the keyboard any more, so the keyboard's own height is
+    // what says a look is owed: it is the other time the box is brought into sight. A page he has
+    // moved by hand is not looked at again for that box, so this asks for nothing once it is his.
+    var lastIme by remember { mutableStateOf(imeHeight) }
+    LaunchedEffect(imeHeight) {
+        if (imeHeight != lastIme) {
+            lastIme = imeHeight
+            if (imeHeight > 0f && !userMoved) revealOwed = true
+        }
+    }
+
+    /**
+     * A box opened in «صفحات» comes in front of him. The page keeps the fit and the anchor it has with
+     * the keyboard closed, which is what stops it shrinking and re-centring under his finger, so the
+     * keyboard covers the bottom of the page instead. The viewport moves by the smallest distance that
+     * puts the box in the band still in sight, by [PdfPlacement.toShowBox], and by nothing else: no
+     * change of scale, and no change of the page's place in the layout.
+     *
+     * The keyboard's height is the other time the box is brought into sight, and the first measure of
+     * the words finishes a look that started before they arrived. A later measure starts nothing, and
+     * a page he has moved by hand is never moved again for the same box.
+     */
+    LaunchedEffect(scrolling, openText, imeHeight, wordsStamp, revealOwed) {
+        if (scrolling) return@LaunchedEffect
+        if (!revealOwed || userMoved) return@LaunchedEffect
+        val id = openText ?: return@LaunchedEffect
+        val box = layersOf(page).flatMap { it.texts }.firstOrNull { it.id == id } ?: return@LaunchedEffect
+        if (fitted.y <= 0f || zoom <= 0f) return@LaunchedEffect
+        val words = wordsOn[id]
+        val highShare = if (box.high > 0f) box.high else ((words?.get(3) ?: box.y) - box.y)
+        // Where the box stands on the screen: the page is centred at the size he has brought it to, and
+        // pan is the place he has moved it to.
+        val tall = fitted.y * zoom
+        val top = (viewHeight - tall) / 2f + box.y * tall + pan.y
+        val move = PdfPlacement.toShowBox(
+            top = top,
+            high = highShare.coerceAtLeast(0f) * tall,
+            viewHeight = viewHeight - imeHeight,
+            bottomRoom = barHeight,
+            margin = 24f * density.density,
+        )
+        if (move != 0f) {
+            if (panBeforeReveal == null) panBeforeReveal = pan.y
+            // toShowBox says how far the page must go up; a growing pan takes it down.
+            pan = pan.copy(y = pan.y - move)
+        }
+        if (box.high > 0f || words != null) revealOwed = false
+    }
+
+    // The box has gone, or the keyboard: the page goes back where it stood before the reveal, whole,
+    // unless a hand has moved it since — then his place is the one that stays, kept inside the room
+    // the page has now.
+    LaunchedEffect(scrolling, openText, imeHeight) {
+        if (scrolling) return@LaunchedEffect
+        if (openText == null || imeHeight == 0f) {
+            // The room the page has once the keyboard and the strip lend it nothing: the ordinary
+            // edges, not the wider ones the reveal was given. Worked out before either branch, so a
+            // page he moved is kept inside them even when no reveal ever moved it.
+            val room = PdfPlacement.roomY(false, zoom, fitted.y, viewHeight.toFloat())
+            val before = panBeforeReveal
+            if (userMoved) {
+                pan = pan.copy(y = (panChosen ?: pan.y).coerceIn(-room, room))
+            } else if (before != null) {
+                pan = pan.copy(y = before.coerceIn(-room, room))
+            }
+            panBeforeReveal = null
+            panChosen = null
+            // The hand that moved the page belongs to the box he moved it in: a new box starts again,
+            // the same box with the keyboard back does not.
+            if (openText == null) userMoved = false
+        }
     }
 
     /** A box he has hold of follows his finger. */
@@ -1729,15 +1905,32 @@ fun PdfReaderScreen(
     fun roomX(at: Float): Float =
         PdfPlacement.roomX(scrolling, at, fittedNow.x, viewWidth.toFloat())
 
+    // While a box is open in «صفحات» the page may be moved as far as the keyboard and the strip
+    // cover it: the reveal puts it there, and a drag has to be able to move it without being snapped
+    // back. The two heights are exactly what covers the foot of the page then — the keyboard, which
+    // «صفحات» no longer takes off the surface, and the strip of tools standing over it — so the last
+    // line of the page can be brought into the band that is left. Closing the box takes the room away
+    // again, and the page is cut back to the ordinary edges.
+    val revealRoom = if (scrolling || openText == null) 0f else imeHeight + barHeight
+
     fun roomY(at: Float): Float =
-        PdfPlacement.roomY(scrolling, at, fittedNow.y, viewHeight.toFloat())
+        PdfPlacement.roomY(scrolling, at, fittedNow.y, viewHeight.toFloat()) + revealRoom
 
     /** A movement of his finger, answered by the rule: the lock holds, the edges stop him. */
     fun drag(dx: Float, dy: Float) {
+        val wasY = pan.y
         pan = Offset(
             PdfPlacement.movedX(pan.x, dx, roomX(zoom), lockX, heldX),
             PdfPlacement.movedY(pan.y, dy, roomY(zoom)),
         )
+        // His hand on the page in «صفحات» takes it out of the reveal's keeping: where he moved to is
+        // his, and the page is not moved again nor put back under him. A finger that moves no further
+        // than the edge allows has not moved it: the place is compared with the one it left.
+        // A movement of the reveal is not a hand on the page: it writes pan itself, never through here.
+        if (pan.y != wasY) {
+            userMoved = true
+            panChosen = pan.y
+        }
     }
 
     /** Bringing the page closer, and moving it, are one act: both happen inside his own edges. */
@@ -1745,12 +1938,22 @@ fun PdfReaderScreen(
         // Neither view shrinks past the width of the screen: once the page fits, the pinch stops.
         val floor = PdfPlacement.MIN_COLUMN
         val target = PdfPlacement.zoomedTo(zoom, factor, floor)
+        // The room the page will have at the size it is going to, worked out before either branch
+        // takes it there, and the ordinary one: the reveal's extra room is not his to keep.
+        val roomHere = PdfPlacement.roomY(scrolling, target, fittedNow.y, viewHeight.toFloat())
+        val wasY = pan.y
         if (!scrolling && target <= PdfPlacement.OWN_SIZE) {
             // Back at its own size there is nothing to hold, so the lock lets go by itself.
             zoom = 1f
             lockX = false
             heldX = 0f
             pan = Offset.Zero
+            // Coming back to its own size is a movement of his, and the page stays where it landed:
+            // the reveal must not bring back a place he held while the page was still closer.
+            if (pan.y != wasY) {
+                userMoved = true
+                panChosen = pan.y.coerceIn(-roomHere, roomHere)
+            }
             return
         }
         // A column narrower than the screen has nothing to move sideways, so the lock lets go.
@@ -1765,6 +1968,12 @@ fun PdfReaderScreen(
             PdfPlacement.movedX(pan.x + by.x, 0f, room, lockX, heldX),
             PdfPlacement.movedY(pan.y + by.y, 0f, roomY(target)),
         )
+        // A pinch that moves the page is his hand on it too, judged by the place it left as well: a
+        // pinch held at the edge changes nothing, and the reveal keeps the page.
+        if (pan.y != wasY) {
+            userMoved = true
+            panChosen = pan.y.coerceIn(-roomHere, roomHere)
+        }
     }
 
     /** Taking hold of the lock, or letting it go. It keeps the place the page is in right now. */
@@ -1792,6 +2001,11 @@ fun PdfReaderScreen(
             // In full screen the page uses the whole screen, camera cutout and curved edges
             // included; otherwise it keeps the safe area.
             .then(if (prefs.fullscreen) Modifier else Modifier.safeDrawingPadding())
+            // The keyboard is a part of the screen the column cannot use: taken off here, the
+            // column ends above the keyboard and scrolls, so a box in the lower half of a page is
+            // not written in under it. «صفحات» keeps the whole height instead — the page is fitted
+            // and centred as if the keyboard were closed, and the keyboard only covers its foot.
+            .then(if (scrolling) Modifier.imePadding() else Modifier)
             .onSizeChanged {
                 viewWidth = it.width
                 viewHeight = it.height
@@ -2125,7 +2339,12 @@ fun PdfReaderScreen(
                             onMoveBox = { id, dx, dy -> moveTextOn(index, id, dx, dy) },
                             onGrabBox = { id -> keepUndo(); movingText = id },
                             onDropBox = { movingText = null },
-                            onWords = { id, l, t, r, b -> wordsOn[id] = floatArrayOf(l, t, r, b) },
+                            // Only the open box's own measure moves the column: a box on another
+                            // page is measured as that page comes into view, and must not pull the
+                            // reader back to a box he has scrolled away from.
+                            onWords = { id, l, t, r, b ->
+                                if (keepWords(id, l, t, r, b) && id == openText) wordsStamp++
+                            },
                             onBounds = { area ->
                                 columnBounds[index] = area
                                 // In «تمرير» the sheet in the column is the page, and its width is
@@ -2260,7 +2479,9 @@ fun PdfReaderScreen(
                         onMoveText = { id, dx, dy -> moveText(id, dx, dy) },
                         onGrabText = { id -> keepUndo(); movingText = id },
                         onDropText = { movingText = null },
-                        onWords = { id, l, t, r, b -> wordsOn[id] = floatArrayOf(l, t, r, b) },
+                        onWords = { id, l, t, r, b ->
+                            if (keepWords(id, l, t, r, b) && id == openText) wordsStamp++
+                        },
                     )
                 } else if (showRenderError) {
                     Text(
@@ -3155,7 +3376,10 @@ fun PdfReaderScreen(
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .imePadding()
-                        .onGloballyPositioned { barTop = it.positionInParent().y },
+                        .onGloballyPositioned {
+                            barTop = it.positionInParent().y
+                            barHeight = it.size.height.toFloat()
+                        },
                 ) {
                     if (tool == EditTool.Text) {
                         // His writing strip, with the keyboard under it: the tools of a box of words
