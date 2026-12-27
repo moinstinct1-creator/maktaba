@@ -512,7 +512,12 @@ object Dictionaries {
      * the pack's own builder reduced it, then the entry's place in the index. When it is there the
      * lookup asks it instead of guessing, and when it is not the guesses above are all there is.
      */
-    private class Aliases(val names: Array<String>, val places: IntArray)
+    private class Aliases(
+        val names: Array<String>,
+        val places: IntArray,
+        /** Whether the file was in the order the search needs; a pack built by hand may not be. */
+        val sorted: Boolean,
+    )
 
     /**
      * The largest table of forms read into memory. It lives as long as the app does, so a pack
@@ -530,6 +535,8 @@ object Dictionaries {
         if (file.length() > MAX_ALIAS_BYTES) return null
         val names = ArrayList<String>()
         val places = ArrayList<Int>()
+        var sorted = true
+        var previous: String? = null
         runCatching {
             file.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 for (line in lines) {
@@ -538,13 +545,18 @@ object Dictionaries {
                     if (tab <= 0) continue
                     val place = line.substring(tab + 1).trim().toIntOrNull() ?: continue
                     if (place !in pack.keys.indices) continue
-                    names.add(line.substring(0, tab))
+                    val form = line.substring(0, tab)
+                    // A file out of order is not refused: it is read the long way round, because a
+                    // search that answers «مفيش» for a word the pack carries is worse than a slow one.
+                    if (previous != null && form < previous!!) sorted = false
+                    previous = form
+                    names.add(form)
                     places.add(place)
                 }
             }
         }.getOrNull() ?: return null
         if (names.isEmpty()) return null
-        val built = Aliases(names.toTypedArray(), places.toIntArray())
+        val built = Aliases(names.toTypedArray(), places.toIntArray(), sorted)
         return synchronized(cacheLock) {
             // The same rule as the index: a table read while the pack was being replaced may point
             // at places in the index that is no longer there.
@@ -558,7 +570,11 @@ object Dictionaries {
     private fun aliasAt(context: Context, id: String, pack: Loaded, form: String): Int? {
         if (form.isEmpty()) return null
         val table = aliasPack(context, id, pack) ?: return null
-        val at = table.names.binarySearch(form)
+        if (table.sorted) {
+            val at = table.names.binarySearch(form)
+            return if (at >= 0) table.places[at] else null
+        }
+        val at = table.names.indexOfFirst { it == form }
         return if (at >= 0) table.places[at] else null
     }
 
@@ -570,7 +586,13 @@ object Dictionaries {
      * its head words as they are written, diacritics and all, can never be found by a search that
      * asks in the reduced form, and saying so is better than answering with nothing.
      */
-    data class PackFault(val example: String, val checked: Int, val unsorted: Boolean)
+    data class PackFault(
+        val example: String,
+        val checked: Int,
+        val unsorted: Boolean,
+        /** The pack's table of forms is out of order: every search over it is a scan. */
+        val aliasesUnsorted: Boolean = false,
+    )
 
     internal fun packFault(context: Context, id: String, probe: Int = 10): PackFault? {
         val index = File(folder(context, id), "index.tsv")
@@ -587,6 +609,32 @@ object Dictionaries {
                 if (previous != null && k < previous!!) return PackFault(k, checked, true)
                 previous = k
             }
+        }
+        return null
+        // The table of forms answers a word its own forms do not: a pack whose table is out of
+        // order answers every search with a scan, and saying so is better than a slow silence.
+        val forms = File(folder(context, id), "aliases.tsv")
+        if (forms.isFile && forms.length() <= MAX_ALIAS_BYTES) {
+            var previous: String? = null
+            var lines = 0
+            var unsorted = false
+            runCatching {
+                forms.bufferedReader(Charsets.UTF_8).useLines { rows ->
+                    for (row in rows) {
+                        if (lines >= MAX_ALIAS_LINES) break
+                        val tab = row.indexOf('\t')
+                        if (tab <= 0) continue
+                        val form = row.substring(0, tab)
+                        lines++
+                        if (previous != null && form < previous!!) {
+                            unsorted = true
+                            break
+                        }
+                        previous = form
+                    }
+                }
+            }
+            if (unsorted) return PackFault("aliases.tsv", lines, false, true)
         }
         return null
     }

@@ -226,9 +226,45 @@ class Library(private val context: Context) {
         return text.map { if (it in '0'..'9') digits[it - '0'] else it }.joinToString("")
     }
 
+    /** How many copies of saved-over books are kept: a way back, not an archive. */
+    private val KEEP_BACKUPS = 8
+
+    /** The copy kept of a book's own file before the last save wrote over it. */
+    private fun backupOf(book: Book): File =
+        File(File(context.filesDir, "backups").apply { mkdirs() }, "${book.id}.pdf")
+
+    /** Whether the file is a PDF at all: a save that stopped halfway leaves one that is not. */
+    private fun isPdf(file: File): Boolean = runCatching {
+        if (!file.isFile || file.length() < 5L) return false
+        val head = ByteArray(5)
+        file.inputStream().use { it.read(head) }
+        String(head, Charsets.US_ASCII) == "%PDF-"
+    }.getOrDefault(false)
+
+    /**
+     * The copies are a way back from one bad save, not an archive: the oldest go first, so a phone
+     * that keeps saving never carries a second library of its own in the app's files.
+     */
+    private fun pruneBackups(keep: Int) {
+        runCatching {
+            val dir = File(context.filesDir, "backups")
+            val all = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }
+                ?: return
+            all.drop(keep).forEach { it.delete() }
+        }
+    }
+
     fun bookFile(book: Book): File {
         openedBooks[book.id] = book
         val own = File(booksDir, book.fileName)
+        // A book whose own file is gone or was cut short is put back from the copy kept before its
+        // last save: a book that opens to nothing is worse than a copy written again.
+        if (book.sourceUri == null && book.format.equals("PDF", true) && !isPdf(own)) {
+            val copy = backupOf(book)
+            if (copy.isFile && copy.length() > 0L) {
+                runCatching { copy.copyTo(own, overwrite = true) }
+            }
+        }
         val uri = book.sourceUri ?: return own
         // A book from his folder that has to be turned into an EPUB before it can be read. The copy
         // is made when he opens it and dropped when he leaves, so a folder costs him the space once,
@@ -327,7 +363,7 @@ class Library(private val context: Context) {
      */
     suspend fun saveOntoOriginal(book: Book, written: File): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val kept = File(File(context.filesDir, "backups").apply { mkdirs() }, "${book.id}.pdf")
+            val kept = backupOf(book)
             val uri = book.sourceUri
             if (uri != null) {
                 // A file in his own folder: the old bytes are read out first, then the new file is
@@ -351,6 +387,7 @@ class Library(private val context: Context) {
                     }
                     return@withContext Result.failure(ImportError("تعذّر إتمام الحفظ؛ الملف كما كان."))
                 }
+                pruneBackups(KEEP_BACKUPS)
                 return@withContext Result.success(kept.absolutePath)
             }
             val target = File(booksDir, book.fileName)
@@ -362,6 +399,7 @@ class Library(private val context: Context) {
                 fresh.delete()
                 return@withContext Result.failure(ImportError("تعذّر إتمام الحفظ؛ الملف كما كان."))
             }
+            pruneBackups(KEEP_BACKUPS)
             Result.success(kept.absolutePath)
         } catch (error: Throwable) {
             Result.failure(ImportError("تعذّر إتمام الحفظ؛ الملف كما كان."))
@@ -1433,6 +1471,8 @@ class Library(private val context: Context) {
         // The file he brought in goes with the book, so nothing is left behind unseen.
         book.originalFile?.let { File(booksDir, it).delete() }
         book.coverFile?.let { File(it).delete() }
+        // The copy kept before the last save goes with the book it was kept for.
+        backupOf(book).delete()
         db.books().delete(book.id)
     }
 

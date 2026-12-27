@@ -145,6 +145,11 @@ class NotesState(
      */
     var deleter: ((Note) -> Unit)? = null
 
+    /** A page that keeps what it deleted takes the hook with it when it goes. */
+    fun releaseDeleter() {
+        deleter = null
+    }
+
     fun remove(note: Note) {
         opened = null
         val kept = deleter

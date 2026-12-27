@@ -1185,6 +1185,11 @@ fun PdfReaderScreen(
     // «حذف» من القائمة أو من بطاقة الملاحظة يمرّ من هنا، فيبقى المنذوف في اليد ويُعرض «تراجع».
     // والكتاب لا يضبط هذا، فيحذف ملاحظاته كما كانت تحذف.
     SideEffect { notes.deleter = { gone -> deleteMark(gone.id) } }
+    DisposableEffect(notes) {
+        // The undo of a deleted note belongs to this page: leaving takes the hook with it, so a
+        // list opened later deletes as it always did instead of reaching into a screen that is gone.
+        onDispose { notes.releaseDeleter() }
+    }
 
     /** The light goes, the words stay: a highlight with nothing written on it goes with the light. */
     fun eraseHighlight(id: String) {
