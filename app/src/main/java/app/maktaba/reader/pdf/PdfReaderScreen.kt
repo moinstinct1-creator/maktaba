@@ -439,20 +439,20 @@ fun PdfReaderScreen(
     // as shares of the page. A finger on the words is a finger on the box, and the empty part of a
     // wide frame is the page.
     val wordsOn = remember { HashMap<Long, FloatArray>() }
-    /** Goes up when a page has laid out the words of a box, so the column knows to look again. */
+    /** Goes up when the page has laid out the words of the open box, so the column looks again. */
     var wordsStamp by remember { mutableStateOf(0) }
 
     /**
-     * The words a page has laid out in a box, kept for the finger that lands on them. The count goes
-     * up only when they have really changed, so a pass of the layout that says the same thing does
-     * not send the column looking again.
+     * The words a page has laid out in a box, kept for the finger that lands on them. Says whether
+     * they have really changed, so a pass of the layout that says the same thing costs nothing, and
+     * the caller decides whether that change is the open box's business.
      */
-    fun keepWords(id: Long, l: Float, t: Float, r: Float, b: Float) {
+    fun keepWords(id: Long, l: Float, t: Float, r: Float, b: Float): Boolean {
         val after = floatArrayOf(l, t, r, b)
         val before = wordsOn[id]
-        if (before != null && before.contentEquals(after)) return
+        if (before != null && before.contentEquals(after)) return false
         wordsOn[id] = after
-        wordsStamp++
+        return true
     }
     var editing by remember { mutableStateOf(false) }
     var pagesInk by remember(loaded.id) { mutableStateOf<Map<Int, List<InkLayer>>>(emptyMap()) }
@@ -2179,7 +2179,12 @@ fun PdfReaderScreen(
                             onMoveBox = { id, dx, dy -> moveTextOn(index, id, dx, dy) },
                             onGrabBox = { id -> keepUndo(); movingText = id },
                             onDropBox = { movingText = null },
-                            onWords = { id, l, t, r, b -> keepWords(id, l, t, r, b) },
+                            // Only the open box's own measure moves the column: a box on another
+                            // page is measured as that page comes into view, and must not pull the
+                            // reader back to a box he has scrolled away from.
+                            onWords = { id, l, t, r, b ->
+                                if (keepWords(id, l, t, r, b) && id == openText) wordsStamp++
+                            },
                             onBounds = { area ->
                                 columnBounds[index] = area
                                 // In «تمرير» the sheet in the column is the page, and its width is
@@ -2314,7 +2319,9 @@ fun PdfReaderScreen(
                         onMoveText = { id, dx, dy -> moveText(id, dx, dy) },
                         onGrabText = { id -> keepUndo(); movingText = id },
                         onDropText = { movingText = null },
-                        onWords = { id, l, t, r, b -> keepWords(id, l, t, r, b) },
+                        onWords = { id, l, t, r, b ->
+                            if (keepWords(id, l, t, r, b) && id == openText) wordsStamp++
+                        },
                     )
                 } else if (showRenderError) {
                     Text(
