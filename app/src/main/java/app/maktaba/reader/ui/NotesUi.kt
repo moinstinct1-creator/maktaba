@@ -138,8 +138,20 @@ class NotesState(
         }
     }
 
+    /**
+     * «حذف»: a note leaves the list. A page that keeps the deleted note in hand, so «تراجع» can
+     * bring it back, sets [deleter] and does the deleting itself; a book sets nothing and the note is
+     * deleted here, exactly as before.
+     */
+    var deleter: ((Note) -> Unit)? = null
+
     fun remove(note: Note) {
         opened = null
+        val kept = deleter
+        if (kept != null) {
+            kept(note)
+            return
+        }
         scope.launch {
             library.deleteNote(note.id)
             notes = library.notesFor(bookId)

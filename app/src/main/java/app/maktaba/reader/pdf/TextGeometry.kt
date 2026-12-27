@@ -97,7 +97,15 @@ object TextGeometry {
      */
     fun writesRightToLeft(box: InkText): Boolean {
         if (box.direction == 1) return false
-        for (ch in box.text) {
+        return writesRightToLeft(box.text)
+    }
+
+    /**
+     * The same question asked of words that stand on their own: the quote a mark keeps. A mark has
+     * no box and no direction of its own, so its words are read the way the page would read them.
+     */
+    fun writesRightToLeft(text: String): Boolean {
+        for (ch in text) {
             when {
                 ch in '\u0590'..'\u08FF' -> return true
                 ch in '\uFB1D'..'\uFDFF' || ch in '\uFE70'..'\uFEFF' -> return true
@@ -201,5 +209,30 @@ object TextGeometry {
     fun wordsHold(box: InkText, words: FloatArray?, px: Float, py: Float, slack: Float = 0.02f): Boolean {
         val r = if (words != null) wordsRect(box, words) else box.rect()
         return px >= r[0] - slack && px <= r[2] + slack && py >= r[1] - slack && py <= r[3] + slack
+    }
+
+    /** How big «علامة الملاحظة» is, as a share of the page's width, and the bounds it may take. */
+    const val NOTE_TAG = 0.022f
+    const val NOTE_TAG_MIN = 0.008f
+    const val NOTE_TAG_MAX = 0.05f
+
+    /**
+     * «علامة الملاحظة»: the small square that says a marked passage carries words he wrote. It
+     * stands at the end of the passage's last line, on the side the writing finishes at, so it
+     * never sits on the words themselves: the left of an Arabic line, the right of a Latin one.
+     * [band] is left, top, right and bottom as shares of the page, and the answer is the same kind
+     * of rectangle, held inside the sheet on every side so a passage that reaches the margin keeps
+     * its mark on the paper.
+     */
+    fun noteMarker(band: FloatArray, rightToLeft: Boolean, size: Float = NOTE_TAG): FloatArray {
+        val s = size.coerceIn(NOTE_TAG_MIN, NOTE_TAG_MAX)
+        val x = if (rightToLeft) band[0] - s else band[2]
+        val middle = (band[1] + band[3]) / 2f
+        return floatArrayOf(
+            x.coerceIn(0f, 1f - s),
+            (middle - s / 2f).coerceIn(0f, 1f - s),
+            s,
+            s,
+        )
     }
 }
