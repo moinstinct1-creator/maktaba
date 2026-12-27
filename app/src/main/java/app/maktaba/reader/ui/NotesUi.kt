@@ -124,7 +124,7 @@ class NotesState(
             // The row is asked of the library when the list in hand does not hold it: a list one
             // step behind would make a second note of the one he is changing.
             val existing = draft.id?.let { id ->
-                notes.firstOrNull { it.id == id } ?: library.note(id)
+                notes.firstOrNull { it.id == id } ?: library.noteById(id)
             }
             val note = existing?.copy(note = text.trim(), colour = colour)
                 ?: Note(

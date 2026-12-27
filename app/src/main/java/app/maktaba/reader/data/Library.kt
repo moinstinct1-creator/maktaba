@@ -151,7 +151,7 @@ class Library(private val context: Context) {
     }
 
     /** One note by its id, whatever the list in hand holds. */
-    suspend fun note(id: String): Note? = withContext(Dispatchers.IO) { db.notes().get(id) }
+    suspend fun noteById(id: String): Note? = withContext(Dispatchers.IO) { db.notes().get(id) }
 
     suspend fun putNote(note: Note): Unit = withContext(Dispatchers.IO) {
         runCatching { db.notes().put(note) }.let { }

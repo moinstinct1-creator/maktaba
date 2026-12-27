@@ -696,6 +696,8 @@ fun PdfReaderScreen(
         saving = true
         saveNote = null
         scope.launch {
+            // Counted where the marks are read, said after the file is written.
+            var pageMissing = 0
             val written = withContext(Dispatchers.IO) {
                 val draft = File(context.cacheDir, "maktaba-${System.currentTimeMillis()}.pdf")
                 // The faces a box may carry, so the exported file keeps the one he wrote in, and
@@ -707,7 +709,7 @@ fun PdfReaderScreen(
                 // A note whose record carries no page cannot be drawn on a page: it is counted and
                 // said out loud, because a highlight that leaves without a word is a lie about the
                 // file he is keeping.
-                val pageMissing = everyNote.count { PdfMarks.pageOf(it.cfi) == null }
+                pageMissing = everyNote.count { PdfMarks.pageOf(it.cfi) == null }
                 val marked = everyNote
                     .mapNotNull { note ->
                         PdfMarks.markOf(
