@@ -37,10 +37,39 @@ jobs:
       - name: Compile the release Kotlin
         run: ./gradlew --no-daemon :app:compileReleaseKotlin
 
+      # Robolectric fetches the android-all jar it runs against from Maven the first time a test
+      # needs it. That fetch is the one part of the suite that needs the network, and a blip in it
+      # failed every Robolectric test at once — a MavenArtifactFetcher assertion, not a failing
+      # test. It is kept between runs here, so the jar is downloaded once and reused.
+      - name: Keep Robolectric's android-all jar
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-4.14.1-${{ hashFiles('app/build.gradle.kts', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-4.14.1-
+
       # The tests run on the debug variant: the Compose test manifest is a debug dependency, and
       # the sources under test are the same either way.
+      #
+      # Only a failed jar fetch is retried: it is the network, not the code, and it takes the whole
+      # suite with it. A test that really fails fails once and stops.
       - name: Unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/tests-$attempt.log"
+            ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            if [ "$attempt" -lt 3 ] && grep -q "MavenArtifactFetcher" "$log"; then
+              echo "::warning::Robolectric could not fetch its android-all jar on attempt $attempt of 3; retrying in 20s"
+              sleep 20
+              continue
+            fi
+            exit "$status"
+          done
+          exit 1
 
       - name: Test report
         if: always()
