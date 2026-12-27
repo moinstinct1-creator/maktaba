@@ -21,7 +21,9 @@ class TextGeometryTest {
     fun aBoxIsKeptInsideTheSheetWhenItIsPlacedAtTheRightEdge() {
         val placed = TextGeometry.placement(0.95f, 0.5f)
         assertTrue("the box must not run off the right edge", placed[0] + placed[2] <= 1.0001f)
-        assertEquals(0f, placed[0], 0.0001f)
+        // The clamp keeps as much of the tap as the sheet allows, so the box opens at 1 - its own
+        // width: the edge it is put at is the right edge, not the left one.
+        assertEquals(1f - TextGeometry.OPEN_WIDE, placed[0], 0.0001f)
     }
 
     @Test
