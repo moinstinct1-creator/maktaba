@@ -392,7 +392,7 @@ object DocxToPdf {
                     // It would not fit the foot of the page its marker is on: it stands here, and
                     // the page says that it moved rather than cutting a word of it.
                     val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = 0x99000000
+                        color = 0x99000000.toInt()
                         textSize = look.sizePt * 0.62f
                         typeface = face
                     }
