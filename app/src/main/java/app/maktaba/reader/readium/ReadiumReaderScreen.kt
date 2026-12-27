@@ -508,25 +508,21 @@ fun ReadiumReaderScreen(
                         val word = quote.trim()
                         handle.clearSelection()
                         scope.launch {
-                            val pack = Dictionaries.GCIDE
-                            val found = withContext(Dispatchers.IO) {
-                                if (Dictionaries.installed(context, pack)) {
-                                    Dictionaries.lookup(context, pack, word)
-                                } else {
-                                    null
-                                }
+                            // The same order the PDF reader asks in: the Arabic packs first, the
+                            // English one last, so a word Arabic knows is never answered in English.
+                            val answer = withContext(Dispatchers.IO) {
+                                Dictionaries.lookUp(context, word)
                             }
-                            if (found != null) {
-                                meaning = found
-                                meaningNote = null
-                            } else {
+                            if (answer == null) {
                                 meaning = null
-                                meaningNote = if (Dictionaries.installed(context, pack)) {
-                                    "لم يُعثر على «$word» في القاموس."
-                                } else {
-                                    "لم يُنزَّل قاموس بعد. تجده في الإعدادات › القواميس، " +
-                                        "وحجمه يُعرض قبل التنزيل."
-                                }
+                                meaningNote = "لم يُنزَّل قاموس بعد. تجده في الإعدادات › القواميس، " +
+                                    "وحجمه يُعرض قبل التنزيل."
+                            } else if (answer.first == null) {
+                                meaning = null
+                                meaningNote = "لم يُعثر على «$word» في القواميس المثبَّتة."
+                            } else {
+                                meaning = answer.first
+                                meaningNote = null
                             }
                         }
                     },
@@ -561,7 +557,11 @@ fun ReadiumReaderScreen(
                     val found = meaning
                     if (found != null) {
                         Text(
-                            "بحث عن: ${found.looked}",
+                            if (found.derived) {
+                                "أقرب مدخل · من «${found.looked}»"
+                            } else {
+                                "بحث عن: ${found.looked}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

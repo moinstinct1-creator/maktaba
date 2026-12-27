@@ -64,6 +64,9 @@ fun DictionariesScreen(
     var results by remember { mutableStateOf<List<Dictionaries.Meaning>>(emptyList()) }
     var opened by remember { mutableStateOf<Dictionaries.Meaning?>(null) }
     var searched by remember { mutableStateOf(false) }
+    // The packs the last search asked, with what each one holds: a word that is not there is
+    // answered by saying where it was looked for, not by an empty screen.
+    var searchedPacks by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -113,7 +116,7 @@ fun DictionariesScreen(
                         return@OutlinedTextField
                     }
                     scope.launch {
-                        val packs = Dictionaries.OFFERS.map { it.id }
+                        val packs = Dictionaries.ORDER
                             .filter { Dictionaries.installed(context, it) }
                         val found = withContext(Dispatchers.IO) {
                             val out = ArrayList<Dictionaries.Meaning>()
@@ -122,6 +125,11 @@ fun DictionariesScreen(
                                 if (out.size >= 20) break
                             }
                             out.take(20)
+                        }
+                        searchedPacks = packs.map { id ->
+                            val name = Dictionaries.OFFERS.firstOrNull { it.id == id }?.name ?: id
+                            val count = Dictionaries.entries(context, id)
+                            if (count != null) "$name ($count مدخل)" else name
                         }
                         results = found
                         searched = true
@@ -133,7 +141,15 @@ fun DictionariesScreen(
             )
             if (searched && results.isEmpty()) {
                 Spacer(Modifier.height(6.dp))
-                Text("لا مدخل بهذه الكلمة في القواميس المثبَّتة.", fontSize = 12.sp, color = Soft)
+                Text(
+                    if (searchedPacks.isEmpty()) {
+                        "لم يُنزَّل قاموس بعد. تجده في هذه الصفحة، وحجمه يُعرض قبل التنزيل."
+                    } else {
+                        "لا مدخل بهذه الكلمة في: ${searchedPacks.joinToString("، ")}."
+                    },
+                    fontSize = 12.sp,
+                    color = Soft,
+                )
             }
             results.forEach { found ->
                 Row(
@@ -259,6 +275,24 @@ fun DictionariesScreen(
                                         .padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
                             }
+                        }
+                        // An index whose keys are not written the way the search asks for them
+                        // answers nothing at all, and looks like an empty dictionary. It is said
+                        // here, where he can see it, instead of in an empty result.
+                        val fault = remember(tick, offer.id) { Dictionaries.packFault(context, offer.id) }
+                        if (fault != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                if (fault.unsorted) {
+                                    "ترتيب مفاتيح هذه الحزمة مقلوب، فلا يجدها البحث " +
+                                        "(فُحص ${fault.checked} مفاتيح)."
+                                } else {
+                                    "مفاتيح هذه الحزمة غير مطابقة، مثال: ${fault.example} " +
+                                        "(فُحص ${fault.checked} مفاتيح)."
+                                },
+                                fontSize = 11.sp,
+                                color = Accent,
+                            )
                         }
                     } else {
                         Text(

@@ -23,6 +23,31 @@ object Dictionaries {
     const val TAJ = "taj"
     const val ASAS = "asas"
 
+    /**
+     * The packs a lookup walks, in the order he reads: the Arabic four first, the English one last.
+     * Both readers and the dictionary's own field ask in this order, so a word one of them finds is
+     * never a word another misses.
+     */
+    val ORDER = listOf(LISAN, QAMUS, TAJ, ASAS, GCIDE)
+
+    /** How a head word was reached from the word he selected, from the surest to the loosest. */
+    enum class Match {
+        /** The word itself is a head word. */
+        EXACT,
+
+        /** The word with its article off: «الكتاب» asked as «كتاب». */
+        ARTICLE,
+
+        /** The word with a plural, a possessive or a feminine ending off. */
+        SUFFIX,
+
+        /** The root the word was built on, or the pattern it was cast in: «الكتاب» is «كتب». */
+        ROOT,
+
+        /** A leading letter read as a prefix: the last resort, and the one that can be wrong. */
+        GUESS,
+    }
+
     /** A pack the app can offer: what it is, what it costs to fetch, and where it comes from. */
     data class Offer(
         val id: String,
@@ -39,7 +64,14 @@ object Dictionaries {
         val looked: String,
         val text: String,
         val pack: String,
-    )
+        val match: Match = Match.EXACT,
+    ) {
+        /**
+         * True when the entry is the word's root or a guess rather than the word itself. The card
+         * says so: a meaning that was reached by a guess is never shown as the word's own meaning.
+         */
+        val derived: Boolean get() = match == Match.ROOT || match == Match.GUESS
+    }
 
     /**
      * The English one is GCIDE, the GNU dictionary: GPLv3, and the pack carries its licence and the
@@ -128,7 +160,11 @@ object Dictionaries {
         return OFFERS.firstOrNull { it.id == id }?.url?.takeIf { it.isNotBlank() }
     }
 
-    fun remove(context: Context, id: String): Boolean = folder(context, id).deleteRecursively()
+    fun remove(context: Context, id: String): Boolean {
+        loaded.remove(id)
+        aliases.remove(id)
+        return folder(context, id).deleteRecursively()
+    }
 
     // ---- reading a pack -------------------------------------------------------
 
@@ -171,19 +207,32 @@ object Dictionaries {
         return pack
     }
 
-    /** What the card shows for a word he selected, or null when the pack has nothing for it. */
+    /**
+     * What the card shows for a word he selected, or null when the pack has nothing for it. The
+     * pack's own index of forms answers when the word's own forms do not: a pack that was built
+     * with one knows what «استعانوا» is, and there is nothing left to guess.
+     */
     fun lookup(context: Context, id: String, selected: String): Meaning? {
         val pack = load(context, id) ?: return null
         val word = selected.trim().replace(Regex("\\s+"), " ")
         if (word.isEmpty()) return null
         for (candidate in candidates(word)) {
-            val at = pack.keys.binarySearch(candidate)
+            val at = pack.keys.binarySearch(candidate.form)
             if (at >= 0) {
                 val text = read(pack, at) ?: continue
-                return Meaning(head = text.substringBefore('\n'), looked = candidate, text = text, pack = id)
+                return Meaning(
+                    head = text.substringBefore('\n'),
+                    looked = candidate.form,
+                    text = text,
+                    pack = id,
+                    match = candidate.match,
+                )
             }
         }
-        return null
+        val base = key(word)
+        val alias = aliasAt(context, id, pack, base) ?: return null
+        val text = read(pack, alias) ?: return null
+        return Meaning(text.substringBefore('\n'), base, text, id, Match.EXACT)
     }
 
     /**
@@ -197,19 +246,30 @@ object Dictionaries {
         if (base.isEmpty()) return emptyList()
         val out = ArrayList<Meaning>()
         for (candidate in candidates(typed)) {
-            val at = pack.keys.binarySearch(candidate)
+            val at = pack.keys.binarySearch(candidate.form)
             if (at >= 0) {
                 val text = read(pack, at) ?: continue
-                out += Meaning(text.substringBefore('\n'), candidate, text, id)
+                out += Meaning(text.substringBefore('\n'), candidate.form, text, id, candidate.match)
             }
+        }
+        if (out.isEmpty()) {
+            val alias = aliasAt(context, id, pack, base)
+            val text = alias?.let { read(pack, it) }
+            if (text != null) out += Meaning(text.substringBefore('\n'), base, text, id, Match.EXACT)
         }
         if (out.isEmpty()) {
             var at = pack.keys.binarySearch(base)
             if (at < 0) at = -at - 1
             var i = at
             while (i < pack.keys.size && out.size < limit && pack.keys[i].startsWith(base)) {
-                val text = read(pack, i) ?: continue
-                out += Meaning(text.substringBefore('\n'), pack.keys[i], text, id)
+                val text = read(pack, i)
+                if (text == null) {
+                    // A pack whose index points past its own text: step over the entry and carry
+                    // on. This loop must always move forward, or the search never answers.
+                    i++
+                    continue
+                }
+                out += Meaning(text.substringBefore('\n'), pack.keys[i], text, id, Match.EXACT)
                 i++
             }
         }
@@ -233,7 +293,7 @@ object Dictionaries {
      * a hamza on its own is dropped. A builder that wrote the pack and a reader that looks in it
      * must agree on this, so the pack's own keys are made by the same rule.
      */
-    private fun key(word: String): String {
+    internal fun key(word: String): String {
         val out = StringBuilder()
         for (raw in word.lowercase()) {
             var c = raw
@@ -259,87 +319,249 @@ object Dictionaries {
     }
 
     /**
+     * One form a pack may keep the word under, and how sure that form is. The order of the list is
+     * the order of certainty, and the card reads it: a form reached by a guess is never shown as
+     * the word's own meaning.
+     */
+    internal data class Candidate(val form: String, val match: Match)
+
+    /**
      * The word as he selected it, then the forms a dictionary keeps it under: a plural, a verb's
      * ending, a possessive. English first, because that is the pack this build carries.
      */
-    private fun candidates(word: String): List<String> {
+    internal fun candidates(word: String): List<Candidate> {
         val base = key(word)
-        val out = LinkedHashSet<String>()
-        if (base.isEmpty()) return out.toList()
-        out += base
-        if (base.endsWith("'s")) out += base.dropLast(2)
-        if (base.endsWith("ies") && base.length > 4) out += base.dropLast(3) + "y"
-        if (base.endsWith("es") && base.length > 3) out += base.dropLast(2)
-        if (base.endsWith("s") && base.length > 3) out += base.dropLast(1)
-        if (base.endsWith("ied") && base.length > 4) out += base.dropLast(3) + "y"
+        val forms = LinkedHashMap<String, Match>()
+        fun add(form: String, match: Match) {
+            if (form.isNotEmpty() && form !in forms) forms[form] = match
+        }
+        if (base.isEmpty()) return emptyList()
+        add(base, Match.EXACT)
+        if (base.endsWith("'s")) add(base.dropLast(2), Match.SUFFIX)
+        if (base.endsWith("ies") && base.length > 4) add(base.dropLast(3) + "y", Match.SUFFIX)
+        if (base.endsWith("es") && base.length > 3) add(base.dropLast(2), Match.SUFFIX)
+        if (base.endsWith("s") && base.length > 3) add(base.dropLast(1), Match.SUFFIX)
+        if (base.endsWith("ied") && base.length > 4) add(base.dropLast(3) + "y", Match.SUFFIX)
         if (base.endsWith("ed") && base.length > 3) {
-            out += base.dropLast(2)
-            out += base.dropLast(1)
+            add(base.dropLast(2), Match.SUFFIX)
+            add(base.dropLast(1), Match.SUFFIX)
         }
         if (base.endsWith("ing") && base.length > 4) {
-            out += base.dropLast(3)
-            out += base.dropLast(3) + "e"
+            add(base.dropLast(3), Match.SUFFIX)
+            add(base.dropLast(3) + "e", Match.SUFFIX)
         }
-        if (base.endsWith("ly") && base.length > 4) out += base.dropLast(2)
+        if (base.endsWith("ly") && base.length > 4) add(base.dropLast(2), Match.SUFFIX)
 
-        // Arabic: «وكتبها» has to reach «كتب», and «الكتاب» has to reach «كتاب» — or, in a
-        // root-ordered dictionary, «كتب». The order is the whole of it, and it is the order of
-        // certainty: what he selected, then with its article off, then the endings it takes in a
-        // sentence, then the root the pattern was built on, and only last the guesses — a leading
-        // letter taken for a prefix, which can turn «كتاب» into «تاب» if it is tried too early.
+        // «وكتبها» has to reach «كتب», and «الكتاب» has to reach «كتاب» — or, in a root-ordered
+        // dictionary, «كتب». The order is the whole of it, and it is the order of certainty: what
+        // he selected, then with its article off, then the endings it takes in a sentence, then the
+        // root the pattern was built on, and only last the guesses — a leading letter taken for a
+        // prefix, which can turn «كتاب» into «تاب» if it is tried too early.
         val arabic = base.any { it in '\u0600'..'\u06FF' }
         if (arabic) {
-            val forms = LinkedHashSet<String>()
-            fun stripVowels(word: String): String = word.filterNot { it == 'ا' || it == 'و' || it == 'ي' }
-            // The root of a form, two ways: the long vowels out (كتاب -> كتب), and the long
-            // vowels out with the last letter kept, because a final one can be the root's own
-            // third letter (تلاو -> تلو). The kept one is asked first: where the last letter is
-            // a consonant the two answers are the same word.
-            fun rootsOf(word: String): List<String> {
-                if (word.isEmpty()) return emptyList()
-                val body = word.dropLast(1).filterNot { it == 'ا' || it == 'و' || it == 'ي' }
-                return listOf(body + word.last(), stripVowels(word))
+            if (base.startsWith("ال") && base.length > 3) add(base.drop(2), Match.ARTICLE)
+            // An article behind a conjunction or a preposition: «والكتاب», «بالكتاب».
+            for (prefix in listOf("وال", "فال", "بال", "كال", "ولل", "فلل", "لل")) {
+                if (base.startsWith(prefix) && base.length > prefix.length + 2) {
+                    add(base.drop(prefix.length), Match.ARTICLE)
+                }
             }
-
-            forms += base
-            if (base.startsWith("ال") && base.length > 3) forms += base.drop(2)
-            // The endings, on every form reached so far.
-            for (form in forms.toList()) {
-                for (suffix in listOf(
-                    "ها", "هما", "هم", "هن", "كم", "كن", "نا", "ات", "ون", "ين", "ان", "ي", "ا", "ه",
-                )) {
+            for (form in forms.keys.toList()) {
+                for (suffix in SUFFIXES) {
                     if (form.length > suffix.length + 1 && form.endsWith(suffix)) {
-                        forms += form.dropLast(suffix.length)
+                        // A single letter taken off a three-letter word leaves two letters at
+                        // best, and mostly noise: the root step is the one to ask.
+                        if (suffix.length == 1 && form.length < 4) continue
+                        add(form.dropLast(suffix.length), Match.SUFFIX)
                     }
                 }
             }
             // The root the pattern was built on: the long vowels are the pattern's, not the root's.
-            // It comes before any letter is taken for a prefix, because «كتاب» is not «تاب»; and
-            // the shortest form is asked first, because the ending has to come off before the root
+            // The shortest form is asked first, because the ending has to come off before the root
             // is read: «تلاوة» is «تلو», while the same root off the undropped ending is «تله».
-            for (form in forms.toList().sortedBy { it.length }) {
+            for (form in forms.keys.sortedBy { it.length }) {
                 for (root in rootsOf(form)) {
-                    if (root.length >= 2 && root != form) forms += root
+                    if (root.length >= 2 && root != form) add(root, Match.ROOT)
                 }
             }
-            // The guesses, last: a leading و ف ب ك ل read as a prefix, then a participle's or an
-            // imperfect verb's leading letter, each with the long vowels taken off as well.
-            for (form in forms.toList()) {
+            // The patterns a root is cast in, which no single rule reaches: «استعانوا» is «عون» and
+            // «استخراج» is «خرج».
+            for (form in forms.keys.toList()) {
+                for (root in rootOfPattern(form)) add(root, Match.ROOT)
+            }
+            // The guesses, last: a leading و ف ب ك ل read as a prefix.
+            for (form in forms.keys.toList()) {
                 for (prefix in listOf("و", "ف", "ب", "ك", "ل")) {
-                    if (form.length > 3 && form.startsWith(prefix)) forms += form.drop(1)
+                    if (form.length > 3 && form.startsWith(prefix)) add(form.drop(1), Match.GUESS)
                 }
             }
-            for (form in forms.toList()) {
+            // Then a participle's or an imperfect verb's leading letter, with the long vowels out:
+            // «معلم» reaches «علم» and «مكتب» reaches «كتب».
+            for (form in forms.keys.toList()) {
                 for (prefix in listOf("م", "ت", "ن", "ي", "ا")) {
                     if (form.length > 3 && form.startsWith(prefix)) {
                         val root = stripVowels(form.drop(1))
-                        if (root.length >= 2) forms += root
+                        if (root.length == 3) add(root, Match.ROOT)
                     }
                 }
             }
-            out += forms
         }
-        return out.toList()
+        return forms.map { Candidate(it.key, it.value) }
+    }
+
+    /** The endings a word takes in a sentence: a plural, a possessive, a feminine. */
+    private val SUFFIXES = listOf(
+        "هما", "كما", "تما", "ها", "هم", "هن", "كم", "كن", "نا", "ات", "ون", "ين", "ان", "وا", "ية",
+        "تم", "تن", "ه", "ي", "ا", "و", "ت",
+    )
+
+    private fun stripVowels(word: String): String =
+        word.filterNot { it == 'ا' || it == 'و' || it == 'ي' }
+
+    /**
+     * The root of a form, two ways: the long vowels out (كتاب -> كتب), and the long vowels out with
+     * the last letter kept, because a final one can be the root's own third letter (تلاو -> تلو).
+     */
+    private fun rootsOf(word: String): List<String> {
+        if (word.isEmpty()) return emptyList()
+        val body = stripVowels(word.dropLast(1))
+        return listOf(body + word.last(), stripVowels(word))
+    }
+
+    /**
+     * The root of a word cast in one of the patterns this rule knows by name: استفعال and استفعل
+     * («استعانوا» is است + عان, «استخراج» is است + خراج), افتعال and افتعل («اجتهاد» is ا + ج + ت +
+     * هاد), and تفعيل, تفعّل, مفعول, مفعال, فعّال, فعالة, which are the word with the pattern's own
+     * first letter off and the long vowels out. Nothing beyond these six is guessed here; anything
+     * else is left to the root step and to the last-resort guesses, in that order.
+     */
+    private fun rootOfPattern(form: String): List<String> {
+        val out = ArrayList<String>()
+        if (form.length >= 6 && form.startsWith("است")) out += rootLetters(form.drop(3))
+        if (form.length >= 5 && form[0] == 'ا' && form[2] == 'ت') {
+            out += rootLetters(form[1].toString() + form.drop(3))
+        }
+        if (form.length >= 4 && form[0] in PATTERN_LETTERS) {
+            val bare = stripVowels(form.drop(1))
+            if (bare.length == 3) out += bare
+        }
+        return out
+    }
+
+    /** The letters a pattern puts in front of the root: a participle's م and an imperfect's ت ن ي ا. */
+    private val PATTERN_LETTERS = listOf('م', 'ت', 'ن', 'ي', 'ا')
+
+    /**
+     * A root's letters out of a pattern's stem: the long vowels belong to the pattern. When two
+     * letters are left the root is hollow or defective and its third letter can only be a long
+     * vowel, so «عان» offers «عون» and «عين» and the pack decides which of them it has.
+     */
+    private fun rootLetters(stem: String): List<String> {
+        val bare = stripVowels(stem)
+        if (bare.length >= 3) return listOf(bare)
+        if (bare.length == 2) {
+            val first = bare[0]
+            val last = bare[1]
+            return listOf("$firstو$last", "$firstي$last", "$first${last}و", "$first${last}ي")
+        }
+        return emptyList()
+    }
+
+    // ---- the pack's own index of forms ---------------------------------------
+
+    /**
+     * A pack may carry `aliases.tsv`: one line for every form its entries answer to, the form as
+     * the pack's own builder reduced it, then the entry's place in the index. When it is there the
+     * lookup asks it instead of guessing, and when it is not the guesses above are all there is.
+     */
+    private class Aliases(val names: Array<String>, val places: IntArray)
+
+    private val aliases = HashMap<String, Aliases>()
+
+    private fun aliasPack(context: Context, id: String, pack: Loaded): Aliases? {
+        aliases[id]?.let { return it }
+        val file = File(folder(context, id), "aliases.tsv")
+        if (!file.isFile) return null
+        val names = ArrayList<String>()
+        val places = ArrayList<Int>()
+        runCatching {
+            file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { line ->
+                    val tab = line.indexOf('\t')
+                    if (tab <= 0) return@forEach
+                    val place = line.substring(tab + 1).trim().toIntOrNull() ?: return@forEach
+                    if (place !in pack.keys.indices) return@forEach
+                    names.add(line.substring(0, tab))
+                    places.add(place)
+                }
+            }
+        }.getOrNull() ?: return null
+        if (names.isEmpty()) return null
+        val built = Aliases(names.toTypedArray(), places.toIntArray())
+        aliases[id] = built
+        return built
+    }
+
+    /** The entry the pack's own index points this form at, or null when it carries no such form. */
+    private fun aliasAt(context: Context, id: String, pack: Loaded, form: String): Int? {
+        if (form.isEmpty()) return null
+        val table = aliasPack(context, id, pack) ?: return null
+        val at = table.names.binarySearch(form)
+        return if (at >= 0) table.places[at] else null
+    }
+
+    // ---- reading a pack's own state ------------------------------------------
+
+    /**
+     * What is wrong with a pack's index, if anything: the first key that the lookup's own rule
+     * would rewrite, or the first that breaks the order the binary search needs. A pack built with
+     * its head words as they are written, diacritics and all, can never be found by a search that
+     * asks in the reduced form, and saying so is better than answering with nothing.
+     */
+    data class PackFault(val example: String, val checked: Int, val unsorted: Boolean)
+
+    internal fun packFault(context: Context, id: String, probe: Int = 10): PackFault? {
+        val index = File(folder(context, id), "index.tsv")
+        if (!index.isFile) return null
+        var previous: String? = null
+        var checked = 0
+        index.bufferedReader(Charsets.UTF_8).use { reader ->
+            while (checked < probe) {
+                val line = reader.readLine() ?: break
+                val k = line.substringBefore('\t')
+                if (k.isEmpty()) continue
+                checked++
+                if (key(k) != k) return PackFault(k, checked, false)
+                if (previous != null && k < previous!!) return PackFault(k, checked, true)
+                previous = k
+            }
+        }
+        return null
+    }
+
+    /** How many entries a pack carries, as its own manifest states it, or null when it is silent. */
+    fun entries(context: Context, id: String): Int? = runCatching {
+        JSONObject(File(folder(context, id), "manifest.json").readText(Charsets.UTF_8))
+            .optInt("entries")
+            .takeIf { it > 0 }
+    }.getOrNull()
+
+    /**
+     * What both readers show for a word he picked out of a book: the first meaning found, and the
+     * heads of the rest, asked in the same order in every reader. Null when no pack is installed at
+     * all, which is a different sentence from "no pack knows this word".
+     */
+    fun lookUp(context: Context, word: String, limit: Int = 12): Pair<Meaning?, List<Meaning>>? {
+        val installed = ORDER.filter { installed(context, it) }
+        if (installed.isEmpty()) return null
+        var first: Meaning? = null
+        val hits = ArrayList<Meaning>()
+        for (id in installed) {
+            if (first == null) first = lookup(context, id, word)
+            hits += search(context, id, word, limit)
+            if (hits.size >= limit) break
+        }
+        return first to hits.take(limit)
     }
 
     // ---- getting a pack onto the phone ---------------------------------------

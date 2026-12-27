@@ -2966,6 +2966,17 @@ fun PdfReaderScreen(
                                 Column(Modifier.verticalScroll(rememberScrollState())) {
                                     val found = meaning
                                     if (found != null) {
+                                        // A meaning reached by a root or a guess is not the
+                                        // word's own meaning, and the card says so before it says
+                                        // anything else.
+                                        if (found.derived) {
+                                            Text(
+                                                "أقرب مدخل · من «${found.looked}»",
+                                                fontSize = 11.sp,
+                                                color = Soft,
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                        }
                                         Text(
                                             found.head,
                                             fontWeight = FontWeight.Bold,
