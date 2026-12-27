@@ -123,21 +123,38 @@ object TextGeometry {
     }
 
     /**
-     * The rectangle the words themselves fill, from the size the page laid them out at. [wide] and
-     * [high] are that size as shares of the page, and [padX], [padY] the padding the page puts
-     * round them. The frame is not the touch: the empty part of a wide box is the page, and a tap
-     * there belongs to the page, not to the words.
+     * Where the words stand inside the box's frame, from the lines the page laid out. [lines] are
+     * the widths of the lines, [nodeWide] the width the text was laid out in, and [side] 0 at the
+     * frame's left, 1 centred, 2 at its right. The answer is the left and the right of the words
+     * themselves: the union of the lines, so a paragraph whose last line is short is touched where
+     * its longest line reaches and no further.
      */
-    fun wordsRect(box: InkText, wide: Float, high: Float, padX: Float, padY: Float): FloatArray {
-        val frameWide = box.wide.coerceIn(MIN_WIDE, 1f)
-        val w = wide.coerceIn(0f, (frameWide - 2f * padX).coerceAtLeast(0f))
-        val left = when (wordsSide(box)) {
-            1 -> box.x + (frameWide - w) / 2f
-            2 -> box.x + frameWide - padX - w
-            else -> box.x + padX
+    fun wordsSpan(lines: FloatArray, nodeWide: Float, side: Int): FloatArray {
+        var left = Float.MAX_VALUE
+        var right = -Float.MAX_VALUE
+        for (w in lines) {
+            val at = when (side) {
+                2 -> nodeWide - w
+                1 -> (nodeWide - w) / 2f
+                else -> 0f
+            }
+            if (at < left) left = at
+            if (at + w > right) right = at + w
         }
-        val top = box.y + padY
-        return floatArrayOf(left, top, left + w, top + high)
+        if (left > right) return floatArrayOf(0f, nodeWide.coerceAtLeast(0f))
+        return floatArrayOf(left.coerceAtLeast(0f), right.coerceAtMost(nodeWide))
+    }
+
+    /**
+     * The words' rectangle on the page: the box's own place, and the words' size inside its frame
+     * as the page measured it — [words] is the left, the top, the width and the height as shares of
+     * the page. The box is read now, not when it was measured, so a box that moves, is brought
+     * closer or has its alignment changed carries its words with it and the rectangle never lags.
+     */
+    fun wordsRect(box: InkText, words: FloatArray): FloatArray {
+        val left = box.x + words[0]
+        val top = box.y + words[1]
+        return floatArrayOf(left, top, left + words[2], top + words[3])
     }
 
     /**
@@ -145,7 +162,7 @@ object TextGeometry {
      * the page has not laid out yet has no measured words, and its frame is all there is to go by.
      */
     fun wordsHold(box: InkText, words: FloatArray?, px: Float, py: Float, slack: Float = 0.02f): Boolean {
-        val r = words ?: return box.holds(px, py, slack)
+        val r = if (words != null) wordsRect(box, words) else box.rect()
         return px >= r[0] - slack && px <= r[2] + slack && py >= r[1] - slack && py <= r[3] + slack
     }
 }

@@ -433,8 +433,9 @@ fun PdfReaderScreen(
     // The page as it stands on the screen, in dp across. The padding round a box's words is a fixed
     // number of dp, and the file can only keep it if it knows how wide the page was.
     var pageWideDp by remember { mutableStateOf(0f) }
-    // The words of every box as the page laid them out, by box: a finger on the words is a finger on
-    // the box, and the empty part of a wide frame is the page.
+    // The words of every box as the page laid them out, by box: their left, top, width and height
+    // as shares of the page. A finger on the words is a finger on the box, and the empty part of a
+    // wide frame is the page.
     val wordsOn = remember { HashMap<Long, FloatArray>() }
     var editing by remember { mutableStateOf(false) }
     var pagesInk by remember(loaded.id) { mutableStateOf<Map<Int, List<InkLayer>>>(emptyMap()) }
@@ -1154,11 +1155,29 @@ fun PdfReaderScreen(
     }
     val renderCrop = if (closeUp != null) floatArrayOf(0f, 0f, 1f, 1f) else null
 
+    /** Whether this session of writing in a box has taken its step in «تراجع» yet. */
+    var typingStep by remember { mutableStateOf(false) }
+    /** The run of style changes the last step belongs to, so the next change joins it. */
+    var styleRun by remember { mutableStateOf<String?>(null) }
+
     /** The state of the page before a change, so «تراجع» can put it back. */
     fun keepUndo() {
         undoStack.add(pagesInk)
         if (undoStack.size > 40) undoStack.removeAt(0)
         redoStack.clear()
+        // A step of its own ends whatever run of style changes came before it.
+        styleRun = null
+    }
+
+    /**
+     * A change of the box's style. The first of a run takes the step in «تراجع»; the ones after it
+     * join that same step, so a minute of trying colours and sizes is one step to come back from,
+     * not thirty that push everything else out of the log.
+     */
+    fun keepStyle(run: String) {
+        if (styleRun == run) return
+        keepUndo()
+        styleRun = run
     }
 
     /** A touch on the page, said in the page's own terms: a fraction of its width and its height. */
@@ -1291,6 +1310,9 @@ fun PdfReaderScreen(
         selectedText = id
         openTextPage = on
         textPlace = false
+        // The step just taken is the box and the words it will hold: the first letter does not
+        // take a second one.
+        typingStep = true
     }
 
     /** A box he leaves without writing a word in is taken away: an empty box is nothing on the page. */
@@ -1336,6 +1358,8 @@ fun PdfReaderScreen(
 
     /** His words in a box, ready to be typed in again: the box keeps the way it was set. */
     fun openBox(box: InkText) {
+        // A session of writing begins here, and its first letter takes the step in «تراجع».
+        typingStep = false
         textSet = TextSet(
             weight = box.weight,
             italic = box.italic,
@@ -1432,7 +1456,7 @@ fun PdfReaderScreen(
 
     /** What the writing strip changes, put on the box he is in and kept for the next box. */
     fun applyTextSet(updated: TextSet) {
-        if (updated != textSet && openText != null) keepUndo()
+        if (updated != textSet && openText != null) keepStyle("box:$openText")
         textSet = updated
         openText?.let { id ->
             changeText(id) {
@@ -1455,7 +1479,15 @@ fun PdfReaderScreen(
     /** Every stroke he has selected, wherever it sits on the page. */
     /** One callback for the page surface, remembered so a tool change never hands it a new one. */
     val textEdited = remember {
-        { id: Long, typed: String -> changeText(id) { it.copy(text = typed) } }
+        { id: Long, typed: String ->
+            // One step for the whole session of writing in a box, taken at the first letter, so a
+            // paragraph comes back in one go and the log is not filled with single letters.
+            if (!typingStep) {
+                keepUndo()
+                typingStep = true
+            }
+            changeText(id) { it.copy(text = typed) }
+        }
     }
 
     fun selectedStrokes(): List<InkStroke> =
@@ -1501,7 +1533,7 @@ fun PdfReaderScreen(
     /** Changing the colour or the thickness of what he selected, without redrawing it. */
     fun restyleSelection(colour: Int? = null, width: Float? = null) {
         if (selection.isEmpty()) return
-        keepUndo()
+        keepStyle("selection")
         withLayers(
             page,
             layersOf(page).map { layer ->
@@ -1522,7 +1554,7 @@ fun PdfReaderScreen(
             restyleSelection(colour = picked)
         } else {
             openText?.let { id ->
-                keepUndo()
+                keepStyle("box:$id")
                 changeText(id) { it.copy(colour = picked) }
             }
         }
@@ -3587,7 +3619,7 @@ private fun ScrolledPage(
     onMoveBox: (Long, Float, Float) -> Unit = { _, _, _ -> },
     onGrabBox: (Long) -> Unit = {},
     onDropBox: () -> Unit = {},
-    /** The words of a box as this sheet lays them out, as the rectangle they fill on the page. */
+    /** The words of a box as this sheet lays them out: left, top, width and height, as shares of it. */
     onWords: (Long, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
     draw: suspend () -> Bitmap?,
     /** Where this sheet stands on the screen, so a note drawn on it knows which page it is on. */

@@ -119,7 +119,7 @@ fun PageSurface(
     onMoveText: (Long, Float, Float) -> Unit = { _, _, _ -> },
     onGrabText: (Long) -> Unit = {},
     onDropText: () -> Unit = {},
-    /** The words of a box as the page laid them out: the touch is theirs, not the frame's. */
+    /** The words of a box as the page laid them out: left, top, width and height, as shares of it. */
     onWords: (Long, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
 ) {
     val shown = state.bitmap ?: return
@@ -260,10 +260,21 @@ private fun Modifier.boxTouch(
     onGrab: (Long) -> Unit,
     onMove: (Long, Float, Float) -> Unit,
     onDrop: () -> Unit,
+    /** The part of this node the words fill, in its own pixels: a finger there is a finger on them. */
+    wordsIn: FloatArray? = null,
 ): Modifier = this.pointerInput(id, pageWidth, pageHeight) {
     var lastTap = 0L
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        // A closed box answers a finger on its words only: the empty part of a wide frame is the
+        // page under it, and the page keeps that touch.
+        if (wordsIn != null && wordsIn[2] > 0f) {
+            val slack = 2.dp.toPx()
+            val at = down.position
+            val outside = at.x < wordsIn[0] - slack || at.x > wordsIn[0] + wordsIn[2] + slack ||
+                at.y < wordsIn[1] - slack || at.y > wordsIn[1] + wordsIn[3] + slack
+            if (outside) return@awaitEachGesture
+        }
         var total = Offset.Zero
         var dragged = false
         var lifted = false
@@ -414,7 +425,7 @@ internal fun TextOnPage(
     onMove: (Long, Float, Float) -> Unit = { _, _, _ -> },
     onGrab: (Long) -> Unit = {},
     onDrop: () -> Unit = {},
-    /** The words of the box as this page lays them out, as the rectangle they fill on the page. */
+    /** The words of the box as this page lays them out: left, top, width and height, as shares of it. */
     onWords: (Long, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
 ) {
     if (pageWidth <= 0f || pageHeight <= 0f) return
@@ -523,14 +534,18 @@ internal fun TextOnPage(
                         textStyle = style,
                         cursorBrush = SolidColor(Color(box.colour)),
                         onTextLayout = { laid ->
-                            val rect = TextGeometry.wordsRect(
-                                box = box,
-                                wide = laid.size.width / pageWidth,
-                                high = laid.size.height / pageHeight,
-                                padX = padX,
-                                padY = padY,
+                            val span = TextGeometry.wordsSpan(
+                                lines = FloatArray(laid.lineCount) { laid.getLineWidth(it) },
+                                nodeWide = laid.size.width.toFloat(),
+                                side = TextGeometry.wordsSide(box),
                             )
-                            onWords(box.id, rect[0], rect[1], rect[2], rect[3])
+                            onWords(
+                                box.id,
+                                padX + span[0] / pageWidth,
+                                padY,
+                                (span[1] - span[0]) / pageWidth,
+                                laid.size.height / pageHeight,
+                            )
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -550,10 +565,9 @@ internal fun TextOnPage(
     } else if (box.text.isNotEmpty()) {
         // «نمط الصندوق»: the words can stand alone, sit inside a line, or lie on a wash. Nothing is
         // drawn round them while he is writing in them: the writing frame already says where they
-        // are. The words are measured as this page lays them out, so a finger takes the words, and
-        // the empty part of a wide box stays the page it is drawn on.
-        var wordsWide by remember(box.id) { mutableStateOf(0f) }
-        var wordsHigh by remember(box.id) { mutableStateOf(0f) }
+        // are. The words keep the width of the box, so the alignment and the direction he set have
+        // the room to work; what answers a finger is the part of that width the words fill.
+        val wordsIn = remember(box.id) { floatArrayOf(0f, 0f, 0f, 0f) }
         Box(
             Modifier
                 .offset(x = x, y = y)
@@ -574,39 +588,41 @@ internal fun TextOnPage(
                 Text(
                     shown,
                     style = style,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .let { base ->
+                            if (!active) base
+                            else base.boxTouch(
+                                box.id,
+                                pageWidth,
+                                pageHeight,
+                                onSelect,
+                                onOpen,
+                                onGrab,
+                                onMove,
+                                onDrop,
+                                wordsIn,
+                            )
+                        },
                     onTextLayout = { laid ->
-                        wordsWide = laid.size.width.toFloat()
-                        wordsHigh = laid.size.height.toFloat()
-                        val rect = TextGeometry.wordsRect(
-                            box = box,
-                            wide = laid.size.width / pageWidth,
-                            high = laid.size.height / pageHeight,
-                            padX = padX,
-                            padY = padY,
+                        val span = TextGeometry.wordsSpan(
+                            lines = FloatArray(laid.lineCount) { laid.getLineWidth(it) },
+                            nodeWide = laid.size.width.toFloat(),
+                            side = TextGeometry.wordsSide(box),
                         )
-                        onWords(box.id, rect[0], rect[1], rect[2], rect[3])
+                        wordsIn[0] = span[0]
+                        wordsIn[1] = 0f
+                        wordsIn[2] = span[1] - span[0]
+                        wordsIn[3] = laid.size.height.toFloat()
+                        onWords(
+                            box.id,
+                            padX + span[0] / pageWidth,
+                            padY,
+                            (span[1] - span[0]) / pageWidth,
+                            laid.size.height / pageHeight,
+                        )
                     },
                 )
-                // One gesture path, not two: a tap takes hold of the words, a second tap opens them
-                // for writing, and a drag moves the box. What answers a finger is the words' own
-                // area, laid where they stand in the frame.
-                if (active && wordsWide > 0f && wordsHigh > 0f) {
-                    Box(
-                        Modifier
-                            .align(
-                                when (TextGeometry.wordsSide(box)) {
-                                    1 -> Alignment.TopCenter
-                                    2 -> Alignment.TopEnd
-                                    else -> Alignment.TopStart
-                                },
-                            )
-                            .size(
-                                with(density) { wordsWide.toDp() },
-                                with(density) { wordsHigh.toDp() },
-                            )
-                            .boxTouch(box.id, pageWidth, pageHeight, onSelect, onOpen, onGrab, onMove, onDrop),
-                    )
-                }
             }
         }
     }

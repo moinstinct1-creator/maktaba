@@ -18,6 +18,7 @@ import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * The marks, written into a real PDF that any other program opens.
@@ -253,6 +254,15 @@ object PdfExport {
             .setIncludePad(false)
             .setLineSpacing(2f * spare, 1f)
             .setTextDirection(if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
+        // «إزاحة السطر»: the page pushes every line after the first in by the share he set, and the
+        // file keeps it. The indent is measured from the side the writing starts on, so it goes on
+        // the right of a right-to-left paragraph and on the left of a left-to-right one. The first
+        // line is not pushed, and every line after it is.
+        val indent = (box.indent * sizePx).roundToInt().coerceAtLeast(0)
+        if (indent > 0) {
+            val steps = intArrayOf(0, indent)
+            if (rtl) builder.setIndents(null, steps) else builder.setIndents(steps, null)
+        }
         val layout = builder.build()
         // A box he set the height of keeps it; one the words make is the words and the padding
         // round them, as it is on the page.

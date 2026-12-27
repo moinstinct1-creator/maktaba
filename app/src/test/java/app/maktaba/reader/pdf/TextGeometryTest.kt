@@ -95,35 +95,66 @@ class TextGeometryTest {
     }
 
     @Test
-    fun theWordsStandAtThePagesRightWhenTheBoxIsArabic() {
-        // The page lays the words out at a fifth of the page, inside a frame that ends at 0.96.
-        val rect = TextGeometry.wordsRect(box("كلام"), 0.2f, 0.05f, 0.005f, 0.003f)
-        assertEquals(0.955f, rect[2], 0.0001f)
-        assertEquals(0.755f, rect[0], 0.0001f)
-        assertEquals(0.103f, rect[1], 0.0001f)
-        assertEquals(0.153f, rect[3], 0.0001f)
+    fun theWordsStandAtTheRightOfTheirFrameWhenTheWritingIsArabic() {
+        val span = TextGeometry.wordsSpan(floatArrayOf(0.2f), 0.86f, TextGeometry.wordsSide(box("كلام")))
+        assertEquals(0.66f, span[0], 0.0001f)
+        assertEquals(0.86f, span[1], 0.0001f)
     }
 
     @Test
-    fun theWordsStandAtThePagesLeftWhenTheyAreWrittenLeftToRight() {
-        val rect = TextGeometry.wordsRect(box("words").copy(direction = 1), 0.2f, 0.05f, 0.005f, 0.003f)
-        assertEquals(0.105f, rect[0], 0.0001f)
-        assertEquals(0.305f, rect[2], 0.0001f)
+    fun theWordsStandAtTheLeftOfTheirFrameWhenTheyAreWrittenLeftToRight() {
+        val held = box("words").copy(direction = 1)
+        val span = TextGeometry.wordsSpan(floatArrayOf(0.2f), 0.86f, TextGeometry.wordsSide(held))
+        assertEquals(0f, span[0], 0.0001f)
+        assertEquals(0.2f, span[1], 0.0001f)
     }
 
     @Test
-    fun centredWordsSitInTheMiddleOfTheirFrame() {
-        val rect = TextGeometry.wordsRect(box("كلام").copy(align = 1), 0.2f, 0.05f, 0.005f, 0.003f)
-        assertEquals(0.1f + (0.86f - 0.2f) / 2f, rect[0], 0.0001f)
+    fun centredWordsStandInTheMiddleOfTheirFrame() {
+        val span = TextGeometry.wordsSpan(floatArrayOf(0.2f), 0.86f, 1)
+        assertEquals(0.33f, span[0], 0.0001f)
+        assertEquals(0.53f, span[1], 0.0001f)
+    }
+
+    @Test
+    fun aParagraphIsHeldByTheLongestOfItsLines() {
+        // Two lines of different lengths, right to left: the span reaches the long one and no further.
+        val span = TextGeometry.wordsSpan(floatArrayOf(0.6f, 0.3f), 0.86f, 2)
+        assertEquals(0.26f, span[0], 0.0001f)
+        assertEquals(0.86f, span[1], 0.0001f)
+    }
+
+    @Test
+    fun theSpanIsTheWordsAndNotTheWidthOfTheFrame() {
+        val span = TextGeometry.wordsSpan(floatArrayOf(0.2f), 0.86f, 2)
+        assertEquals(0.2f, span[1] - span[0], 0.0001f)
+    }
+
+    @Test
+    fun theRectOfTheWordsFollowsTheBoxWhenItMoves() {
+        val held = box("كلام")
+        val words = floatArrayOf(0.665f, 0.003f, 0.2f, 0.05f)
+        val at = TextGeometry.wordsRect(held, words)
+        assertEquals(0.765f, at[0], 0.0001f)
+        assertEquals(0.103f, at[1], 0.0001f)
+        assertEquals(0.965f, at[2], 0.0001f)
+        assertEquals(0.153f, at[3], 0.0001f)
+        // The same words on a box he has moved: the rectangle goes with it, so a tap after the move
+        // lands on the words and not on where they used to be.
+        val moved = TextGeometry.wordsRect(held.copy(x = 0f, y = 0.4f), words)
+        assertEquals(0.665f, moved[0], 0.0001f)
+        assertEquals(0.403f, moved[1], 0.0001f)
+        assertEquals(0.865f, moved[2], 0.0001f)
+        assertEquals(0.453f, moved[3], 0.0001f)
     }
 
     @Test
     fun aTapOnTheEmptyPartOfAWideBoxIsNotATapOnTheWords() {
         val held = box("كلام")
-        val rect = TextGeometry.wordsRect(held, 0.2f, 0.05f, 0.005f, 0.003f)
+        val words = floatArrayOf(0.665f, 0.003f, 0.2f, 0.05f)
         // The words stand at the right of a wide frame, so the left of the frame is the page.
-        assertFalse(TextGeometry.wordsHold(held, rect, 0.2f, 0.12f))
-        assertTrue(TextGeometry.wordsHold(held, rect, 0.9f, 0.12f))
+        assertFalse(TextGeometry.wordsHold(held, words, 0.2f, 0.12f))
+        assertTrue(TextGeometry.wordsHold(held, words, 0.9f, 0.12f))
     }
 
     @Test
@@ -131,12 +162,6 @@ class TextGeometryTest {
         val held = box("كلام")
         assertTrue(TextGeometry.wordsHold(held, null, 0.12f, 0.12f))
         assertFalse(TextGeometry.wordsHold(held, null, 0.99f, 0.12f))
-    }
-
-    @Test
-    fun theWordsNeverWidenTheBoxTheyStandIn() {
-        val rect = TextGeometry.wordsRect(box("كلام"), 1.5f, 0.05f, 0.005f, 0.003f)
-        assertTrue(rect[2] - rect[0] <= 0.86f - 2f * 0.005f + 0.0001f)
     }
 
     @Test
