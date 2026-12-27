@@ -56,15 +56,15 @@ object DocxToPdf {
         temp.writeBytes(epub)
         val document = PdfDocument()
         try {
-            val pages = draw(context, temp, look, document, onProgress)
+            val drawn = draw(context, temp, look, document, onProgress)
             val out = ByteArrayOutputStream()
             document.writeTo(out)
             Outcome(
                 out.toByteArray(),
                 System.currentTimeMillis() - started,
                 peak(),
-                pages,
-                truncated = pages >= MAX_PAGES,
+                drawn.pages,
+                truncated = drawn.capped,
             )
         } finally {
             document.close()
@@ -472,6 +472,9 @@ object DocxToPdf {
 
     // ---- drawing the pages ----------------------------------------------------
 
+    /** What the writer did: how many pages it wrote, and whether the ceiling stopped it. */
+    private class Drawn(val pages: Int, val capped: Boolean)
+
     private fun draw(
         context: Context,
         epub: File,
@@ -479,7 +482,7 @@ object DocxToPdf {
         document: PdfDocument,
         onProgress: (Float) -> Unit,
         limit: Int = Int.MAX_VALUE,
-    ): Int {
+    ): Drawn {
         val face = EpubToPdf.typeface(context, look)
         val (pageW, pageH) = pageSize(look.page)
         val margin = look.marginPt
@@ -512,6 +515,7 @@ object DocxToPdf {
         var canvas = page.canvas
         var written = 0
         var stopped = false
+        var capped = false
 
         /** The notes of a page, at its foot, under a hairline — the way a book prints them. */
         fun drawNotes(which: Int) {
@@ -560,6 +564,9 @@ object DocxToPdf {
                 // A document longer than this is not a document any more, and a runaway build has
                 // to stop somewhere — the same ceiling the EPUB writer keeps.
                 if (written >= limit || written >= MAX_PAGES) {
+                    // The ceiling counts as reached only when it is what stopped the writing: a
+                    // document of exactly that many pages is a whole document.
+                    if (written >= MAX_PAGES && limit > MAX_PAGES) capped = true
                     stopped = true
                     return
                 }
@@ -743,7 +750,7 @@ object DocxToPdf {
                 written++
             }
         }
-        return written
+        return Drawn(written, capped)
     }
 
     /** The paragraph's runs as one string, with the face's own bold and italic where he had them. */

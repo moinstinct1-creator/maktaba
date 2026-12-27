@@ -32,9 +32,11 @@ import java.util.UUID
  * open — a file is never written over on a guess, and never deleted to make room.
  */
 internal fun repairFor(hasFile: Boolean, readable: Boolean, hasBackup: Boolean): Library.Repair = when {
+    // A file that is there is never replaced on a guess: a copy may be older than what is on the
+    // phone, and a check that cannot open the file cannot promise it is the worse one. That case is
+    // left to «رجّع النسخة» in the book's menu, where he decides.
+    hasFile -> Library.Repair.NONE
     !hasBackup -> Library.Repair.NONE
-    readable -> Library.Repair.NONE
-    hasFile -> Library.Repair.MOVE_ASIDE
     else -> Library.Repair.WRITE
 }
 
@@ -274,13 +276,8 @@ class Library(private val context: Context) {
             val copy = backupOf(book)
             val hasBackup = copy.isFile && copy.length() > 0L
             val there = own.isFile && own.length() > 0L
-            val plan = repairFor(hasFile = there, readable = isPdf(own), hasBackup = hasBackup)
+            val plan = repairFor(hasFile = there, readable = false, hasBackup = hasBackup)
             if (plan == Repair.NONE) return@runCatching false
-            if (plan == Repair.MOVE_ASIDE) {
-                val aside = File(booksDir, "${book.fileName}.broken")
-                aside.delete()
-                if (!own.renameTo(aside)) return@runCatching false
-            }
             val fresh = File(booksDir, "${book.fileName}.restore")
             copy.copyTo(fresh, overwrite = true)
             FileOutputStream(fresh, true).use { it.fd.sync() }

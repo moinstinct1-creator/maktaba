@@ -10,8 +10,11 @@ import org.junit.Test
 class RepairTest {
 
     @Test
-    fun aFileThatOpensIsNeverTouched() {
+    fun aFileThatIsThereIsNeverTouched() {
+        // Even when it cannot be opened: a copy may be older than what is on the phone, and a check
+        // that cannot open the file cannot promise it is the worse one. «رجّع النسخة» is his to tap.
         assertEquals(Library.Repair.NONE, repairFor(hasFile = true, readable = true, hasBackup = true))
+        assertEquals(Library.Repair.NONE, repairFor(hasFile = true, readable = false, hasBackup = true))
     }
 
     @Test
@@ -26,10 +29,8 @@ class RepairTest {
     }
 
     @Test
-    fun aFileThatDoesNotOpenIsMovedAsideFirst() {
-        assertEquals(
-            Library.Repair.MOVE_ASIDE,
-            repairFor(hasFile = true, readable = false, hasBackup = true),
-        )
+    fun onlyAMissingFileIsWrittenAgain() {
+        assertEquals(Library.Repair.WRITE, repairFor(hasFile = false, readable = false, hasBackup = true))
+        assertEquals(Library.Repair.NONE, repairFor(hasFile = true, readable = false, hasBackup = true))
     }
 }

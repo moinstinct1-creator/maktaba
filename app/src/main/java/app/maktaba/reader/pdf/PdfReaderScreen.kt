@@ -405,7 +405,9 @@ fun PdfReaderScreen(
 
     val file = remember(loaded.id) { library.bookFile(loaded) }
     // The file's own text layer, read once: a page that carries text is never read as a picture.
-    val pdfText = remember(loaded.id) { runCatching { PdfFile.open(file) }.getOrNull() }
+    // Opened after the repair below: a file put back from its copy has to be read as it is now,
+    // not as it was when the page was first drawn.
+    var pdfText by remember(loaded.id) { mutableStateOf<PdfFile?>(null) }
     var renderer by remember(loaded.id) { mutableStateOf<PdfRenderer?>(null) }
     var descriptor by remember(loaded.id) { mutableStateOf<ParcelFileDescriptor?>(null) }
     var pages by remember(loaded.id) { mutableStateOf(loaded.totalPages) }
@@ -791,6 +793,7 @@ fun PdfReaderScreen(
         // A book whose file will not open is put back from the copy kept before its last save —
         // here, off the drawing thread, and only after the file itself says it is not a PDF.
         withContext(Dispatchers.IO) { library.repairFromBackup(loaded) }
+        pdfText = withContext(Dispatchers.IO) { runCatching { PdfFile.open(file) }.getOrNull() }
         runCatching {
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             descriptor = fd
@@ -894,7 +897,15 @@ fun PdfReaderScreen(
     var openMark by remember { mutableStateOf<String?>(null) }
     // The card at the foot belongs to the page it was opened on: turning the page closes it, so it
     // never stands over a page it does not belong to while the edit still lands on the right one.
-    LaunchedEffect(page) { openMark = null }
+    // The page the note being opened belongs to: a jump to that page is how it is opened, so it
+    // must survive it. Any other page change closes the card.
+    var openMarkPage by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(page) {
+        val wanted = openMarkPage
+        if (openMark != null && wanted != null && page == wanted) return@LaunchedEffect
+        openMark = null
+        openMarkPage = null
+    }
     /**
      * The mark whose selection is still owed to him: a note opened from the list before its page has
      * been read has no words to stand on yet, and they arrive after it does.
@@ -3418,6 +3429,7 @@ fun PdfReaderScreen(
                         // The note comes back with its page: the bar that carries «تعديل» and
                         // «حذف» stands on the passage it was written on.
                         openMark = note.id
+                        openMarkPage = at
                         pick = markRange(note.id)
                         // The page may not be read yet: the selection is made when its words arrive.
                         pickWhenWords = if (pick == null) note.id else null

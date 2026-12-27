@@ -112,6 +112,40 @@ class DictionariesPackTest {
         assertTrue("الحزمة بتقول إن جدولها مش مرتّب", fault!!.aliasesUnsorted)
     }
 
+    /** A pack as a file he brings: the zip the install reads, written the way the builder writes one. */
+    private fun packZip(id: String, key: String, body: String): File {
+        val file = File.createTempFile("pack-$id", ".mkt")
+        java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+            fun entry(name: String, bytes: ByteArray) {
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+            val text = (key + "\n" + body).toByteArray(Charsets.UTF_8)
+            entry("manifest.json", """{"id":"$id","name":"$id","entries":1}""".toByteArray(Charsets.UTF_8))
+            entry("entries.bin", text)
+            entry("index.tsv", "$key\t0\t${text.size}\n".toByteArray(Charsets.UTF_8))
+        }
+        return file
+    }
+
+    @Test
+    fun aPackInstalledOverAnotherIsReadAfresh() {
+        val first = packZip("test-over", "كتب", "الأول")
+        val second = packZip("test-over", "كتب", "الثاني")
+        try {
+            Dictionaries.unpack(context, first)
+            assertTrue(Dictionaries.lookup(context, "test-over", "كتب")?.text?.contains("الأول") == true)
+            // Installed again over the one in place: nothing was removed first, so what answers now
+            // has to be the new pack and not the one still held from the first read.
+            Dictionaries.unpack(context, second)
+            assertTrue(Dictionaries.lookup(context, "test-over", "كتب")?.text?.contains("الثاني") == true)
+        } finally {
+            first.delete()
+            second.delete()
+        }
+    }
+
     @Test
     fun aPackInstalledAgainUnderTheSameIdIsReadAfresh() {
         writePack("test-swap", listOf("كتب" to "الأول"))
