@@ -902,6 +902,11 @@ fun PdfReaderScreen(
         }
     }
     var openMark by remember { mutableStateOf<String?>(null) }
+    /**
+     * The mark whose selection is still owed to him: a note opened from the list before its page has
+     * been read has no words to stand on yet, and they arrive after it does.
+     */
+    var pickWhenWords by remember { mutableStateOf<String?>(null) }
     // The note he just deleted, kept in hand until the line goes: a note is not worth losing to a
     // finger that landed a little to the left. «تراجع» puts it back with its page and its words.
     var undoNote by remember(loaded.id) { mutableStateOf<Note?>(null) }
@@ -1054,6 +1059,20 @@ fun PdfReaderScreen(
     fun markRange(id: String): Pair<Int, Int>? {
         val mark = marks.firstOrNull { it.id == id } ?: return null
         return rangeOfBoxes(wordsOf(mark.page).orEmpty(), mark.boxes)
+    }
+
+    // A note opened from the list is selected as soon as its page has been read: the words are what
+    // a selection is made of, and on a page the app has not read yet there are none, so waiting for
+    // them is the difference between a note that shows where it stands and one that shows nothing.
+    LaunchedEffect(pickWhenWords, words) {
+        val id = pickWhenWords ?: return@LaunchedEffect
+        if (openMark != id) {
+            pickWhenWords = null
+            return@LaunchedEffect
+        }
+        val range = markRange(id) ?: return@LaunchedEffect
+        pick = range
+        pickWhenWords = null
     }
 
     /** «فحص النصّاص»: the reading path run once on the page in front of him, and its numbers. */
@@ -2383,6 +2402,7 @@ fun PdfReaderScreen(
                                     OcrLog.append(context, "تحديد: بدأ في التمرير — الصفحة $index")
                                 }
                                 pick = range
+                                pickWhenWords = null
                                 if (range == null) openMark = null
                             },
                             onTapMark = { id ->
@@ -2392,6 +2412,7 @@ fun PdfReaderScreen(
                             onClear = {
                                 openMark = null
                                 pick = null
+                                pickWhenWords = null
                             },
                             onEdgeScroll = { delta ->
                                 scope.launch { listState.scrollBy(delta) }
@@ -2729,6 +2750,7 @@ fun PdfReaderScreen(
                         onPick = { range ->
                             found = null
                             pick = range
+                            pickWhenWords = null
                             if (range == null) openMark = null
                             // A record of what was taken and where it lies, so a selection that
                             // lands on the wrong word can be read from the log rather than guessed.
@@ -2756,6 +2778,7 @@ fun PdfReaderScreen(
                         onClear = {
                             openMark = null
                             pick = null
+                            pickWhenWords = null
                         },
                     )
                 }
@@ -3319,6 +3342,8 @@ fun PdfReaderScreen(
                         // «حذف» stands on the passage it was written on.
                         openMark = note.id
                         pick = markRange(note.id)
+                        // The page may not be read yet: the selection is made when its words arrive.
+                        pickWhenWords = if (pick == null) note.id else null
                     }
                 },
                 onExport = { notes.export() },
@@ -3342,7 +3367,13 @@ fun PdfReaderScreen(
                     Modifier.padding(start = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("حُذفت الملاحظة", fontSize = 12.sp, color = Soft)
+                    Text(
+                        // A mark with no words on it is a highlight, and erasing one is not the
+                        // same as deleting a note: the line says what he did.
+                        if (gone.note.isBlank()) "اتمسح التظليل" else "حُذفت الملاحظة",
+                        fontSize = 12.sp,
+                        color = Soft,
+                    )
                     TextButton(onClick = { restoreMark(gone) }) {
                         Text("تراجع", color = Accent, fontWeight = FontWeight.Bold)
                     }
