@@ -462,7 +462,9 @@ object Dictionaries {
         if (bare.length == 2) {
             val first = bare[0]
             val last = bare[1]
-            return listOf("$firstو$last", "$firstي$last", "$first${last}و", "$first${last}ي")
+            // The braces are not a style: an Arabic letter is a letter of an identifier, so
+            // "$firstو" reads as one name and never as the letter after the value.
+            return listOf("${first}و${last}", "${first}ي${last}", "$first${last}و", "$first${last}ي")
         }
         return emptyList()
     }
