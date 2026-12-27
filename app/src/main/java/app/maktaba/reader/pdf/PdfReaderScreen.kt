@@ -1430,7 +1430,8 @@ fun PdfReaderScreen(
         val box = layersOf(on).flatMap { it.texts }.firstOrNull { it.id == id } ?: return@LaunchedEffect
         val sheet = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == on }
             ?: return@LaunchedEffect
-        val tall = sheet.size.height.toFloat()
+        // LazyListItemInfo.size is the item's height in pixels, not a Size.
+        val tall = sheet.size.toFloat()
         // A box with no height of its own is as tall as the words the page laid out in it.
         val words = wordsOn[id]
         val highShare = if (box.high > 0f) box.high else (words?.get(3) ?: box.y) - box.y
