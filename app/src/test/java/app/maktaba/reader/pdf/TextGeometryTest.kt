@@ -221,6 +221,18 @@ class TextGeometryTest {
     }
 
     @Test
+    fun aNoteTagOnAPassageAtTheMarginStandsOffTheWords() {
+        // A passage that runs to the edge of the sheet has no room on its own side: the tag takes
+        // the other side of the words rather than covering them.
+        val toTheLeft = floatArrayOf(0f, 0.20f, 0.5f, 0.24f)
+        val arabic = TextGeometry.noteMarker(toTheLeft, rightToLeft = true)
+        assertTrue("the tag must stand off the words", arabic[0] >= 0.5f - 0.0001f)
+        val toTheRight = floatArrayOf(0.5f, 0.20f, 1f, 0.24f)
+        val latin = TextGeometry.noteMarker(toTheRight, rightToLeft = false)
+        assertTrue("the tag must stand off the words", latin[0] + latin[2] <= 0.5f + 0.0001f)
+    }
+
+    @Test
     fun aNoteTagNeverLeavesTheSheet() {
         // A passage that reaches the margin: the tag is held inside the paper, not drawn off it.
         val flush = floatArrayOf(0f, 0.5f, 1f, 0.55f)

@@ -226,7 +226,16 @@ object TextGeometry {
      */
     fun noteMarker(band: FloatArray, rightToLeft: Boolean, size: Float = NOTE_TAG): FloatArray {
         val s = size.coerceIn(NOTE_TAG_MIN, NOTE_TAG_MAX)
-        val x = if (rightToLeft) band[0] - s else band[2]
+        // At the end the writing finishes at, and on the other side of the words when the sheet
+        // leaves no room there: a passage that reaches the margin keeps its tag off the words, never
+        // on them. Only a passage as wide as the sheet itself has nowhere else to stand.
+        val before = band[0] - s
+        val after = band[2]
+        val x = if (rightToLeft) {
+            if (before >= 0f) before else after
+        } else {
+            if (after + s <= 1f) after else before
+        }
         val middle = (band[1] + band[3]) / 2f
         return floatArrayOf(
             x.coerceIn(0f, 1f - s),
