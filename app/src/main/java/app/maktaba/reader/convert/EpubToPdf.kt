@@ -213,7 +213,11 @@ object EpubToPdf {
                 val ids = pager.notesOf(which)
                 if (ids.isEmpty()) return
                 var total = 0f
-                for (id in ids) total += (noteLayouts[id]?.height?.toFloat() ?: 0f) + noteGap
+                for (id in ids) {
+                    total += (noteLayouts[id]?.height?.toFloat() ?: 0f) + noteGap
+                    // The line that says the note moved is part of what the foot has to hold.
+                    if (pager.movedNote(id)) total += look.sizePt * 0.8f
+                }
                 var at = pageH - look.marginPt - total
                 val rule = Paint().apply { color = 0x66000000; strokeWidth = 0.6f }
                 canvas.drawLine(
@@ -222,6 +226,16 @@ object EpubToPdf {
                 )
                 for (id in ids) {
                     val layout = noteLayouts[id] ?: continue
+                    if (pager.movedNote(id)) {
+                        // It would not fit the foot of the page its marker is on: it stands here,
+                        // and the page says that it moved rather than cutting a word of it.
+                        val label = TextPaint(paint).apply {
+                            color = 0x99000000.toInt()
+                            textSize = look.sizePt * 0.62f
+                        }
+                        canvas.drawText("حاشية متنقّلة", look.marginPt, at + look.sizePt * 0.55f, label)
+                        at += look.sizePt * 0.8f
+                    }
                     canvas.save()
                     canvas.translate(look.marginPt, at)
                     layout.draw(canvas)
