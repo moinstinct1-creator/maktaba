@@ -318,7 +318,10 @@ fun DictionariesScreen(
                         if (fault != null) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                if (fault.unsorted) {
+                                if (fault.aliasesUnsorted) {
+                                    "جدول صيغ هذه الحزمة غير مرتّب، فالبحث فيه يمشي كلمة كلمة " +
+                                        "ويبطؤ، لكنه لا يفقد كلمة."
+                                } else if (fault.unsorted) {
                                     "ترتيب مفاتيح هذه الحزمة مقلوب، فلا يجدها البحث. " +
                                         "عيّنة من أول ${fault.checked} مفاتيح، وليست فحصًا كاملًا للحزمة."
                                 } else {

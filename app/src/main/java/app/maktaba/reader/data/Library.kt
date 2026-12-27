@@ -233,6 +233,37 @@ class Library(private val context: Context) {
     private fun backupOf(book: Book): File =
         File(File(context.filesDir, "backups").apply { mkdirs() }, "${book.id}.pdf")
 
+    /** When the copy of this book was kept, or null when there is no copy: the details show it. */
+    fun backupTime(book: Book): Long? =
+        backupOf(book).takeIf { it.isFile && it.length() > 0L }?.lastModified()
+
+    /**
+     * «رجّع النسخة»: the copy kept before the last save takes the book's file's place again. It is
+     * the way back for a book that lives in his own folder, where the save writes into a stream
+     * that cannot be swapped for a finished file.
+     */
+    suspend fun restoreBackup(book: Book): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val copy = backupOf(book)
+            if (!copy.isFile || copy.length() == 0L) error("لا نسخة محفوظة لهذا الكتاب.")
+            val uri = book.sourceUri
+            if (uri != null) {
+                context.contentResolver.openOutputStream(Uri.parse(uri), "wt")
+                    ?.use { out -> copy.inputStream().use { input -> input.copyTo(out) }; out.flush() }
+                    ?: error("تعذّرت الكتابة على الملف.")
+                return@runCatching
+            }
+            val own = File(booksDir, book.fileName)
+            val fresh = File(booksDir, "${book.fileName}.restore")
+            copy.copyTo(fresh, overwrite = true)
+            FileOutputStream(fresh, true).use { it.fd.sync() }
+            if (!fresh.renameTo(own)) {
+                fresh.delete()
+                error("تعذّر إرجاع النسخة.")
+            }
+        }
+    }
+
     /** Whether the file is a PDF at all: a save that stopped halfway leaves one that is not. */
     private fun isPdf(file: File): Boolean = runCatching {
         if (!file.isFile || file.length() < 5L) return false

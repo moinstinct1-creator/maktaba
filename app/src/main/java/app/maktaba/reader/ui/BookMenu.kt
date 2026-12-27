@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Schedule
@@ -51,7 +52,9 @@ import androidx.compose.ui.window.Dialog
 import app.maktaba.reader.data.Book
 import app.maktaba.reader.data.Collection
 import app.maktaba.reader.data.Library
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The menu a long press on a book opens, and the two pages it can lead to: the file's information
@@ -72,11 +75,19 @@ fun BookMenuHost(
     var current by remember(book.id) { mutableStateOf(book) }
     var detail by remember(book.id) { mutableStateOf(book) }
     var askingDelete by remember(book.id) { mutableStateOf(false) }
+    var askingRestore by remember(book.id) { mutableStateOf(false) }
+    // When the copy kept before the last save was made: the way back is offered only while one is
+    // there, and it says how old it is before anything is replaced.
+    var backupAt by remember(book.id) { mutableStateOf<Long?>(null) }
     var converting by remember(book.id) { mutableStateOf(false) }
     // Which direction the conversion window opens on, so «تحويل إلى PDF» opens on PDF rather than
     // on the first direction in the list.
     var convertTo by remember(book.id) { mutableStateOf<String?>(null) }
     var message by remember(book.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(current.id) {
+        backupAt = withContext(Dispatchers.IO) { library.backupTime(current) }
+    }
 
     LaunchedEffect(book.id, mode) {
         if (mode == DETAILS) detail = library.refreshDetails(book.id) ?: book
@@ -179,6 +190,11 @@ fun BookMenuHost(
                         Spacer(Modifier.height(4.dp))
                         HorizontalDivider(color = Border)
                         Spacer(Modifier.height(4.dp))
+                        // A book saved over in his own folder keeps a copy of what was there: this
+                        // is the way back, and it is here only while that copy exists.
+                        if (backupAt != null) {
+                            MenuRow("رجّع النسخة", Icons.Outlined.Restore) { askingRestore = true }
+                        }
                         MenuRow("حذف", Icons.Outlined.DeleteOutline, tint = Accent) {
                             askingDelete = true
                         }
@@ -200,6 +216,37 @@ fun BookMenuHost(
         )
     }
 
+    if (askingRestore) {
+        val kept = backupAt
+        AlertDialog(
+            onDismissRequest = { askingRestore = false },
+            title = { Text("أرجّع النسخة؟") },
+            text = {
+                Text(
+                    "يُستبدل ملف «${current.title}» بالنسخة المحفوظة" +
+                        (kept?.let { " في " + keptAt(it) } ?: "") +
+                        "، وكل ما حُفظ بعده يضيع.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askingRestore = false
+                    scope.launch {
+                        val done = library.restoreBackup(current)
+                        backupAt = withContext(Dispatchers.IO) { library.backupTime(current) }
+                        message = done.fold(
+                            onSuccess = { "رجعت النسخة." },
+                            onFailure = { it.message ?: "تعذّر إرجاع النسخة." },
+                        )
+                    }
+                }) { Text("رجّع") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askingRestore = false }) { Text("إلغاء") }
+            },
+        )
+    }
+
     if (askingDelete) {
         AlertDialog(
             onDismissRequest = { askingDelete = false },
@@ -218,6 +265,14 @@ fun BookMenuHost(
         )
     }
 }
+
+/** The time the copy was kept, written the way a date is read on this phone. */
+private fun keptAt(millis: Long): String = runCatching {
+    java.text.DateFormat.getDateTimeInstance(
+        java.text.DateFormat.MEDIUM,
+        java.text.DateFormat.SHORT,
+    ).format(java.util.Date(millis))
+}.getOrDefault("")
 
 /** The file's own information: its name, its author, its format, and what the book says of itself. */
 @Composable
