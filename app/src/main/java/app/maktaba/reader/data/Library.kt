@@ -26,6 +26,20 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+/**
+ * What a repair may do to a book's own file: nothing when the file is there, and nothing when there
+ * is no copy to put back — a fresh write only when there is no file at all. A file that is there is
+ * never replaced on a guess, however it looks.
+ */
+internal fun repairFor(hasFile: Boolean, hasBackup: Boolean): Library.Repair = when {
+    // A file that is there is never replaced on a guess: a copy may be older than what is on the
+    // phone, and a check that cannot open the file cannot promise it is the worse one. That case is
+    // left to «رجّع النسخة» in the book's menu, where he decides.
+    hasFile -> Library.Repair.NONE
+    !hasBackup -> Library.Repair.NONE
+    else -> Library.Repair.WRITE
+}
+
 /** A refusal the library screen can show as-is: the message is the sentence for the reader. */
 class ImportError(message: String) : Exception(message)
 
@@ -138,6 +152,9 @@ class Library(private val context: Context) {
         runCatching { db.notes().forBook(bookId) }.getOrDefault(emptyList())
     }
 
+    /** One note by its id, whatever the list in hand holds. */
+    suspend fun noteById(id: String): Note? = withContext(Dispatchers.IO) { db.notes().get(id) }
+
     suspend fun putNote(note: Note): Unit = withContext(Dispatchers.IO) {
         runCatching { db.notes().put(note) }.let { }
     }
@@ -224,6 +241,89 @@ class Library(private val context: Context) {
     private fun arabicDate(text: String): String {
         val digits = "٠١٢٣٤٥٦٧٨٩"
         return text.map { if (it in '0'..'9') digits[it - '0'] else it }.joinToString("")
+    }
+
+    /** How many copies of saved-over books are kept: a way back, not an archive. */
+    private val KEEP_BACKUPS = 8
+
+    /** The copy kept of a book's own file before the last save wrote over it. */
+    private fun backupOf(book: Book): File =
+        File(File(context.filesDir, "backups").apply { mkdirs() }, "${book.id}.pdf")
+
+    /** When the copy of this book was kept, or null when there is no copy: the details show it. */
+    fun backupTime(book: Book): Long? =
+        backupOf(book).takeIf { it.isFile && it.length() > 0L }?.lastModified()
+
+    /** What a repair may do to the file it finds, decided before anything is touched. */
+    internal enum class Repair { NONE, WRITE }
+
+    /**
+     * A book whose own file is **gone** is put back from the copy kept before its last save, because
+     * there is nothing to lose. A file that is there is never touched, whatever it looks like and
+     * whatever the copy says: a copy may be older than what is on the phone, and a check that cannot
+     * open the file cannot promise it is the worse one. That case is «رجّع النسخة» in the book's
+     * menu, where he decides.
+     *
+     * Runs off the drawing thread: it may copy the whole book. Answers whether it put a copy back.
+     */
+    suspend fun repairFromBackup(book: Book): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            if (book.sourceUri != null || !book.format.equals("PDF", true)) return@runCatching false
+            val own = File(booksDir, book.fileName)
+            val copy = backupOf(book)
+            val hasBackup = copy.isFile && copy.length() > 0L
+            val there = own.isFile && own.length() > 0L
+            val plan = repairFor(hasFile = there, hasBackup = hasBackup)
+            if (plan == Repair.NONE) return@runCatching false
+            val fresh = File(booksDir, "${book.fileName}.restore")
+            copy.copyTo(fresh, overwrite = true)
+            FileOutputStream(fresh, true).use { it.fd.sync() }
+            if (!fresh.renameTo(own)) {
+                fresh.delete()
+                return@runCatching false
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * «رجّع النسخة»: the copy kept before the last save takes the book's file's place again. It is
+     * the way back for a book that lives in his own folder, where the save writes into a stream
+     * that cannot be swapped for a finished file.
+     */
+    suspend fun restoreBackup(book: Book): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val copy = backupOf(book)
+            if (!copy.isFile || copy.length() == 0L) error("لا نسخة محفوظة لهذا الكتاب.")
+            val uri = book.sourceUri
+            if (uri != null) {
+                context.contentResolver.openOutputStream(Uri.parse(uri), "wt")
+                    ?.use { out -> copy.inputStream().use { input -> input.copyTo(out) }; out.flush() }
+                    ?: error("تعذّرت الكتابة على الملف.")
+                return@runCatching
+            }
+            val own = File(booksDir, book.fileName)
+            val fresh = File(booksDir, "${book.fileName}.restore")
+            copy.copyTo(fresh, overwrite = true)
+            FileOutputStream(fresh, true).use { it.fd.sync() }
+            if (!fresh.renameTo(own)) {
+                fresh.delete()
+                error("تعذّر إرجاع النسخة.")
+            }
+        }
+    }
+
+    /**
+     * The copies are a way back from one bad save, not an archive: the oldest go first, so a phone
+     * that keeps saving never carries a second library of its own in the app's files.
+     */
+    private fun pruneBackups(keep: Int) {
+        runCatching {
+            val dir = File(context.filesDir, "backups")
+            val all = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }
+                ?: return
+            all.drop(keep).forEach { it.delete() }
+        }
     }
 
     fun bookFile(book: Book): File {
@@ -327,7 +427,7 @@ class Library(private val context: Context) {
      */
     suspend fun saveOntoOriginal(book: Book, written: File): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val kept = File(File(context.filesDir, "backups").apply { mkdirs() }, "${book.id}.pdf")
+            val kept = backupOf(book)
             val uri = book.sourceUri
             if (uri != null) {
                 // A file in his own folder: the old bytes are read out first, then the new file is
@@ -351,6 +451,7 @@ class Library(private val context: Context) {
                     }
                     return@withContext Result.failure(ImportError("تعذّر إتمام الحفظ؛ الملف كما كان."))
                 }
+                pruneBackups(KEEP_BACKUPS)
                 return@withContext Result.success(kept.absolutePath)
             }
             val target = File(booksDir, book.fileName)
@@ -362,6 +463,7 @@ class Library(private val context: Context) {
                 fresh.delete()
                 return@withContext Result.failure(ImportError("تعذّر إتمام الحفظ؛ الملف كما كان."))
             }
+            pruneBackups(KEEP_BACKUPS)
             Result.success(kept.absolutePath)
         } catch (error: Throwable) {
             Result.failure(ImportError("تعذّر إتمام الحفظ؛ الملف كما كان."))
@@ -523,12 +625,15 @@ class Library(private val context: Context) {
         book: Book,
         look: app.maktaba.reader.convert.PdfLook = app.maktaba.reader.convert.PdfLook(page = "a4"),
         onProgress: (Float) -> Unit = {},
+        /** How many pages were written, and whether the document was longer than the writer takes. */
+        onPages: (pages: Int, truncated: Boolean) -> Unit = { _, _ -> },
     ): Result<Book> = withContext(Dispatchers.IO) {
         runCatching {
             val source = originalBytes(book) ?: error("تعذّر قراءة ملف المستند من مكانه.")
             val outcome = app.maktaba.reader.convert.DocxToPdf
                 .convert(context, source, book.title, look, onProgress)
                 .getOrThrow()
+            onPages(outcome.pages, outcome.truncated)
             val id = UUID.randomUUID().toString()
             val fileName = "$id.pdf"
             File(booksDir, fileName).writeBytes(outcome.bytes)
@@ -1433,6 +1538,8 @@ class Library(private val context: Context) {
         // The file he brought in goes with the book, so nothing is left behind unseen.
         book.originalFile?.let { File(booksDir, it).delete() }
         book.coverFile?.let { File(it).delete() }
+        // The copy kept before the last save goes with the book it was kept for.
+        backupOf(book).delete()
         db.books().delete(book.id)
     }
 

@@ -3,6 +3,7 @@ package app.maktaba.reader.data
 import android.content.Context
 import app.maktaba.reader.data.Dictionaries.Match
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -80,6 +81,107 @@ class DictionariesPackTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    /** A pack whose table of forms was written out of order: what a hand-made pack may look like. */
+    private fun unsortAliases(id: String, rows: List<Pair<String, Int>>) {
+        // The table is keyed the way the search asks for a form — the reduced form, not the written
+        // one — and it is written backwards on purpose: a pack made by hand can look like this.
+        val file = File(context.filesDir, "dicts/$id/aliases.tsv")
+        file.writeText(
+            rows.map { Dictionaries.key(it.first) to it.second }
+                .sortedByDescending { it.first }
+                .joinToString("") { (name, place) -> "$name\t$place\n" },
+            Charsets.UTF_8,
+        )
+    }
+
+    @Test
+    fun aTableOfFormsOutOfOrderStillAnswersAndSaysSo() {
+        writePack("test-unsorted", listOf("كتب" to "الكِتاب: مصدر."))
+        // «زئبقة» is nothing the rules could derive: only the pack's own table knows it.
+        unsortAliases(
+            "test-unsorted",
+            listOf("زئبقة" to 0, "أبجدية" to 0),
+        )
+        val found = Dictionaries.lookup(context, "test-unsorted", "زئبقة")
+        assertNotNull("الجدول غير المرتّب ما بيسكتش عن كلمة عنده", found)
+        assertEquals("كتب", found!!.head)
+
+        val fault = Dictionaries.packFault(context, "test-unsorted")
+        assertNotNull(fault)
+        assertTrue("الحزمة بتقول إن جدولها مش مرتّب", fault!!.aliasesUnsorted)
+    }
+
+    /** A pack as a file he brings: the zip the install reads, written the way the builder writes one. */
+    private fun packZip(id: String, key: String, body: String): File {
+        val file = File.createTempFile("pack-$id", ".mkt")
+        java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+            fun entry(name: String, bytes: ByteArray) {
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+            val text = (key + "\n" + body).toByteArray(Charsets.UTF_8)
+            entry("manifest.json", """{"id":"$id","name":"$id","entries":1}""".toByteArray(Charsets.UTF_8))
+            entry("entries.bin", text)
+            entry("index.tsv", "$key\t0\t${text.size}\n".toByteArray(Charsets.UTF_8))
+        }
+        return file
+    }
+
+    @Test
+    fun aPackInstalledOverAnotherIsReadAfresh() {
+        val first = packZip("test-over", "كتب", "الأول")
+        val second = packZip("test-over", "كتب", "الثاني")
+        try {
+            Dictionaries.unpack(context, first)
+            assertTrue(Dictionaries.lookup(context, "test-over", "كتب")?.text?.contains("الأول") == true)
+            // Installed again over the one in place: nothing was removed first, so what answers now
+            // has to be the new pack and not the one still held from the first read.
+            Dictionaries.unpack(context, second)
+            assertTrue(Dictionaries.lookup(context, "test-over", "كتب")?.text?.contains("الثاني") == true)
+        } finally {
+            first.delete()
+            second.delete()
+        }
+    }
+
+    @Test
+    fun aSearchRunningThroughASwapAnswersOnePackOrTheOther() {
+        val first = packZip("test-race", "كتب", "الأول")
+        val second = packZip("test-race", "كتب", "الثاني")
+        try {
+            Dictionaries.unpack(context, first)
+            val answers = java.util.Collections.synchronizedList(ArrayList<String>())
+            val searching = Thread {
+                repeat(200) {
+                    Dictionaries.lookup(context, "test-race", "كتب")?.text?.let { answers += it }
+                }
+            }
+            searching.start()
+            // Swapped again and again under the search: a search that read the old index and one
+            // that read the new files may never both see the same generation.
+            repeat(5) { Dictionaries.unpack(context, if (it % 2 == 0) second else first) }
+            searching.join(20_000)
+            assertTrue("البحث رجّع إجابات", answers.isNotEmpty())
+            for (text in answers) {
+                assertTrue("إجابة من حزمة واحدة: $text", text.contains("الأول") || text.contains("الثاني"))
+                assertFalse("ما فيهاش خلط: $text", text.contains("الأول") && text.contains("الثاني"))
+            }
+        } finally {
+            first.delete()
+            second.delete()
+        }
+    }
+
+    @Test
+    fun aPackInstalledAgainUnderTheSameIdIsReadAfresh() {
+        writePack("test-swap", listOf("كتب" to "الأول"))
+        assertTrue(Dictionaries.lookup(context, "test-swap", "كتب")?.text?.contains("الأول") == true)
+        // The same id, a different pack: what was read of the first one may not answer for it.
+        writePack("test-swap", listOf("كتب" to "الثاني"))
+        assertTrue(Dictionaries.lookup(context, "test-swap", "كتب")?.text?.contains("الثاني") == true)
     }
 
     @Test

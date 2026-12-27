@@ -161,8 +161,7 @@ object Dictionaries {
     }
 
     fun remove(context: Context, id: String): Boolean {
-        loaded.remove(id)
-        aliases.remove(id)
+        forget(id)
         return folder(context, id).deleteRecursively()
     }
 
@@ -175,10 +174,31 @@ object Dictionaries {
         val file: File,
     )
 
+    /**
+     * What has been read of a pack lives as long as the app does, and a pack can be installed again
+     * or removed while a search is still running. One lock guards the two caches and the count that
+     * says a pack changed: a search never answers from a new index with an old table of forms, and a
+     * search that began before the change never publishes what it read of the old pack.
+     */
+    private val cacheLock = Any()
     private val loaded = HashMap<String, Loaded>()
+    private val aliases = HashMap<String, Aliases>()
+    private val changes = HashMap<String, Int>()
+
+    private fun changed(id: String): Int = synchronized(cacheLock) { changes[id] ?: 0 }
+
+    /** The pack is gone or replaced: what was read of it is dropped, and reads under way know it. */
+    private fun forget(id: String) {
+        synchronized(cacheLock) {
+            changes[id] = (changes[id] ?: 0) + 1
+            loaded.remove(id)
+            aliases.remove(id)
+        }
+    }
 
     private fun load(context: Context, id: String): Loaded? {
-        loaded[id]?.let { return it }
+        synchronized(cacheLock) { loaded[id]?.let { return it } }
+        val began = changed(id)
         val dir = folder(context, id)
         val index = File(dir, "index.tsv")
         val entries = File(dir, "entries.bin")
@@ -203,8 +223,14 @@ object Dictionaries {
         }.getOrNull() ?: return null
         if (keys.isEmpty()) return null
         val pack = Loaded(keys.toTypedArray(), offsets.toIntArray(), lengths.toIntArray(), entries)
-        loaded[id] = pack
-        return pack
+        return synchronized(cacheLock) {
+            // A pack installed or removed while this one was being read is a different pack: what
+            // was read may point into a file that has already been replaced, so it is not answered
+            // with at all — the next search reads the new pack and answers properly.
+            if ((changes[id] ?: 0) != began) return null
+            loaded[id] = pack
+            pack
+        }
     }
 
     /**
@@ -213,6 +239,14 @@ object Dictionaries {
      * with one knows what «استعانوا» is, and there is nothing left to guess.
      */
     fun lookup(context: Context, id: String, selected: String): Meaning? {
+        val began = changed(id)
+        val answer = lookupOnce(context, id, selected)
+        // The pack was replaced while this search was running: the answer may stand on an index
+        // that is gone and a table of forms that is not. Asked once more, on the pack as it is now.
+        return if (changed(id) == began) answer else lookupOnce(context, id, selected)
+    }
+
+    private fun lookupOnce(context: Context, id: String, selected: String): Meaning? {
         val pack = load(context, id) ?: return null
         val word = selected.trim().replace(Regex("\\s+"), " ")
         if (word.isEmpty()) return null
@@ -241,6 +275,12 @@ object Dictionaries {
      * with what he typed.
      */
     fun search(context: Context, id: String, typed: String, limit: Int = 20): List<Meaning> {
+        val began = changed(id)
+        val answer = searchOnce(context, id, typed, limit)
+        return if (changed(id) == began) answer else searchOnce(context, id, typed, limit)
+    }
+
+    private fun searchOnce(context: Context, id: String, typed: String, limit: Int): List<Meaning> {
         val pack = load(context, id) ?: return emptyList()
         val base = key(typed.trim())
         if (base.isEmpty()) return emptyList()
@@ -486,7 +526,12 @@ object Dictionaries {
      * the pack's own builder reduced it, then the entry's place in the index. When it is there the
      * lookup asks it instead of guessing, and when it is not the guesses above are all there is.
      */
-    private class Aliases(val names: Array<String>, val places: IntArray)
+    private class Aliases(
+        val names: Array<String>,
+        val places: IntArray,
+        /** Whether the file was in the order the search needs; a pack built by hand may not be. */
+        val sorted: Boolean,
+    )
 
     /**
      * The largest table of forms read into memory. It lives as long as the app does, so a pack
@@ -496,15 +541,16 @@ object Dictionaries {
     private const val MAX_ALIAS_BYTES = 4L * 1024 * 1024
     private const val MAX_ALIAS_LINES = 200_000
 
-    private val aliases = HashMap<String, Aliases>()
-
     private fun aliasPack(context: Context, id: String, pack: Loaded): Aliases? {
-        aliases[id]?.let { return it }
+        synchronized(cacheLock) { aliases[id]?.let { return it } }
+        val began = changed(id)
         val file = File(folder(context, id), "aliases.tsv")
         if (!file.isFile) return null
         if (file.length() > MAX_ALIAS_BYTES) return null
         val names = ArrayList<String>()
         val places = ArrayList<Int>()
+        var sorted = true
+        var previous: String? = null
         runCatching {
             file.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 for (line in lines) {
@@ -513,22 +559,36 @@ object Dictionaries {
                     if (tab <= 0) continue
                     val place = line.substring(tab + 1).trim().toIntOrNull() ?: continue
                     if (place !in pack.keys.indices) continue
-                    names.add(line.substring(0, tab))
+                    val form = line.substring(0, tab)
+                    // A file out of order is not refused: it is read the long way round, because a
+                    // search that answers «مفيش» for a word the pack carries is worse than a slow one.
+                    if (previous != null && form < previous!!) sorted = false
+                    previous = form
+                    names.add(form)
                     places.add(place)
                 }
             }
         }.getOrNull() ?: return null
         if (names.isEmpty()) return null
-        val built = Aliases(names.toTypedArray(), places.toIntArray())
-        aliases[id] = built
-        return built
+        val built = Aliases(names.toTypedArray(), places.toIntArray(), sorted)
+        return synchronized(cacheLock) {
+            // The same rule as the index: a table read while the pack was being replaced may point
+            // at places in the index that is no longer there.
+            if ((changes[id] ?: 0) != began) return null
+            aliases[id] = built
+            built
+        }
     }
 
     /** The entry the pack's own index points this form at, or null when it carries no such form. */
     private fun aliasAt(context: Context, id: String, pack: Loaded, form: String): Int? {
         if (form.isEmpty()) return null
         val table = aliasPack(context, id, pack) ?: return null
-        val at = table.names.binarySearch(form)
+        if (table.sorted) {
+            val at = table.names.binarySearch(form)
+            return if (at >= 0) table.places[at] else null
+        }
+        val at = table.names.indexOfFirst { it == form }
         return if (at >= 0) table.places[at] else null
     }
 
@@ -540,7 +600,13 @@ object Dictionaries {
      * its head words as they are written, diacritics and all, can never be found by a search that
      * asks in the reduced form, and saying so is better than answering with nothing.
      */
-    data class PackFault(val example: String, val checked: Int, val unsorted: Boolean)
+    data class PackFault(
+        val example: String,
+        val checked: Int,
+        val unsorted: Boolean,
+        /** The pack's table of forms is out of order: every search over it is a scan. */
+        val aliasesUnsorted: Boolean = false,
+    )
 
     internal fun packFault(context: Context, id: String, probe: Int = 10): PackFault? {
         val index = File(folder(context, id), "index.tsv")
@@ -557,6 +623,31 @@ object Dictionaries {
                 if (previous != null && k < previous!!) return PackFault(k, checked, true)
                 previous = k
             }
+        }
+        // The table of forms answers a word its own forms do not: a pack whose table is out of
+        // order answers every search with a scan, and saying so is better than a slow silence.
+        val forms = File(folder(context, id), "aliases.tsv")
+        if (forms.isFile && forms.length() <= MAX_ALIAS_BYTES) {
+            var previous: String? = null
+            var lines = 0
+            var unsorted = false
+            runCatching {
+                forms.bufferedReader(Charsets.UTF_8).useLines { rows ->
+                    for (row in rows) {
+                        if (lines >= MAX_ALIAS_LINES) break
+                        val tab = row.indexOf('\t')
+                        if (tab <= 0) continue
+                        val form = row.substring(0, tab)
+                        lines++
+                        if (previous != null && form < previous!!) {
+                            unsorted = true
+                            break
+                        }
+                        previous = form
+                    }
+                }
+            }
+            if (unsorted) return PackFault("aliases.tsv", lines, false, true)
         }
         return null
     }
@@ -715,17 +806,21 @@ object Dictionaries {
                         File(staging, name).outputStream().use { output -> input.copyTo(output) }
                     }
                 }
+                // The pack is a different pack from here on, and the swap happens under the same
+                // lock the reader's cache is kept under: the number goes up before the files are
+                // touched and again when they are in place, so a search that read the old index and
+                // one that reads the new files can never both see the same number — and a search
+                // that does sees it and asks again on the pack as it is now.
                 val target = File(root, id)
-                target.deleteRecursively()
-                if (!staging.renameTo(target)) error("تعذّر تثبيت الحزمة.")
+                forget(id)
+                synchronized(cacheLock) {
+                    target.deleteRecursively()
+                    if (!staging.renameTo(target)) error("تعذّر تثبيت الحزمة.")
+                }
+                forget(id)
             } finally {
                 staging.deleteRecursively()
             }
-            // A pack installed again under the same id is a different pack: what was read of the
-            // old one goes with it, or its table of forms points at places in the new index and
-            // answers as if it had matched.
-            loaded.remove(id)
-            aliases.remove(id)
             id
         }
     }

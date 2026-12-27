@@ -33,7 +33,15 @@ import java.util.zip.ZipFile
 object DocxToPdf {
 
     /** How the conversion ended, so the app can say what it cost on his own phone. */
-    data class Outcome(val bytes: ByteArray, val millis: Long, val peakBytes: Long)
+    data class Outcome(
+        val bytes: ByteArray,
+        val millis: Long,
+        val peakBytes: Long,
+        /** How many pages were written. */
+        val pages: Int = 0,
+        /** True when the document was longer than [MAX_PAGES] and the rest was not converted. */
+        val truncated: Boolean = false,
+    )
 
     fun convert(
         context: Context,
@@ -48,10 +56,16 @@ object DocxToPdf {
         temp.writeBytes(epub)
         val document = PdfDocument()
         try {
-            draw(context, temp, look, document, onProgress)
+            val drawn = draw(context, temp, look, document, onProgress)
             val out = ByteArrayOutputStream()
             document.writeTo(out)
-            Outcome(out.toByteArray(), System.currentTimeMillis() - started, peak())
+            Outcome(
+                out.toByteArray(),
+                System.currentTimeMillis() - started,
+                peak(),
+                drawn.pages,
+                truncated = drawn.capped,
+            )
         } finally {
             document.close()
             temp.delete()
@@ -111,6 +125,9 @@ object DocxToPdf {
             runCatching { out.delete() }
         }
     }
+
+    /** A document longer than this is not a document any more: the writer stops here. */
+    private const val MAX_PAGES = 4000
 
     private fun peak(): Long = runCatching { Debug.getNativeHeapAllocatedSize() }.getOrDefault(0L)
 
@@ -383,16 +400,21 @@ object DocxToPdf {
      * the same number here.
      */
     internal fun numberReferences(html: String, numbers: Map<String, Int>): String {
-        var out = html
-        for ((id, number) in numbers) {
-            val marker = Regex(
-                "(?is)(<a\\b[^>]*href\\s*=\\s*\"#" + Regex.escape(id) + "\"[^>]*>)(.*?)(</a>)",
-            )
-            out = marker.replace(out) { match ->
-                match.groupValues[1] + number + match.groupValues[3]
+        if (numbers.isEmpty()) return html
+        // One pass over the page, not one pass per note: a book with a note on every page is a
+        // book whose conversion would otherwise cost more in re-reading the page than in reading it.
+        val marker = Regex(
+            "(?is)(<a\\b[^>]*href\\s*=\\s*\"#)([^\"]+)(\"[^>]*>)(.*?)(</a>)",
+        )
+        return marker.replace(html) { match ->
+            val number = numbers[match.groupValues[2]]
+            if (number == null) {
+                match.value
+            } else {
+                match.groupValues[1] + match.groupValues[2] + match.groupValues[3] +
+                    number + match.groupValues[5]
             }
         }
-        return out
     }
 
     /**
@@ -450,6 +472,9 @@ object DocxToPdf {
 
     // ---- drawing the pages ----------------------------------------------------
 
+    /** What the writer did: how many pages it wrote, and whether the ceiling stopped it. */
+    private class Drawn(val pages: Int, val capped: Boolean)
+
     private fun draw(
         context: Context,
         epub: File,
@@ -457,7 +482,7 @@ object DocxToPdf {
         document: PdfDocument,
         onProgress: (Float) -> Unit,
         limit: Int = Int.MAX_VALUE,
-    ) {
+    ): Drawn {
         val face = EpubToPdf.typeface(context, look)
         val (pageW, pageH) = pageSize(look.page)
         val margin = look.marginPt
@@ -490,6 +515,7 @@ object DocxToPdf {
         var canvas = page.canvas
         var written = 0
         var stopped = false
+        var capped = false
 
         /** The notes of a page, at its foot, under a hairline — the way a book prints them. */
         fun drawNotes(which: Int) {
@@ -535,7 +561,12 @@ object DocxToPdf {
                 document.finishPage(page)
                 written++
                 drawnPage++
-                if (written >= limit) {
+                // A document longer than this is not a document any more, and a runaway build has
+                // to stop somewhere — the same ceiling the EPUB writer keeps.
+                if (written >= limit || written >= MAX_PAGES) {
+                    // The ceiling counts as reached only when it is what stopped the writing: a
+                    // document of exactly that many pages is a whole document.
+                    if (written >= MAX_PAGES && limit > MAX_PAGES) capped = true
                     stopped = true
                     return
                 }
@@ -716,8 +747,10 @@ object DocxToPdf {
             if (!stopped) {
                 drawNotes(pager.page)
                 document.finishPage(page)
+                written++
             }
         }
+        return Drawn(written, capped)
     }
 
     /** The paragraph's runs as one string, with the face's own bold and italic where he had them. */

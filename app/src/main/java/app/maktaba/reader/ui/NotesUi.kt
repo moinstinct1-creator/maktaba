@@ -121,7 +121,11 @@ class NotesState(
     fun save(draft: Composing, text: String = draft.text, colour: Int = draft.colour) {
         composing = null
         scope.launch {
-            val existing = draft.id?.let { id -> notes.firstOrNull { it.id == id } }
+            // The row is asked of the library when the list in hand does not hold it: a list one
+            // step behind would make a second note of the one he is changing.
+            val existing = draft.id?.let { id ->
+                notes.firstOrNull { it.id == id } ?: library.noteById(id)
+            }
             val note = existing?.copy(note = text.trim(), colour = colour)
                 ?: Note(
                     id = java.util.UUID.randomUUID().toString(),
@@ -144,6 +148,11 @@ class NotesState(
      * deleted here, exactly as before.
      */
     var deleter: ((Note) -> Unit)? = null
+
+    /** A page that keeps what it deleted takes the hook with it when it goes. */
+    fun releaseDeleter() {
+        deleter = null
+    }
 
     fun remove(note: Note) {
         opened = null

@@ -405,7 +405,12 @@ fun PdfReaderScreen(
 
     val file = remember(loaded.id) { library.bookFile(loaded) }
     // The file's own text layer, read once: a page that carries text is never read as a picture.
-    val pdfText = remember(loaded.id) { runCatching { PdfFile.open(file) }.getOrNull() }
+    // Opened after the repair below: a file put back from its copy has to be read as it is now,
+    // not as it was when the page was first drawn.
+    var pdfText by remember(loaded.id) { mutableStateOf<PdfFile?>(null) }
+    // «Opened and empty» is an answer; «not opened yet» is not. Until the file has been tried, a
+    // page is not read as a picture, or the words it already carries would be cached over.
+    var textLayerTried by remember(loaded.id) { mutableStateOf(false) }
     var renderer by remember(loaded.id) { mutableStateOf<PdfRenderer?>(null) }
     var descriptor by remember(loaded.id) { mutableStateOf<ParcelFileDescriptor?>(null) }
     var pages by remember(loaded.id) { mutableStateOf(loaded.totalPages) }
@@ -696,6 +701,8 @@ fun PdfReaderScreen(
         saving = true
         saveNote = null
         scope.launch {
+            // Counted where the marks are read, said after the file is written.
+            var pageMissing = 0
             val written = withContext(Dispatchers.IO) {
                 val draft = File(context.cacheDir, "maktaba-${System.currentTimeMillis()}.pdf")
                 // The faces a box may carry, so the exported file keeps the one he wrote in, and
@@ -703,7 +710,12 @@ fun PdfReaderScreen(
                 // The words he marked go in too, at the strength each mark carries, so the file
                 // shows the highlights the page shows. They are read from the table as it stands
                 // now, not from whatever the screen was last drawing.
-                val marked = library.notesFor(loaded.id)
+                val everyNote = library.notesFor(loaded.id)
+                // A note whose record carries no page cannot be drawn on a page: it is counted and
+                // said out loud, because a highlight that leaves without a word is a lie about the
+                // file he is keeping.
+                pageMissing = everyNote.count { PdfMarks.pageOf(it.cfi) == null }
+                val marked = everyNote
                     .mapNotNull { note ->
                         PdfMarks.markOf(
                             note.id,
@@ -730,11 +742,16 @@ fun PdfReaderScreen(
                 saving = false
                 return@launch
             }
+            val unplaced = if (pageMissing > 0) {
+                " ولم يُرسم تظليل $pageMissing ملاحظة، لأنها بلا صفحة معروفة."
+            } else {
+                ""
+            }
             if (onto) {
                 val result = library.saveOntoOriginal(loaded, written.file)
                 written.file.delete()
                 saveNote = result.fold(
-                    onSuccess = { "حُفظ على الملف نفسه، ونسخة مما كان محفوظة." },
+                    onSuccess = { "حُفظ على الملف نفسه، ونسخة مما كان محفوظة.$unplaced" },
                     onFailure = { it.message ?: "تعذّر إتمام الحفظ؛ الملف كما كان." },
                 )
             } else {
@@ -743,7 +760,7 @@ fun PdfReaderScreen(
                     "${loaded.title} - نسخة",
                     written.pages,
                 )
-                saveNote = "حُفظت نسخة في المكتبة: ${copy.title}"
+                saveNote = "حُفظت نسخة في المكتبة: ${copy.title}$unplaced"
             }
             saving = false
         }
@@ -776,6 +793,11 @@ fun PdfReaderScreen(
     }
 
     LaunchedEffect(loaded.id) {
+        // A book whose file will not open is put back from the copy kept before its last save —
+        // here, off the drawing thread, and only after the file itself says it is not a PDF.
+        withContext(Dispatchers.IO) { library.repairFromBackup(loaded) }
+        pdfText = withContext(Dispatchers.IO) { runCatching { PdfFile.open(file) }.getOrNull() }
+        textLayerTried = true
         runCatching {
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             descriptor = fd
@@ -877,6 +899,17 @@ fun PdfReaderScreen(
         }
     }
     var openMark by remember { mutableStateOf<String?>(null) }
+    // The card at the foot belongs to the page it was opened on: turning the page closes it, so it
+    // never stands over a page it does not belong to while the edit still lands on the right one.
+    // The page the note being opened belongs to: a jump to that page is how it is opened, so it
+    // must survive it. Any other page change closes the card.
+    var openMarkPage by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(page) {
+        val wanted = openMarkPage
+        if (openMark != null && wanted != null && page == wanted) return@LaunchedEffect
+        openMark = null
+        openMarkPage = null
+    }
     /**
      * The mark whose selection is still owed to him: a note opened from the list before its page has
      * been read has no words to stand on yet, and they arrive after it does.
@@ -931,7 +964,11 @@ fun PdfReaderScreen(
 
     LaunchedEffect(loaded.id) {
         // Marks written by an earlier build live in a file of their own: they are carried into the
-        // notes table once, and the file is set aside.
+        // notes table once, and the file is set aside. Once is once: the flag is what says so, not
+        // the file being gone.
+        if (withContext(Dispatchers.IO) { PdfMarks.migrated(context, loaded.id) }) {
+            return@LaunchedEffect
+        }
         val old = withContext(Dispatchers.IO) { PdfMarks.all(context, loaded.id) }
         if (old.isNotEmpty()) {
             withContext(Dispatchers.IO) {
@@ -1185,6 +1222,11 @@ fun PdfReaderScreen(
     // «حذف» من القائمة أو من بطاقة الملاحظة يمرّ من هنا، فيبقى المنذوف في اليد ويُعرض «تراجع».
     // والكتاب لا يضبط هذا، فيحذف ملاحظاته كما كانت تحذف.
     SideEffect { notes.deleter = { gone -> deleteMark(gone.id) } }
+    DisposableEffect(notes) {
+        // The undo of a deleted note belongs to this page: leaving takes the hook with it, so a
+        // list opened later deletes as it always did instead of reaching into a screen that is gone.
+        onDispose { notes.releaseDeleter() }
+    }
 
     /** The light goes, the words stay: a highlight with nothing written on it goes with the light. */
     fun eraseHighlight(id: String) {
@@ -2583,12 +2625,14 @@ fun PdfReaderScreen(
                 // are found in the background as soon as it rests on the screen, and kept beside the
                 // book, so selection works here as it does in an EPUB — in reading as in writing. A
                 // page read once costs nothing the second time.
-                LaunchedEffect(editing, page, scrolling) {
+                LaunchedEffect(editing, page, scrolling, textLayerTried) {
                     pick = null
                     // In «تمرير» every page passes under his eye, and reading each one is waste: the
                     // page is read in «صفحات», where it rests and where the selection is used.
                     if (scrolling) return@LaunchedEffect
                     if (words.containsKey(page) || reading) return@LaunchedEffect
+                    // The layer is still being opened: waiting is what keeps the page's own words.
+                    if (!textLayerTried) return@LaunchedEffect
                     val startedPage = page
                     reading = true
                     readNote = null
@@ -3391,6 +3435,7 @@ fun PdfReaderScreen(
                         // The note comes back with its page: the bar that carries «تعديل» and
                         // «حذف» stands on the passage it was written on.
                         openMark = note.id
+                        openMarkPage = at
                         pick = markRange(note.id)
                         // The page may not be read yet: the selection is made when its words arrive.
                         pickWhenWords = if (pick == null) note.id else null

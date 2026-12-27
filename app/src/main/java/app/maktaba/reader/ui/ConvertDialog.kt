@@ -125,6 +125,9 @@ fun ConvertDialog(
     // A Word document converted to PDF lands in the library, not in the downloads: the sentence at
     // the end has to say which of the two happened.
     var addedTitle by remember { mutableStateOf<String?>(null) }
+    // A Word document longer than the writer takes is converted up to the ceiling, and says so:
+    // silence would read as «the whole file went through».
+    var cutAt by remember { mutableStateOf<Int?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     // What the book gave the writer to break pages on, so a book with no titles at all can say so.
     var noTitles by remember(book.id) { mutableStateOf(false) }
@@ -417,6 +420,7 @@ fun ConvertDialog(
                                 progress = 0f
                                 note = null
                                 addedTitle = null
+                                cutAt = null
                                 scope.launch {
                                     val result = withContext(Dispatchers.IO) {
                                         when (direction) {
@@ -467,7 +471,13 @@ fun ConvertDialog(
                                                 // The Word document becomes a book in the library,
                                                 // the same copy the menu used to make, now with the
                                                 // look he chose and the page he was shown.
-                                                val added = library.docxToPdf(book, look) { progress = it }
+                                                val added = library.docxToPdf(
+                                                    book,
+                                                    look,
+                                                    { progress = it },
+                                                ) { pages, truncated ->
+                                                    if (truncated) cutAt = pages
+                                                }
                                                 addedTitle = added.getOrNull()?.title
                                                 added.map { }
                                             } else EpubToPdf.convert(
@@ -484,7 +494,14 @@ fun ConvertDialog(
                                         onSuccess = {
                                             val added = addedTitle
                                             if (added != null) {
-                                                "أُضيفت «" + added + "» إلى المكتبة، نسخةً في PDF."
+                                                val cut = cutAt
+                                                "أُضيفت «" + added + "» إلى المكتبة، نسخةً في PDF." +
+                                                    if (cut != null) {
+                                                        " والمستند أطول من $cut صفحة، " +
+                                                            "فحُوِّل أوله فقط، والباقي لم يُحوَّل."
+                                                    } else {
+                                                        ""
+                                                    }
                                             } else "حُوِّل الكتابُ، وملفُّه في التنزيلات. " + loses +
                                                 if (noTitles) {
                                                     " ولا عنوان ولا فقرة غليظة في هذا الكتاب، " +

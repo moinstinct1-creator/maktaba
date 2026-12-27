@@ -159,6 +159,9 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE bookId = :bookId ORDER BY createdAt")
     suspend fun forBook(bookId: String): List<Note>
 
+    @Query("SELECT * FROM notes WHERE id = :id")
+    suspend fun get(id: String): Note?
+
     @Query("SELECT * FROM notes ORDER BY createdAt")
     suspend fun all(): List<Note>
 
