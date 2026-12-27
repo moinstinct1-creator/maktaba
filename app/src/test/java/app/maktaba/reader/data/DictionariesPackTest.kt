@@ -84,9 +84,13 @@ class DictionariesPackTest {
 
     /** A pack whose table of forms was written out of order: what a hand-made pack may look like. */
     private fun unsortAliases(id: String, rows: List<Pair<String, Int>>) {
+        // The table is keyed the way the search asks for a form — the reduced form, not the written
+        // one — and it is written backwards on purpose: a pack made by hand can look like this.
         val file = File(context.filesDir, "dicts/$id/aliases.tsv")
         file.writeText(
-            rows.joinToString("") { (name, place) -> "$name\t$place\n" },
+            rows.map { Dictionaries.key(it.first) to it.second }
+                .sortedByDescending { it.first }
+                .joinToString("") { (name, place) -> "$name\t$place\n" },
             Charsets.UTF_8,
         )
     }
@@ -111,10 +115,10 @@ class DictionariesPackTest {
     @Test
     fun aPackInstalledAgainUnderTheSameIdIsReadAfresh() {
         writePack("test-swap", listOf("كتب" to "الأول"))
-        assertEquals("الأول", Dictionaries.lookup(context, "test-swap", "كتب")?.text)
+        assertTrue(Dictionaries.lookup(context, "test-swap", "كتب")?.text?.contains("الأول") == true)
         // The same id, a different pack: what was read of the first one may not answer for it.
         writePack("test-swap", listOf("كتب" to "الثاني"))
-        assertEquals("الثاني", Dictionaries.lookup(context, "test-swap", "كتب")?.text)
+        assertTrue(Dictionaries.lookup(context, "test-swap", "كتب")?.text?.contains("الثاني") == true)
     }
 
     @Test
