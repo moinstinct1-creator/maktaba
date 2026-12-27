@@ -139,6 +139,62 @@ object TextGeometry {
     }
 
     /**
+     * The boxes of a selection as bands: one rectangle for each line of it, from its first letter to
+     * its last, covering the space between the words — so a marked passage reads as one stroke of
+     * light rather than a row of separate boxes. The band is lifted a little above the letters and
+     * dropped a little below them, because the dots of the Arabic letters sit outside the box the
+     * engine reports.
+     *
+     * It lives here, away from the screen, because the page and the written file both draw a mark
+     * with it: what he sees on the page is what leaves in the PDF, so the two cannot drift apart.
+     */
+    fun lineBands(boxes: List<FloatArray>): List<FloatArray> {
+        if (boxes.isEmpty()) return emptyList()
+        val sorted = boxes.sortedWith(compareBy({ it[1] }, { it[0] }))
+        val lines = ArrayList<MutableList<FloatArray>>()
+        for (box in sorted) {
+            val line = lines.lastOrNull()
+            val sameLine = line != null && line.any { it[1] < box[3] && box[1] < it[3] }
+            if (sameLine) line!!.add(box) else lines.add(mutableListOf(box))
+        }
+        // A row of words can still be two rows of a two-column page: the gap down the middle of the
+        // page is far wider than the gap between two words, so the band is cut there and a highlight
+        // never runs across a column it was not made on.
+        val bands = ArrayList<FloatArray>()
+        for (line in lines) {
+            val inOrder = line.sortedBy { it[0] }
+            val tall = (inOrder.maxOf { it[3] } - inOrder.minOf { it[1] }).coerceAtLeast(0.0005f)
+            var from = 0
+            for (index in 1..inOrder.size) {
+                val cut = index == inOrder.size ||
+                    inOrder[index][0] - inOrder[index - 1][2] > tall * 2.2f
+                if (!cut) continue
+                val part = inOrder.subList(from, index)
+                val top = part.minOf { it[1] }
+                val bottom = part.maxOf { it[3] }
+                val air = (bottom - top) * 0.18f
+                bands.add(
+                    floatArrayOf(
+                        part.minOf { it[0] },
+                        (top - air).coerceIn(0f, 1f),
+                        part.maxOf { it[2] },
+                        (bottom + air).coerceIn(0f, 1f),
+                    ),
+                )
+                from = index
+            }
+        }
+        return bands
+    }
+
+    /**
+     * How strong a mark's wash is: the strength it carries itself when it has one, and the reader's
+     * own setting when it does not. Both are on the same 0..255 scale, and the answer is 0..1.
+     */
+    fun washOf(markAlpha: Int, setting: Int): Float =
+        (if (markAlpha in 1..255) markAlpha else setting).coerceIn(0, 255) / 255f
+
+    /**
      * Whether a point of the page falls on the words of a box, within [slack] of their edge. A box
      * the page has not laid out yet has no measured words, and its frame is all there is to go by.
      */

@@ -23,6 +23,8 @@ object PdfMarks {
         val note: String,
         val colour: Int,
         val createdAt: Long,
+        /** «شدة التظليل» he gave this mark, 0 when it follows the reader's own setting. */
+        val alpha: Int = 0,
     )
 
     private fun file(context: Context, bookId: String): File =
@@ -72,8 +74,8 @@ object PdfMarks {
 
     fun newId(): String = UUID.randomUUID().toString()
 
-    /** A mark as a note's text field: the page, and the boxes the words sat in. */
-    fun cfiOf(page: Int, boxes: List<FloatArray>): String {
+    /** A mark as a note's text field: the page, the boxes the words sat in, and its own strength. */
+    fun cfiOf(page: Int, boxes: List<FloatArray>, alpha: Int = 0): String {
         val array = JSONArray()
         for (box in boxes) {
             array.put(
@@ -81,7 +83,8 @@ object PdfMarks {
                     .put(box[2].toDouble()).put(box[3].toDouble()),
             )
         }
-        return JSONObject().put("page", page).put("boxes", array).toString()
+        val place = JSONObject().put("page", page).put("boxes", array).toString()
+        return MarkIntensity.with(place, alpha)
     }
 
     /** The page a note sits on, read from its own field. */
@@ -108,7 +111,7 @@ object PdfMarks {
     /** A stored note, said the way the page draws it. */
     fun markOf(id: String, cfi: String, quote: String, note: String, colour: Int, createdAt: Long): Mark? {
         val page = pageOf(cfi) ?: return null
-        return Mark(id, page, boxesOf(cfi), quote, note, colour, createdAt)
+        return Mark(id, page, boxesOf(cfi), quote, note, colour, createdAt, MarkIntensity.of(cfi))
     }
 
     /** The file an older build kept its marks in is set aside once they are in the notes table. */

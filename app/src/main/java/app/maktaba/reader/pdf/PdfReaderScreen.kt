@@ -232,6 +232,10 @@ private fun PickedBars(
     onClose: () -> Unit,
     colours: List<Int> = emptyList(),
     onColour: (Int) -> Unit = {},
+    /** The strength of the mark he opened, and the way to set it for that mark alone. */
+    intensity: Int = 0,
+    settingIntensity: Int = 0,
+    onIntensity: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (open) {
@@ -277,6 +281,27 @@ private fun PickedBars(
                                 .clickable { onColour(value) },
                         )
                     }
+                }
+                // «شدة التظليل»: this mark's own wash, kept with the mark. It starts where the mark
+                // stands — its own number if he gave it one, the reader's setting if not — so the
+                // slider never shows a strength the page is not drawing.
+                var strength by remember(picked, intensity, settingIntensity) {
+                    mutableStateOf(if (intensity > 0) intensity else settingIntensity)
+                }
+                Row(
+                    Modifier.width(280.dp).padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("شدة التظليل", fontSize = 11.sp, color = Soft)
+                    Text("أخفّ", fontSize = 11.sp, color = Soft)
+                    Slider(
+                        value = strength.toFloat(),
+                        onValueChange = { strength = it.toInt() },
+                        onValueChangeFinished = { onIntensity(strength) },
+                        valueRange = HIGHLIGHT_ALPHA_MIN.toFloat()..HIGHLIGHT_ALPHA_MAX.toFloat(),
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                    )
+                    Text("أقوى", fontSize = 11.sp, color = Soft)
                 }
             }
         }
@@ -1074,7 +1099,9 @@ fun PdfReaderScreen(
         val note = Note(
             id = id ?: java.util.UUID.randomUUID().toString(),
             bookId = loaded.id,
-            cfi = PdfMarks.cfiOf(atPage, boxes),
+            // The mark keeps its own strength when it had one: changing its colour or erasing its
+            // light must never quietly put it back on the reader's setting.
+            cfi = PdfMarks.cfiOf(atPage, boxes, kept?.alpha ?: 0),
             place = "الصفحة ${atPage + 1}",
             quote = quote,
             note = text,
@@ -1108,6 +1135,12 @@ fun PdfReaderScreen(
             withContext(Dispatchers.IO) { library.deleteNote(id) }
             notes.load()
         }
+    }
+
+    /** «شدة التظليل» for the mark he opened: its own number, kept with the mark and drawn at once. */
+    fun setIntensity(id: String, alpha: Int) {
+        val note = notes.notes.firstOrNull { it.id == id } ?: return
+        notes.setIntensity(note, alpha)
     }
 
     /** The light goes, the words stay: a highlight with nothing written on it goes with the light. */
@@ -2388,6 +2421,9 @@ fun PdfReaderScreen(
                 PickedBars(
                     picked = pickedScroll,
                     open = openMark != null,
+                    intensity = openMark?.let { id -> marks.firstOrNull { it.id == id }?.alpha ?: 0 } ?: 0,
+                    settingIntensity = prefs.highlightAlpha,
+                    onIntensity = { value -> openMark?.let { setIntensity(it, value) } },
                     onHighlight = { saveMark("", notes.colours.firstOrNull() ?: HIGHLIGHT_COLOUR) },
                     onCopy = {
                         if (pickedScroll.isNotBlank()) {
@@ -2773,6 +2809,9 @@ fun PdfReaderScreen(
                 PickedBars(
                     picked = picked,
                     open = openMark != null,
+                    intensity = openMark?.let { id -> marks.firstOrNull { it.id == id }?.alpha ?: 0 } ?: 0,
+                    settingIntensity = prefs.highlightAlpha,
+                    onIntensity = { value -> openMark?.let { setIntensity(it, value) } },
                     onHighlight = { saveMark("", notes.colours.firstOrNull() ?: HIGHLIGHT_COLOUR) },
                     onCopy = {
                         if (picked.isNotBlank()) {

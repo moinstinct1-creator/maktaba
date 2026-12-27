@@ -24,7 +24,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.maktaba.reader.data.OcrText
 import app.maktaba.reader.data.PdfMarks
+import app.maktaba.reader.pdf.TextGeometry
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * The layer that makes a read page behave like a page of an EPUB: a long press on a word picks it,
@@ -77,10 +79,13 @@ fun OcrOverlay(
             val page = pageRect(viewWidth, viewHeight, fitted, zoom, pan)
             if (page.width <= 1f || page.height <= 1f) return@Canvas
             for (mark in marks) {
+                // «شدة التظليل»: the strength this mark was given when he set one, and the reader's
+                // own setting when it has none — so one highlight can be faint and another firm.
+                val strength = TextGeometry.washOf(mark.alpha, (washAlpha * 255f).roundToInt())
                 for (band in lineBands(mark.boxes)) {
                     drawRect(
                         // A wash, not a cover: the words beneath a highlight stay readable.
-                        color = Color(mark.colour).copy(alpha = washAlpha),
+                        color = Color(mark.colour).copy(alpha = strength),
                         topLeft = page.topLeft + Offset(band[0] * page.width, band[1] * page.height),
                         size = Size((band[2] - band[0]) * page.width, (band[3] - band[1]) * page.height),
                     )
@@ -330,49 +335,10 @@ private fun withinHandle(
 }
 
 /**
- * The words as bands: one rectangle for each line of the selection, from its first letter to its
- * last, covering the space between the words — so a marked passage reads as one stroke of light
- * rather than a row of separate boxes. The band is lifted a little above the letters and dropped a
- * little below them, because the dots of the Arabic letters sit outside the box the engine reports.
+ * The words as bands: the arithmetic lives in [TextGeometry.lineBands], because the written file
+ * draws a mark with the same bands the page does.
  */
-private fun lineBands(boxes: List<FloatArray>): List<FloatArray> {
-    if (boxes.isEmpty()) return emptyList()
-    val sorted = boxes.sortedWith(compareBy({ it[1] }, { it[0] }))
-    val lines = ArrayList<MutableList<FloatArray>>()
-    for (box in sorted) {
-        val line = lines.lastOrNull()
-        val sameLine = line != null && line.any { it[1] < box[3] && box[1] < it[3] }
-        if (sameLine) line!!.add(box) else lines.add(mutableListOf(box))
-    }
-    // A row of words can still be two rows of a two-column page: the gap down the middle of the
-    // page is far wider than the gap between two words, so the band is cut there and a highlight
-    // never runs across a column it was not made on.
-    val bands = ArrayList<FloatArray>()
-    for (line in lines) {
-        val sorted = line.sortedBy { it[0] }
-        val tall = (sorted.maxOf { it[3] } - sorted.minOf { it[1] }).coerceAtLeast(0.0005f)
-        var from = 0
-        for (index in 1..sorted.size) {
-            val cut = index == sorted.size ||
-                sorted[index][0] - sorted[index - 1][2] > tall * 2.2f
-            if (!cut) continue
-            val part = sorted.subList(from, index)
-            val top = part.minOf { it[1] }
-            val bottom = part.maxOf { it[3] }
-            val air = (bottom - top) * 0.18f
-            bands.add(
-                floatArrayOf(
-                    part.minOf { it[0] },
-                    (top - air).coerceIn(0f, 1f),
-                    part.maxOf { it[2] },
-                    (bottom + air).coerceIn(0f, 1f),
-                ),
-            )
-            from = index
-        }
-    }
-    return bands
-}
+private fun lineBands(boxes: List<FloatArray>): List<FloatArray> = TextGeometry.lineBands(boxes)
 
 /**
  * The word under the finger. The page is taken line by line — the same lines the highlight is drawn

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,8 +48,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.maktaba.reader.data.Library
+import app.maktaba.reader.data.MarkIntensity
 import app.maktaba.reader.data.Note
 import app.maktaba.reader.pdf.inkColoursFor
 import kotlinx.coroutines.CoroutineScope
@@ -93,6 +97,9 @@ class NotesState(
     var sheetOpen by mutableStateOf(false)
     var exportNote by mutableStateOf<String?>(null)
 
+    /** The strength a new mark takes: the reader's own «شدة التظليل» setting. */
+    val intensity: Int get() = prefs.highlightAlpha
+
     fun load() {
         scope.launch { notes = library.notesFor(bookId) }
     }
@@ -135,6 +142,21 @@ class NotesState(
         opened = null
         scope.launch {
             library.deleteNote(note.id)
+            notes = library.notesFor(bookId)
+        }
+    }
+
+    /**
+     * «شدة التظليل» for this mark alone, kept with the mark's own place record: one highlight can
+     * be faint while another is firm, and the reader's setting stays the one new marks take.
+     */
+    fun setIntensity(note: Note, alpha: Int) {
+        val updated = note.copy(cfi = MarkIntensity.with(note.cfi, alpha))
+        // A dialog that is already showing this note follows it; one that is not stays shut, so a
+        // slider moved on the page never opens a dialog of its own.
+        if (opened?.id == note.id) opened = updated
+        scope.launch {
+            library.putNote(updated)
             notes = library.notesFor(bookId)
         }
     }
@@ -380,6 +402,11 @@ fun ComposeNoteDialog(state: NotesState, draft: Composing, onClose: () -> Unit) 
 /** The note that sits on a marked passage he tapped. */
 @Composable
 fun OpenedNoteDialog(state: NotesState, note: Note, onClose: () -> Unit) {
+    // «شدة التظليل»: the mark's own strength when he gave it one, and the reader's setting when it
+    // has none — the same rule the page draws by, so the slider starts where the mark stands.
+    var strength by remember(note.id, note.cfi) {
+        mutableStateOf(MarkIntensity.of(note.cfi).let { if (it > 0) it else state.intensity })
+    }
     Dialog(onDismissRequest = onClose) {
         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.padding(16.dp)) {
@@ -402,7 +429,28 @@ fun OpenedNoteDialog(state: NotesState, note: Note, onClose: () -> Unit) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
+                // One mark, one number: the wash under this highlight and no other.
+                Row(
+                    Modifier.width(280.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "شدة التظليل",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text("أخفّ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(
+                        value = strength.toFloat(),
+                        onValueChange = { strength = it.toInt() },
+                        onValueChangeFinished = { state.setIntensity(note, strength) },
+                        valueRange = HIGHLIGHT_ALPHA_MIN.toFloat()..HIGHLIGHT_ALPHA_MAX.toFloat(),
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                    )
+                    Text("أقوى", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { state.remove(note); onClose() }) { Text("حذف") }
                     TextButton(onClick = { state.edit(note); onClose() }) { Text("تعديل") }

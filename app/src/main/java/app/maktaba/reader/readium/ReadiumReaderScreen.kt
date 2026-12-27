@@ -77,6 +77,7 @@ import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Dictionaries
 import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
+import app.maktaba.reader.data.MarkIntensity
 import app.maktaba.reader.data.Note
 import org.readium.r2.navigator.Decoration
 import org.readium.r2.navigator.preferences.Theme
@@ -709,7 +710,7 @@ fun ReadiumReaderScreen(
             state = notes,
             onJump = { note ->
                 notes.sheetOpen = false
-                handle.goToAnchor(note.cfi)
+                handle.goToAnchor(MarkIntensity.without(note.cfi))
             },
             onExport = { notes.export() },
             onClose = { notes.sheetOpen = false },
@@ -1122,9 +1123,13 @@ private fun GoToPageDialog(pages: Int, onGo: (Int) -> Unit, onClose: () -> Unit)
 
 /** A note as the reader draws it: a highlight over the words it was made on, in its own colour. */
 private fun decorationOf(note: Note, alpha: Int): Decoration? = runCatching {
-    val locator = Locator.fromJSON(org.json.JSONObject(note.cfi)) ?: return null
+    // «شدة التظليل»: the strength this mark was given when he set one, and the reader's own
+    // setting when it has none. The number rides in the note's own place record, so the reader is
+    // handed the locator it wrote and nothing else.
+    val own = MarkIntensity.of(note.cfi)
+    val locator = Locator.fromJSON(org.json.JSONObject(MarkIntensity.without(note.cfi))) ?: return null
     // The same wash the pages of a document take: the colour at a third, so the words under the
     // highlight stay readable — one rule for a book and for a page.
-    val wash = (note.colour and 0x00FFFFFF) or (alpha shl 24)
+    val wash = (note.colour and 0x00FFFFFF) or ((if (own > 0) own else alpha) shl 24)
     Decoration(note.id, locator, Decoration.Style.Highlight(wash, false))
 }.getOrNull()
