@@ -150,7 +150,12 @@ fun ReadiumReaderScreen(
     val scope = rememberCoroutineScope()
     // What «معنى» found for the word he selected, or the sentence that says why there is nothing.
     var meaning by remember { mutableStateOf<Dictionaries.Meaning?>(null) }
+    // The other entries the same question found: a word that is not a head word of its own can
+    // still be the beginning of several, and those are what he is offered to choose from.
+    var meaningHits by remember { mutableStateOf<List<Dictionaries.Meaning>>(emptyList()) }
     var meaningNote by remember { mutableStateOf<String?>(null) }
+    /** The word he asked about, for the line that says what the entries below it are. */
+    var meaningWord by remember { mutableStateOf("") }
     // «وضع الشاشة الدائمة»: while the reader is open the screen stays awake, and it lets go the
     // moment he leaves or turns the setting off.
     DisposableEffect(prefs.keepAwake, activity) {
@@ -506,6 +511,7 @@ fun ReadiumReaderScreen(
                     },
                     onMeaning = {
                         val word = quote.trim()
+                        meaningWord = word
                         handle.clearSelection()
                         scope.launch {
                             // The same answer the page gives: the surest meaning across every
@@ -515,13 +521,19 @@ fun ReadiumReaderScreen(
                             }
                             if (answer == null) {
                                 meaning = null
+                                meaningHits = emptyList()
                                 meaningNote = "لم يُنزَّل قاموس بعد. تجده في الإعدادات › القواميس، " +
                                     "وحجمه يُعرض قبل التنزيل."
-                            } else if (answer.first == null) {
+                            } else if (answer.first == null && answer.second.isEmpty()) {
                                 meaning = null
+                                meaningHits = emptyList()
                                 meaningNote = "لم يُعثر على «$word» في القواميس المثبَّتة."
                             } else {
+                                // The same card the page shows: the meaning, and the entries the
+                                // search found under it. A word with no entry of its own but with
+                                // entries that begin with it is answered by those, not by nothing.
                                 meaning = answer.first
+                                meaningHits = answer.second
                                 meaningNote = null
                             }
                         }
@@ -573,11 +585,45 @@ fun ReadiumReaderScreen(
                                 .heightIn(max = 300.dp)
                                 .verticalScroll(rememberScrollState()),
                         )
-                    } else {
+                        // The other entries the same question found, each one a tap away from
+                        // being read in full.
+                        meaningHits.forEach { hit ->
+                            if (hit.head != found.head) {
+                                Text(
+                                    hit.head,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { meaning = hit }
+                                        .padding(vertical = 6.dp),
+                                )
+                            }
+                        }
+                    } else if (meaningHits.isEmpty()) {
                         Text(
                             meaningNote.orEmpty(),
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                    } else {
+                        // No meaning of the word itself, but the entries that begin with it: they
+                        // are the answer, and the sentence says what they are.
+                        Text(
+                            "أقرب مداخل تبدأ بـ«$meaningWord»",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        meaningHits.forEach { hit ->
+                            Text(
+                                hit.head,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { meaning = hit }
+                                    .padding(vertical = 6.dp),
+                            )
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

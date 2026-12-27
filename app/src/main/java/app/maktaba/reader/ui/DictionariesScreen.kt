@@ -71,22 +71,24 @@ fun DictionariesScreen(
     // What is on the phone, read once per change: a directory, a manifest and an index are files,
     // and reading them on the thread that draws the screen is how a list stutters.
     var installedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var entryCounts by remember { mutableStateOf<Map<String, Int?>>(emptyMap()) }
     var faults by remember { mutableStateOf<Map<String, Dictionaries.PackFault?>>(emptyMap()) }
+    var sourcesOf by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
 
     LaunchedEffect(tick) {
-        val (ids, counts, found) = withContext(Dispatchers.IO) {
+        val (ids, sources, found) = withContext(Dispatchers.IO) {
             val there = Dictionaries.OFFERS.mapNotNull { offer ->
                 if (Dictionaries.installed(context, offer.id)) offer.id else null
             }.toSet()
             Triple(
                 there,
-                there.associateWith { Dictionaries.entries(context, it) },
+                // The address a pack's text came from, read from its own record: a file, and not
+                // the drawing thread's business.
+                there.associateWith { Dictionaries.sourceUrl(context, it) },
                 there.associateWith { Dictionaries.packFault(context, it) },
             )
         }
         installedIds = ids
-        entryCounts = counts
+        sourcesOf = sources
         faults = found
     }
 
@@ -283,9 +285,7 @@ fun DictionariesScreen(
                     if (installed) {
                         // The pack's own record of where its text came from, under what licence:
                         // the name, the licence and the source, with both reachable in one line.
-                        val source = remember(tick, offer.id) {
-                            Dictionaries.sourceUrl(context, offer.id)
-                        }
+                        val source = sourcesOf[offer.id]
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "${offer.name} · ${offer.licence}",

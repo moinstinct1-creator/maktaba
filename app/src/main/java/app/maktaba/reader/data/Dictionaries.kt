@@ -438,7 +438,8 @@ object Dictionaries {
      * - a word of five letters or more whose first is ا and whose third is ت: the افتعال and افتعل
      *   family — «اجتهاد» is ا + ج + ت + هاد;
      * - a word whose first letter is م, ت, ن, ي or ا and whose remainder, long vowels out, leaves
-     *   exactly three letters: مفعول, مفعال, تفعيل, تفعّل, انفعال, يفتعل — «معلم» is م + علم.
+     *   exactly three letters: مفعول, مفعال, تفعيل, تفعّل — «معلم» is م + علم. (انفعال and يفتعل
+     *   are not in this shape: the rule takes one letter off, and four are left.)
      *
      * Anything else is left to the root step and then to the last-resort guesses, in that order:
      * فعّال and فعالة, for instance, are not read here at all, because the letter they are cast in
@@ -568,9 +569,9 @@ object Dictionaries {
     }.getOrNull()
 
     /**
-     * What both readers show for a word he picked out of a book: the first meaning found, and the
-     * heads of the rest, asked in the same order in every reader. Null when no pack is installed at
-     * all, which is a different sentence from "no pack knows this word".
+     * What both readers show for a word he picked out of a book: the surest meaning any installed
+     * pack has for it, and the heads of the rest, in the order of certainty. Null when no pack is
+     * installed at all, which is a different sentence from "no pack knows this word".
      */
     fun lookUp(context: Context, word: String, limit: Int = 12): Pair<Meaning?, List<Meaning>>? {
         val installed = ORDER.filter { installed(context, it) }
@@ -596,7 +597,8 @@ object Dictionaries {
         found.filterNotNull().minByOrNull { it.match.ordinal }
 
     /**
-     * The entries in the order of certainty, the closest entries last, cut to what he asked for.
+     * The entries from the surest to the loosest — an exact head word first, a guess last — cut to
+     * what he asked for, so the cut takes the surest and never the other way round.
      * [Iterable], not [Collection]: this package has a `Collection` of its own — the shelf a book
      * stands on — and the simple name would name that one here.
      */
