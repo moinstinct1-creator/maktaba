@@ -190,33 +190,6 @@ private const val NOTE_COLOUR = 0x333F6E9B
 /** The smallest box, as a share of the page, a note is taken on: a fingertip's worth, not a fifth. */
 private const val NOTE_LEAST = 0.005f
 
-/**
- * The word he asked about, from the first installed pack that knows it: the Arabic dictionaries
- * first, because that is what he reads, then the English one. Null when no pack is installed.
- */
-private fun lookUp(
-    context: android.content.Context,
-    word: String,
-): Pair<Dictionaries.Meaning?, List<Dictionaries.Meaning>>? {
-    val order = listOf(
-        Dictionaries.LISAN,
-        Dictionaries.QAMUS,
-        Dictionaries.TAJ,
-        Dictionaries.ASAS,
-        Dictionaries.GCIDE,
-    )
-    val installed = order.filter { Dictionaries.installed(context, it) }
-    if (installed.isEmpty()) return null
-    var first: Dictionaries.Meaning? = null
-    val hits = ArrayList<Dictionaries.Meaning>()
-    for (id in installed) {
-        if (first == null) first = Dictionaries.lookup(context, id, word)
-        hits += Dictionaries.search(context, id, word, 12)
-        if (hits.size >= 12) break
-    }
-    return first to hits.take(12)
-}
-
 /** «نسخ» و«معنى» و«تظليل» و«ملاحظة» over the passage he picked out, and «حذف» when he opens a mark. */
 @Composable
 private fun PickedBars(
@@ -1035,7 +1008,8 @@ fun PdfReaderScreen(
                 LaunchedEffect(meaningAsk) {
                     val word = meaningAsk?.trim().orEmpty()
                     if (word.isEmpty()) return@LaunchedEffect
-                    val answer = withContext(Dispatchers.IO) { lookUp(context, word) }
+                    // The same answer the book gives: one question, asked of every pack at once.
+                    val answer = withContext(Dispatchers.IO) { Dictionaries.lookUp(context, word) }
                     meaningAsk = null
                     if (answer == null) {
                         meaning = null

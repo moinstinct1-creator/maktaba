@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +68,27 @@ fun DictionariesScreen(
     // The packs the last search asked, with what each one holds: a word that is not there is
     // answered by saying where it was looked for, not by an empty screen.
     var searchedPacks by remember { mutableStateOf<List<String>>(emptyList()) }
+    // What is on the phone, read once per change: a directory, a manifest and an index are files,
+    // and reading them on the thread that draws the screen is how a list stutters.
+    var installedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var entryCounts by remember { mutableStateOf<Map<String, Int?>>(emptyMap()) }
+    var faults by remember { mutableStateOf<Map<String, Dictionaries.PackFault?>>(emptyMap()) }
+
+    LaunchedEffect(tick) {
+        val (ids, counts, found) = withContext(Dispatchers.IO) {
+            val there = Dictionaries.OFFERS.mapNotNull { offer ->
+                if (Dictionaries.installed(context, offer.id)) offer.id else null
+            }.toSet()
+            Triple(
+                there,
+                there.associateWith { Dictionaries.entries(context, it) },
+                there.associateWith { Dictionaries.packFault(context, it) },
+            )
+        }
+        installedIds = ids
+        entryCounts = counts
+        faults = found
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -116,21 +138,23 @@ fun DictionariesScreen(
                         return@OutlinedTextField
                     }
                     scope.launch {
-                        val packs = Dictionaries.ORDER
-                            .filter { Dictionaries.installed(context, it) }
-                        val found = withContext(Dispatchers.IO) {
+                        // Asking what is installed is reading the disk, so it happens with the
+                        // search and not before it, on the thread that reads the packs.
+                        val (found, named) = withContext(Dispatchers.IO) {
+                            val packs = Dictionaries.ORDER
+                                .filter { Dictionaries.installed(context, it) }
                             val out = ArrayList<Dictionaries.Meaning>()
-                            for (id in packs) {
-                                out += Dictionaries.search(context, id, word)
-                                if (out.size >= 20) break
+                            for (id in packs) out += Dictionaries.search(context, id, word)
+                            val labelled = packs.map { id ->
+                                val name = Dictionaries.OFFERS.firstOrNull { it.id == id }?.name ?: id
+                                val count = Dictionaries.entries(context, id)
+                                if (count != null) "$name ($count مدخل)" else name
                             }
-                            out.take(20)
+                            // The surest entries first, the closest ones after them, wherever they
+                            // were found: the order of the packs is not the order of certainty.
+                            out.sortedBy { it.match.ordinal }.take(20) to labelled
                         }
-                        searchedPacks = packs.map { id ->
-                            val name = Dictionaries.OFFERS.firstOrNull { it.id == id }?.name ?: id
-                            val count = Dictionaries.entries(context, id)
-                            if (count != null) "$name ($count مدخل)" else name
-                        }
+                        searchedPacks = named
                         results = found
                         searched = true
                     }
@@ -159,12 +183,21 @@ fun DictionariesScreen(
                         .padding(horizontal = 6.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(found.head, fontSize = 15.sp, color = Charcoal, modifier = Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Text(found.head, fontSize = 15.sp, color = Charcoal)
+                        // The card over the page says it, so the list says it too: a meaning that
+                        // was reached by a root or a guess is the closest entry, not the word's own.
+                        if (found.derived) {
+                            Text(
+                                "أقرب مدخل · من «${found.looked}»",
+                                fontSize = 11.sp,
+                                color = Accent,
+                            )
+                        }
+                    }
                     // With more than one dictionary installed, each result says which one it came
                     // from, so he never has to guess.
-                    val installedPacks = remember(tick) {
-                        Dictionaries.OFFERS.filter { Dictionaries.installed(context, it.id) }
-                    }
+                    val installedPacks = Dictionaries.OFFERS.filter { it.id in installedIds }
                     if (installedPacks.size > 1) {
                         Text(
                             installedPacks.firstOrNull { it.id == found.pack }?.name.orEmpty(),
@@ -178,7 +211,7 @@ fun DictionariesScreen(
             Spacer(Modifier.height(10.dp))
 
             Dictionaries.OFFERS.forEach { offer ->
-                val installed = remember(tick, offer.id) { Dictionaries.installed(context, offer.id) }
+                val installed = offer.id in installedIds
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -279,16 +312,16 @@ fun DictionariesScreen(
                         // An index whose keys are not written the way the search asks for them
                         // answers nothing at all, and looks like an empty dictionary. It is said
                         // here, where he can see it, instead of in an empty result.
-                        val fault = remember(tick, offer.id) { Dictionaries.packFault(context, offer.id) }
+                        val fault = faults[offer.id]
                         if (fault != null) {
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 if (fault.unsorted) {
-                                    "ترتيب مفاتيح هذه الحزمة مقلوب، فلا يجدها البحث " +
-                                        "(فُحص ${fault.checked} مفاتيح)."
+                                    "ترتيب مفاتيح هذه الحزمة مقلوب، فلا يجدها البحث. " +
+                                        "عيّنة من أول ${fault.checked} مفاتيح، وليست فحصًا كاملًا للحزمة."
                                 } else {
-                                    "مفاتيح هذه الحزمة غير مطابقة، مثال: ${fault.example} " +
-                                        "(فُحص ${fault.checked} مفاتيح)."
+                                    "مفاتيح هذه الحزمة غير مطابقة، مثال: ${fault.example}. " +
+                                        "عيّنة من أول ${fault.checked} مفاتيح، وليست فحصًا كاملًا للحزمة."
                                 },
                                 fontSize = 11.sp,
                                 color = Accent,
@@ -334,7 +367,18 @@ fun DictionariesScreen(
         AlertDialog(
             onDismissRequest = { opened = null },
             containerColor = Cream,
-            title = { Text(entry.head, fontSize = 16.sp, color = Charcoal) },
+            title = {
+                Column {
+                    Text(entry.head, fontSize = 16.sp, color = Charcoal)
+                    if (entry.derived) {
+                        Text(
+                            "أقرب مدخل · من «${entry.looked}»",
+                            fontSize = 11.sp,
+                            color = Accent,
+                        )
+                    }
+                }
+            },
             text = {
                 Text(
                     entry.text,

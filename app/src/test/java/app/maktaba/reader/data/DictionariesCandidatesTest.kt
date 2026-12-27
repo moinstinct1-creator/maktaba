@@ -80,6 +80,16 @@ class DictionariesCandidatesTest {
     }
 
     @Test
+    fun theWholeListComesOutFromTheSurestToTheLoosest() {
+        // A root read off a pattern is added after the guesses are found, and it is still surer
+        // than them: the list he is shown is the order of certainty, not the order of discovery.
+        for (word in listOf("والكتاب", "استعانوا", "معلم", "كتابها", "books")) {
+            val asked = Dictionaries.candidates(word).map { it.match.ordinal }
+            assertEquals("«$word»: المرشحون مرتبون باليقين", asked.sorted(), asked)
+        }
+    }
+
+    @Test
     fun theEnglishEndingsStillComeOff() {
         assertTrue("books تصل book", forms("books").contains("book"))
         assertTrue("walked تصل walk", forms("walked").contains("walk"))

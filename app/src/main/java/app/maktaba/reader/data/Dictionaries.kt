@@ -406,7 +406,9 @@ object Dictionaries {
                 }
             }
         }
-        return forms.map { Candidate(it.key, it.value) }
+        // The order of the answer is the order of certainty, not the order the forms were found
+        // in: a root read off a pattern is added after the guesses and is still surer than them.
+        return forms.map { Candidate(it.key, it.value) }.sortedBy { it.match.ordinal }
     }
 
     /** The endings a word takes in a sentence: a plural, a possessive, a feminine. */
@@ -429,11 +431,18 @@ object Dictionaries {
     }
 
     /**
-     * The root of a word cast in one of the patterns this rule knows by name: استفعال and استفعل
-     * («استعانوا» is است + عان, «استخراج» is است + خراج), افتعال and افتعل («اجتهاد» is ا + ج + ت +
-     * هاد), and تفعيل, تفعّل, مفعول, مفعال, فعّال, فعالة, which are the word with the pattern's own
-     * first letter off and the long vowels out. Nothing beyond these six is guessed here; anything
-     * else is left to the root step and to the last-resort guesses, in that order.
+     * The root of a word cast in a pattern this rule reads by shape. Three shapes, and only these:
+     *
+     * - a word that begins with است, with the root after it: استفعال and استفعل alike — «استعانوا»
+     *   is است + عان, «استخراج» is است + خراج;
+     * - a word of five letters or more whose first is ا and whose third is ت: the افتعال and افتعل
+     *   family — «اجتهاد» is ا + ج + ت + هاد;
+     * - a word whose first letter is م, ت, ن, ي or ا and whose remainder, long vowels out, leaves
+     *   exactly three letters: مفعول, مفعال, تفعيل, تفعّل, انفعال, يفتعل — «معلم» is م + علم.
+     *
+     * Anything else is left to the root step and then to the last-resort guesses, in that order:
+     * فعّال and فعالة, for instance, are not read here at all, because the letter they are cast in
+     * is ف and this rule cannot tell it from a root's own first letter.
      */
     private fun rootOfPattern(form: String): List<String> {
         val out = ArrayList<String>()
@@ -478,21 +487,31 @@ object Dictionaries {
      */
     private class Aliases(val names: Array<String>, val places: IntArray)
 
+    /**
+     * The largest table of forms read into memory. It lives as long as the app does, so a pack
+     * carrying a very large one is answered by the rules instead: those are what the app had before
+     * the index existed, and they cost nothing to keep.
+     */
+    private const val MAX_ALIAS_BYTES = 4L * 1024 * 1024
+    private const val MAX_ALIAS_LINES = 200_000
+
     private val aliases = HashMap<String, Aliases>()
 
     private fun aliasPack(context: Context, id: String, pack: Loaded): Aliases? {
         aliases[id]?.let { return it }
         val file = File(folder(context, id), "aliases.tsv")
         if (!file.isFile) return null
+        if (file.length() > MAX_ALIAS_BYTES) return null
         val names = ArrayList<String>()
         val places = ArrayList<Int>()
         runCatching {
             file.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                lines.forEach { line ->
+                for (line in lines) {
+                    if (names.size >= MAX_ALIAS_LINES) break
                     val tab = line.indexOf('\t')
-                    if (tab <= 0) return@forEach
-                    val place = line.substring(tab + 1).trim().toIntOrNull() ?: return@forEach
-                    if (place !in pack.keys.indices) return@forEach
+                    if (tab <= 0) continue
+                    val place = line.substring(tab + 1).trim().toIntOrNull() ?: continue
+                    if (place !in pack.keys.indices) continue
                     names.add(line.substring(0, tab))
                     places.add(place)
                 }
@@ -556,15 +575,29 @@ object Dictionaries {
     fun lookUp(context: Context, word: String, limit: Int = 12): Pair<Meaning?, List<Meaning>>? {
         val installed = ORDER.filter { installed(context, it) }
         if (installed.isEmpty()) return null
-        var first: Meaning? = null
-        val hits = ArrayList<Meaning>()
+        val found = ArrayList<Meaning?>()
+        val hits = LinkedHashMap<String, Meaning>()
         for (id in installed) {
-            if (first == null) first = lookup(context, id, word)
-            hits += search(context, id, word, limit)
-            if (hits.size >= limit) break
+            found += lookup(context, id, word)
+            // Every pack is asked: the prefix a later pack carries is not lost because an earlier
+            // one filled the list.
+            for (hit in search(context, id, word, limit)) {
+                hits.putIfAbsent(hit.pack + "\u0000" + hit.looked, hit)
+            }
         }
-        return first to hits.take(limit)
+        return bestOf(found) to surestFirst(hits.values, limit)
     }
+
+    /**
+     * The surest meaning wins, not the earliest pack: an exact head word in the last pack is a
+     * better answer than a root guessed in the first, and the card says which one it is.
+     */
+    internal fun bestOf(found: List<Meaning?>): Meaning? =
+        found.filterNotNull().minByOrNull { it.match.ordinal }
+
+    /** The entries in the order of certainty, the closest entries last, cut to what he asked for. */
+    internal fun surestFirst(hits: Collection<Meaning>, limit: Int): List<Meaning> =
+        hits.sortedBy { it.match.ordinal }.take(limit)
 
     // ---- getting a pack onto the phone ---------------------------------------
 
@@ -622,7 +655,7 @@ object Dictionaries {
         }
 
     /** The pack is unpacked beside its final place and moved in only when it is whole. */
-    private fun unpack(context: Context, file: File): String {
+    internal fun unpack(context: Context, file: File): String {
         return ZipFile(file).use { zip ->
             val manifestEntry = zip.getEntry("manifest.json") ?: error("الملف ليس حزمة قاموس.")
             val manifest = runCatching {
@@ -638,7 +671,10 @@ object Dictionaries {
             staging.deleteRecursively()
             staging.mkdirs()
             try {
-                for (name in listOf("manifest.json", "LICENSE.txt", "SOURCE.txt", "index.tsv", "entries.bin")) {
+                for (name in listOf(
+                    "manifest.json", "LICENSE.txt", "SOURCE.txt", "index.tsv", "entries.bin",
+                    "aliases.tsv",
+                )) {
                     val entry = zip.getEntry(name) ?: continue
                     zip.getInputStream(entry).use { input ->
                         File(staging, name).outputStream().use { output -> input.copyTo(output) }
@@ -650,7 +686,11 @@ object Dictionaries {
             } finally {
                 staging.deleteRecursively()
             }
+            // A pack installed again under the same id is a different pack: what was read of the
+            // old one goes with it, or its table of forms points at places in the new index and
+            // answers as if it had matched.
             loaded.remove(id)
+            aliases.remove(id)
             id
         }
     }

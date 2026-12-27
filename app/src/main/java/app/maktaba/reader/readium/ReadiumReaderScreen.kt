@@ -508,8 +508,8 @@ fun ReadiumReaderScreen(
                         val word = quote.trim()
                         handle.clearSelection()
                         scope.launch {
-                            // The same order the PDF reader asks in: the Arabic packs first, the
-                            // English one last, so a word Arabic knows is never answered in English.
+                            // The same answer the page gives: the surest meaning across every
+                            // installed pack, so a word Arabic knows is never answered in English.
                             val answer = withContext(Dispatchers.IO) {
                                 Dictionaries.lookUp(context, word)
                             }

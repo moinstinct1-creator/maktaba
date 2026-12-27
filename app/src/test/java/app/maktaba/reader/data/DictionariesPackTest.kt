@@ -69,8 +69,12 @@ class DictionariesPackTest {
         File(dir, "manifest.json").writeText("""{"id":"$id","entries":1}""", Charsets.UTF_8)
     }
 
+    // A daemon thread: a search that will not come back must fail this test, not keep the whole
+    // suite standing at the end of the run.
     private fun <T> within(seconds: Long, block: () -> T): T {
-        val pool = Executors.newSingleThreadExecutor()
+        val pool = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "dictionary-test").apply { isDaemon = true }
+        }
         try {
             return pool.submit(Callable { block() }).get(seconds, TimeUnit.SECONDS)
         } finally {
@@ -115,6 +119,88 @@ class DictionariesPackTest {
         writePackWithABrokenEntry("test-broken", "زززز")
         val hits = within(5) { Dictionaries.search(context, "test-broken", "زززز") }
         assertTrue("البحث يرجع، ولا يلف على المدخل البايظ", hits.isEmpty())
+    }
+
+    /** The same pack, as a file: what he installs, rather than what the builder leaves behind. */
+    private fun writePackFile(
+        file: File,
+        id: String,
+        entries: List<Pair<String, String>>,
+        aliases: List<Pair<String, Int>> = emptyList(),
+    ) {
+        val sorted = entries.sortedBy { it.first }
+        val bytes = java.io.ByteArrayOutputStream()
+        val index = StringBuilder()
+        for ((key, body) in sorted) {
+            val entry = (key + "\n" + body).toByteArray(Charsets.UTF_8)
+            index.append(key).append('\t').append(bytes.size()).append('\t').append(entry.size).append('\n')
+            bytes.write(entry)
+        }
+        java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+            fun put(name: String, data: ByteArray) {
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(data)
+                zip.closeEntry()
+            }
+            put("manifest.json", """{"id":"$id","name":"$id","entries":${sorted.size}}""".toByteArray())
+            put("index.tsv", index.toString().toByteArray(Charsets.UTF_8))
+            put("entries.bin", bytes.toByteArray())
+            if (aliases.isNotEmpty()) {
+                val table = aliases.sortedBy { it.first }
+                    .joinToString("") { (name, place) -> "$name\t$place\n" }
+                put("aliases.tsv", table.toByteArray(Charsets.UTF_8))
+            }
+        }
+    }
+
+    @Test
+    fun aPackInstalledAgainUnderTheSameIdLosesTheOldTablesOfForms() {
+        val first = File(context.cacheDir, "first.mkt")
+        writePackFile(
+            first,
+            "test-replace",
+            listOf("اختبار" to "الأول: الامتحان."),
+            aliases = listOf("امتحان" to 0),
+        )
+        assertEquals("test-replace", Dictionaries.unpack(context, first))
+        assertNotNull(
+            "الحزمة الأولى تجيب «امتحان» من فهرسها",
+            Dictionaries.lookup(context, "test-replace", "امتحان"),
+        )
+
+        // The same id, another pack, and no table of forms at all: what was read of the first must
+        // not answer for the second, or a place in the old index lands on a different entry here.
+        val second = File(context.cacheDir, "second.mkt")
+        writePackFile(second, "test-replace", listOf("اختبار" to "الثاني: غير ذلك."))
+        assertEquals("test-replace", Dictionaries.unpack(context, second))
+
+        assertNull(
+            "فهرس الحزمة القديمة لا يبقى للحزمة الجديدة",
+            Dictionaries.lookup(context, "test-replace", "امتحان"),
+        )
+        assertEquals("الثاني: غير ذلك.", Dictionaries.lookup(context, "test-replace", "اختبار")?.text)
+    }
+
+    @Test
+    fun anExactEntryInTheLastPackBeatsARootInTheFirst() {
+        val root = Dictionaries.Meaning("كتب", "الكتاب", "جذر", "first", Match.ROOT)
+        val exact = Dictionaries.Meaning("كتاب", "كتاب", "مدخل", "last", Match.EXACT)
+        val guess = Dictionaries.Meaning("تاب", "تاب", "تخمين", "middle", Match.GUESS)
+        assertEquals(
+            "المطابقة المؤكدة في آخر حزمة تغلب الجذر في أولها",
+            exact,
+            Dictionaries.bestOf(listOf(root, exact, guess)),
+        )
+        assertEquals(
+            "والجذر يغلب التخمين",
+            root,
+            Dictionaries.bestOf(listOf(guess, root)),
+        )
+        assertEquals(
+            "والترتيب من اليقين إلى الأقل",
+            listOf(exact, root, guess),
+            Dictionaries.surestFirst(listOf(guess, root, exact), 3),
+        )
     }
 
     @Test
