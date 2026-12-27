@@ -441,6 +441,12 @@ fun PdfReaderScreen(
     val wordsOn = remember { HashMap<Long, FloatArray>() }
     /** Goes up when the page has laid out the words of the open box, so the column looks again. */
     var wordsStamp by remember { mutableStateOf(0) }
+    /**
+     * Whether the column owes the open box a look. Only two things ask for one: a box opening, and
+     * the keyboard changing the room. A measure of the words finishes a look that is already owed,
+     * and never asks for a new one.
+     */
+    var revealOwed by remember { mutableStateOf(false) }
 
     /**
      * The words a page has laid out in a box, kept for the finger that lands on them. Says whether
@@ -1397,6 +1403,7 @@ fun PdfReaderScreen(
         val box = layersOf(page).flatMap { it.texts }.firstOrNull { it.id == id } ?: return
         openBox(box)
         openTextPage = page
+        revealOwed = true
     }
 
     /**
@@ -1431,6 +1438,18 @@ fun PdfReaderScreen(
         openBox(box)
         // The reader stays where he is: the box remembers the page it stands on instead.
         openTextPage = index
+        revealOwed = true
+    }
+
+    // The keyboard changes the room he reads in, and a new height is the other time the box is
+    // brought into sight. Read as its own effect so the change is seen as a change, and not as the
+    // first frame.
+    var lastRoom by remember { mutableStateOf(viewHeight) }
+    LaunchedEffect(viewHeight) {
+        if (viewHeight != lastRoom) {
+            lastRoom = viewHeight
+            revealOwed = true
+        }
     }
 
     /**
@@ -1440,10 +1459,14 @@ fun PdfReaderScreen(
      *
      * The sheet is not in the column's layout on the frame the box opens, and the words the page lays
      * out in a new box arrive after it, so the effect waits for the sheet to be there instead of
-     * giving up on the first pass, and runs again when the room changes or a box's words are measured.
+     * giving up on the first pass, and the first measure of the words finishes the look it started.
+     *
+     * A later measure starts nothing: the page lays its words out again whenever the column moves,
+     * and a reader who scrolled away from the open box is not pulled back to it for that.
      */
     LaunchedEffect(scrolling, openText, openTextPage, wordsStamp, viewHeight, barHeight) {
         if (!scrolling) return@LaunchedEffect
+        if (!revealOwed) return@LaunchedEffect
         val id = openText ?: return@LaunchedEffect
         val on = openTextPage ?: return@LaunchedEffect
         val box = layersOf(on).flatMap { it.texts }.firstOrNull { it.id == id } ?: return@LaunchedEffect
@@ -1466,6 +1489,9 @@ fun PdfReaderScreen(
             margin = 24f * density.density,
         )
         if (move != 0f) listState.scrollBy(move)
+        // A box with a height of its own is in sight now. One that is as tall as its words is not,
+        // until the page has laid them out, so the look stays owed until that measure comes.
+        if (box.high > 0f || words != null) revealOwed = false
     }
 
     /** A box he has hold of follows his finger. */
