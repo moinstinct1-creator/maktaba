@@ -160,6 +160,42 @@ class TextGeometryTest {
         assertFalse(TextGeometry.writesRightToLeft(box("words")))
     }
 
+    @Test
+    fun aLineOfWordsIsOneBandThatHoldsThemAll() {
+        val words = listOf(
+            floatArrayOf(0.10f, 0.10f, 0.20f, 0.14f),
+            floatArrayOf(0.22f, 0.10f, 0.34f, 0.14f),
+            floatArrayOf(0.36f, 0.10f, 0.48f, 0.14f),
+        )
+        val bands = TextGeometry.lineBands(words)
+        assertEquals(1, bands.size)
+        // The band runs from the first word to the last, and is lifted above the letters and
+        // dropped below them, because the dots of the Arabic letters sit outside their box.
+        assertEquals(0.10f, bands[0][0], 0.0001f)
+        assertEquals(0.48f, bands[0][2], 0.0001f)
+        assertTrue("the band must sit above the words", bands[0][1] < 0.10f)
+        assertTrue("the band must drop below the words", bands[0][3] > 0.14f)
+    }
+
+    @Test
+    fun twoColumnsAreTwoBandsAndNeverOneAcrossBoth() {
+        val words = listOf(
+            floatArrayOf(0.10f, 0.10f, 0.25f, 0.14f),
+            floatArrayOf(0.60f, 0.10f, 0.75f, 0.14f),
+        )
+        val bands = TextGeometry.lineBands(words)
+        assertEquals(2, bands.size)
+        assertTrue("the first band stops at its own column", bands[0][2] <= 0.26f)
+        assertTrue("the second band starts at its own column", bands[1][0] >= 0.59f)
+    }
+
+    @Test
+    fun aMarkWithNoStrengthOfItsOwnTakesTheReaderSetting() {
+        // 87 is the wash the pages have had all along; a mark he set himself keeps its own number.
+        assertEquals(87f / 255f, TextGeometry.washOf(0, 87), 0.0001f)
+        assertEquals(140f / 255f, TextGeometry.washOf(140, 87), 0.0001f)
+    }
+
     private fun assertArrayEquals(a: FloatArray, b: FloatArray) {
         assertEquals(a.size, b.size)
         for (i in a.indices) assertEquals(a[i], b[i], 0.0001f)

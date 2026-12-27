@@ -724,7 +724,30 @@ fun PdfReaderScreen(
                 val draft = File(context.cacheDir, "maktaba-${System.currentTimeMillis()}.pdf")
                 // The faces a box may carry, so the exported file keeps the one he wrote in, and
                 // the page's width in dp, so the file keeps the padding the page puts round it.
-                PdfExport.write(file, pagesInk, draft, inkFaces, pageWideDp)
+                // The words he marked go in too, at the strength each mark carries, so the file
+                // shows the highlights the page shows. They are read from the table as it stands
+                // now, not from whatever the screen was last drawing.
+                val marked = library.notesFor(loaded.id)
+                    .mapNotNull { note ->
+                        PdfMarks.markOf(
+                            note.id,
+                            note.cfi,
+                            note.quote,
+                            note.note,
+                            note.colour,
+                            note.createdAt,
+                        )
+                    }
+                    .groupBy { it.page }
+                PdfExport.write(
+                    file,
+                    pagesInk,
+                    draft,
+                    inkFaces,
+                    pageWideDp,
+                    marked,
+                    prefs.highlightAlpha / 255f,
+                )
             }
             if (written == null) {
                 saveNote = "تعذّر تجهيز الملف."
