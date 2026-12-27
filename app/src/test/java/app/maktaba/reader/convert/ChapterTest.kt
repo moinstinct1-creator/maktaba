@@ -53,6 +53,13 @@ class ChapterTest {
     }
 
     @Test
+    fun theStretchingLetterIsSkippedToo() {
+        // «البـاب» is «الباب» with a line filled out, and it opens a chapter just the same.
+        assertTrue(Chapter.starts(0, "البـاب الأول"))
+        assertTrue(Chapter.starts(0, "الفـصـل الثاني"))
+    }
+
+    @Test
     fun aWordThatOnlyBeginsLikeAChapterDoesNot() {
         assertFalse("«البابا» ليست «الباب»", Chapter.starts(0, "البابا"))
         assertFalse("ولا كلمة تبدأ بالحروف نفسها", Chapter.starts(0, "البحث"))

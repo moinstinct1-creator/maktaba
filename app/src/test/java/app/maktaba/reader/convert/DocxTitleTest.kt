@@ -34,6 +34,23 @@ class DocxTitleTest {
     }
 
     @Test
+    fun aPictureStandingAloneLeavesNoCaptionBehind() {
+        val captions = DocxToPdf.Captions()
+        captions.picture()   // the image, in a paragraph of its own
+        captions.paragraph() // the </p> that ends that paragraph
+        assertFalse("العنوان اللي بعدها عنوان، مش تعليق", captions.isCaption())
+    }
+
+    @Test
+    fun aPictureWithWordsBesideItMakesThoseWordsItsCaption() {
+        val captions = DocxToPdf.Captions()
+        captions.picture()
+        assertTrue(captions.isCaption())
+        captions.paragraph()
+        assertFalse(captions.isCaption())
+    }
+
+    @Test
     fun onlyBoldOpensAPage() {
         assertFalse(DocxToPdf.titleLike("الباب الأول", false, false, false))
         assertFalse(DocxToPdf.titleLike("", true, false, false))

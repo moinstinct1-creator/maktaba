@@ -60,6 +60,23 @@ class PagerTest {
     }
 
     @Test
+    fun theLineThatSaysANoteMovedIsCountedInTheFoot() {
+        val labelled = Pager(pageHeight = 842f, margin = 48f, noteGap = 7f, noteLabel = 11f)
+        // A note taller than the foot of any page: it is carried, and the page it lands on keeps
+        // the room for the line that says it moved as well as the note itself.
+        labelled.placeParagraph(FloatArray(5) { 20f }, listOf("fn1" to 800f))
+        assertTrue(labelled.hasCarried())
+        labelled.newPage()
+        assertEquals(listOf("fn1"), labelled.notesOf(1))
+        assertEquals(818f, labelled.notesRoom(), 0.01f)
+        assertEquals("مفيش مساحة للمتن جنبها", 0f, labelled.room(), 0.01f)
+        // A note that stands on its own page has no line to announce it: no room is taken for one.
+        val plain = Pager(pageHeight = 842f, margin = 48f, noteGap = 7f, noteLabel = 11f)
+        plain.placeParagraph(FloatArray(5) { 20f }, listOf("fn1" to 400f))
+        assertEquals(407f, plain.notesRoom(), 0.01f)
+    }
+
+    @Test
     fun thePageIsTheSizeHeChose() {
         assertEquals(595 to 842, pageSize("a4"))
         assertEquals(420 to 595, pageSize("a5"))

@@ -153,9 +153,9 @@ object DocxToPdf {
         var marker: String? = null
         // The notes whose markers stand in the paragraph being read: they print at its foot.
         var pending = ArrayList<String>()
-        // Whether the block just read was a picture: the line under a picture is its caption, and
-        // a caption set in bold is still a caption, not a title.
-        var afterPicture = false
+        // Whether the paragraph about to be read is the caption of the picture before it: a
+        // caption set in bold is still a caption, not a title.
+        val captions = Captions()
         var list: String? = null
         var counted = 0
         var table: ArrayList<ArrayList<ArrayList<Run>>>? = null
@@ -166,7 +166,12 @@ object DocxToPdf {
 
         fun flush() {
             val target = sink()
-            if (target.isEmpty()) return
+            if (target.isEmpty()) {
+                // A paragraph that carried nothing is the end of the picture's own paragraph: what
+                // comes after it is the next paragraph of the book, not a caption under the picture.
+                captions.paragraph()
+                return
+            }
             if (cell != null) {
                 // A cell is one paragraph: what is written in it stays on its own line.
                 cell = target
@@ -185,7 +190,10 @@ object DocxToPdf {
                 text[text.size - 1] = Run(last.text.trimEnd('\n'), last.bold, last.italic)
                 break
             }
-            if (text.isEmpty()) return
+            if (text.isEmpty()) {
+                captions.paragraph()
+                return
+            }
             // The line a title would stand on: what is set before the first break inside the
             // paragraph, because a break means the body starts there.
             var lead = StringBuilder()
@@ -196,11 +204,11 @@ object DocxToPdf {
                 if (piece.isNotEmpty() && !run.bold) leadBold = false
                 if (run.text.contains('\n')) break
             }
-            val strong = titleLike(lead.toString(), leadBold, marker != null, afterPicture)
+            val strong = titleLike(lead.toString(), leadBold, marker != null, captions.isCaption())
             out += Para(text, heading, marker, pending.toList(), strong)
             pending = ArrayList()
             marker = null
-            afterPicture = false
+            captions.paragraph()
         }
 
         fun add(text: String) {
@@ -231,7 +239,7 @@ object DocxToPdf {
                     val bitmap = bytes?.let { picture(it) }
                     if (bitmap != null) {
                         out += Pic(bitmap)
-                        afterPicture = true
+                        captions.picture()
                     }
                 }
                 "br" -> add("\n")
@@ -387,6 +395,28 @@ object DocxToPdf {
         return out
     }
 
+    /**
+     * Whether the paragraph being read is the caption of the picture before it. A picture that
+     * stands in a paragraph of its own leaves no caption behind: the paragraph after it is the next
+     * paragraph of the book, and a title there is a title.
+     */
+    internal class Captions {
+        private var after = false
+
+        /** A picture was just read. */
+        fun picture() {
+            after = true
+        }
+
+        /** A paragraph ended — with words, or with nothing at all. */
+        fun paragraph() {
+            after = false
+        }
+
+        /** Whether the paragraph about to be read stands under that picture. */
+        fun isCaption(): Boolean = after
+    }
+
     /** The longest line set whole in bold that is still a title rather than a paragraph of prose. */
     const val TITLE_MOST = 40
 
@@ -434,7 +464,7 @@ object DocxToPdf {
         val contentW = (pageW.toFloat() - 2 * margin).coerceAtLeast(80f)
         val noteGap = look.sizePt * 0.5f
         // The whole book is placed before a line is drawn: the pager decides, the canvas obeys.
-        val pager = Pager(pageH.toFloat(), margin, noteGap)
+        val pager = Pager(pageH.toFloat(), margin, noteGap, look.sizePt * 0.8f)
         val notesById = LinkedHashMap<String, String>()
         val noteLayouts = HashMap<String, StaticLayout>()
 

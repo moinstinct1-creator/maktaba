@@ -20,8 +20,11 @@ object Chapter {
     /** The punctuation that turns a chapter line, or a title, back into a sentence. */
     private val ENDS = listOf(':', '،', ',', '؛', ';', '.', '؟', '?', '!', '…', '۔')
 
-    /** The diacritics a reader's eye skips: «الفَصْل» is «الفصل», and it still opens a chapter. */
-    private val TASHKEEL = Regex("[\\u064B-\\u0652\\u0670]")
+    /**
+     * What a reader's eye skips: the diacritics, and the stretching letter a typesetter uses to fill
+     * a line — «الفَصْل» and «البـاب» are «الفصل» and «الباب», and both still open a chapter.
+     */
+    private val TASHKEEL = Regex("[\\u064B-\\u0652\\u0670\\u0640]")
 
     /** The line as it reads: no diacritics, no surrounding space. */
     fun plain(text: String): String = TASHKEEL.replace(text.trim(), "").trim()

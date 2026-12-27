@@ -188,7 +188,7 @@ object EpubToPdf {
 
             val noteGap = look.sizePt * 0.5f
             // The whole book is placed before a line is drawn: the pager decides, the canvas obeys.
-            val pager = Pager(pageH.toFloat(), look.marginPt, noteGap)
+            val pager = Pager(pageH.toFloat(), look.marginPt, noteGap, look.sizePt * 0.8f)
             val notesById = LinkedHashMap<String, String>()
             val noteLayouts = HashMap<String, StaticLayout>()
 
@@ -267,7 +267,12 @@ object EpubToPdf {
                     val html = runCatching {
                         zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
                     }.getOrNull() ?: continue
-                    for (block in blocks(html, entry.name.substringBeforeLast('/', ""), zip)) {
+                    for (block in blocks(
+                        html,
+                        entry.name.substringBeforeLast('/', ""),
+                        zip,
+                        notesById.keys.toList(),
+                    )) {
                         if (block is Note) notesById[block.id] = block.text
                     }
                 }
@@ -277,7 +282,7 @@ object EpubToPdf {
                         zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
                     }.getOrNull() ?: return@forEachIndexed
                     val base = entry.name.substringBeforeLast('/', "")
-                    blocks(html, base, zip).forEach { block ->
+                    blocks(html, base, zip, notesById.keys.toList()).forEach { block ->
                         if (stopped) return@forEach
                         when (block) {
                             is Para -> {
@@ -554,7 +559,12 @@ object EpubToPdf {
 
     // ---- reading one part of the book ----
 
-    internal fun blocks(html: String, base: String, zip: ZipFile): List<Block> {
+    internal fun blocks(
+        html: String,
+        base: String,
+        zip: ZipFile,
+        order: List<String> = emptyList(),
+    ): List<Block> {
         val out = ArrayList<Block>()
         // A note is taken out of the running text first, and its place is kept: the marker in the
         // text will point at it, and it will be printed under the page that carries the marker.
@@ -612,7 +622,20 @@ object EpubToPdf {
             val text = StringBuilder(cleaned.length)
             val marks = ArrayList<Int>()
             for (c in cleaned) {
-                if (c == MARK) marks += text.length else text.append(c)
+                if (c != MARK) {
+                    text.append(c)
+                    continue
+                }
+                // The note's number stands in the text, the way a book prints it, and the same
+                // number is printed under the page: a note is found from the marker that calls it.
+                marks += text.length
+                val id = referenced.getOrNull(marks.size - 1)
+                val number = when {
+                    id == null -> 0
+                    order.contains(id) -> order.indexOf(id) + 1
+                    else -> notes.keys.indexOf(id) + 1
+                }
+                if (number > 0) text.append(number)
             }
             if (text.isNotEmpty()) {
                 // Whole and bold, with no ordinary word in it: the book is saying "this is a

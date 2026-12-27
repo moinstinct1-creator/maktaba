@@ -16,6 +16,8 @@ internal class Pager(
     private val pageHeight: Float,
     private val margin: Float,
     private val noteGap: Float,
+    /** The line that says a note moved: the foot it stands in has to hold it too. */
+    private val noteLabel: Float = 0f,
 ) {
     /** A run of whole lines of one paragraph, drawn at [top] on [page]. */
     class Slice(val page: Int, val top: Float, val first: Int, val count: Int, val height: Float)
@@ -60,7 +62,9 @@ internal class Pager(
             // It stands at the foot of this page whatever its length: it was carried because no
             // page could hold it beside the body, and there is no page further to carry it to.
             notesOnPage.getOrPut(page) { ArrayList() } += id
-            notesHeight += height + noteGap
+            // The line that says it moved stands above it, and is counted before the body is
+            // measured — otherwise the body's last line and the note would share a place.
+            notesHeight += height + noteGap + noteLabel
         }
     }
 
