@@ -161,8 +161,7 @@ object Dictionaries {
     }
 
     fun remove(context: Context, id: String): Boolean {
-        loaded.remove(id)
-        aliases.remove(id)
+        forget(id)
         return folder(context, id).deleteRecursively()
     }
 
@@ -175,10 +174,31 @@ object Dictionaries {
         val file: File,
     )
 
+    /**
+     * What has been read of a pack lives as long as the app does, and a pack can be installed again
+     * or removed while a search is still running. One lock guards the two caches and the count that
+     * says a pack changed: a search never answers from a new index with an old table of forms, and a
+     * search that began before the change never publishes what it read of the old pack.
+     */
+    private val cacheLock = Any()
     private val loaded = HashMap<String, Loaded>()
+    private val aliases = HashMap<String, Aliases>()
+    private val changes = HashMap<String, Int>()
+
+    private fun changed(id: String): Int = synchronized(cacheLock) { changes[id] ?: 0 }
+
+    /** The pack is gone or replaced: what was read of it is dropped, and reads under way know it. */
+    private fun forget(id: String) {
+        synchronized(cacheLock) {
+            changes[id] = (changes[id] ?: 0) + 1
+            loaded.remove(id)
+            aliases.remove(id)
+        }
+    }
 
     private fun load(context: Context, id: String): Loaded? {
-        loaded[id]?.let { return it }
+        synchronized(cacheLock) { loaded[id]?.let { return it } }
+        val began = changed(id)
         val dir = folder(context, id)
         val index = File(dir, "index.tsv")
         val entries = File(dir, "entries.bin")
@@ -203,8 +223,14 @@ object Dictionaries {
         }.getOrNull() ?: return null
         if (keys.isEmpty()) return null
         val pack = Loaded(keys.toTypedArray(), offsets.toIntArray(), lengths.toIntArray(), entries)
-        loaded[id] = pack
-        return pack
+        return synchronized(cacheLock) {
+            // A pack installed or removed while this one was being read is a different pack: what
+            // was read may point into a file that has already been replaced, so it is not answered
+            // with at all — the next search reads the new pack and answers properly.
+            if ((changes[id] ?: 0) != began) return null
+            loaded[id] = pack
+            pack
+        }
     }
 
     /**
@@ -496,10 +522,9 @@ object Dictionaries {
     private const val MAX_ALIAS_BYTES = 4L * 1024 * 1024
     private const val MAX_ALIAS_LINES = 200_000
 
-    private val aliases = HashMap<String, Aliases>()
-
     private fun aliasPack(context: Context, id: String, pack: Loaded): Aliases? {
-        aliases[id]?.let { return it }
+        synchronized(cacheLock) { aliases[id]?.let { return it } }
+        val began = changed(id)
         val file = File(folder(context, id), "aliases.tsv")
         if (!file.isFile) return null
         if (file.length() > MAX_ALIAS_BYTES) return null
@@ -520,8 +545,13 @@ object Dictionaries {
         }.getOrNull() ?: return null
         if (names.isEmpty()) return null
         val built = Aliases(names.toTypedArray(), places.toIntArray())
-        aliases[id] = built
-        return built
+        return synchronized(cacheLock) {
+            // The same rule as the index: a table read while the pack was being replaced may point
+            // at places in the index that is no longer there.
+            if ((changes[id] ?: 0) != began) return null
+            aliases[id] = built
+            built
+        }
     }
 
     /** The entry the pack's own index points this form at, or null when it carries no such form. */
@@ -724,8 +754,7 @@ object Dictionaries {
             // A pack installed again under the same id is a different pack: what was read of the
             // old one goes with it, or its table of forms points at places in the new index and
             // answers as if it had matched.
-            loaded.remove(id)
-            aliases.remove(id)
+            forget(id)
             id
         }
     }

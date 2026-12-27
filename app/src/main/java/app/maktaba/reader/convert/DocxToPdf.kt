@@ -112,6 +112,9 @@ object DocxToPdf {
         }
     }
 
+    /** A document longer than this is not a document any more: the writer stops here. */
+    private const val MAX_PAGES = 4000
+
     private fun peak(): Long = runCatching { Debug.getNativeHeapAllocatedSize() }.getOrDefault(0L)
 
     // ---- the blocks the document is read into ---------------------------------
@@ -540,7 +543,9 @@ object DocxToPdf {
                 document.finishPage(page)
                 written++
                 drawnPage++
-                if (written >= limit) {
+                // A document longer than this is not a document any more, and a runaway build has
+                // to stop somewhere — the same ceiling the EPUB writer keeps.
+                if (written >= limit || written >= MAX_PAGES) {
                     stopped = true
                     return
                 }
