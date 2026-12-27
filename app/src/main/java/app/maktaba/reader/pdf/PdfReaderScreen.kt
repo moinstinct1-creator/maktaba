@@ -216,7 +216,7 @@ private fun lookUp(
     return first to hits.take(12)
 }
 
-/** «معنى» و«تظليل» و«ملاحظة» over the passage he picked out, and «حذف» when he opens a mark. */
+/** «نسخ» و«معنى» و«تظليل» و«ملاحظة» over the passage he picked out, and «حذف» when he opens a mark. */
 @Composable
 private fun PickedBars(
     picked: String,
@@ -224,7 +224,7 @@ private fun PickedBars(
     onHighlight: () -> Unit,
     onNote: () -> Unit,
     /** «نسخ»: the words he selected, put on the clipboard. */
-    onCopy: () -> Unit = {},
+    onCopy: (() -> Unit)? = null,
     onMeaning: () -> Unit,
     onDelete: () -> Unit,
     onEraseHighlight: () -> Unit = {},
@@ -251,7 +251,10 @@ private fun PickedBars(
                     TextButton(onClick = onDelete) {
                         Text("حذف", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                     }
-                    TextButton(onClick = onCopy) { Text("نسخ") }
+                    if (onCopy != null) {
+                        val copy = onCopy
+                        TextButton(onClick = copy) { Text("نسخ") }
+                    }
                     TextButton(onClick = onEdit) { Text("تعديل") }
                     TextButton(onClick = onEraseHighlight) {
                         Text("مسح التظليل", color = MaterialTheme.colorScheme.error)
@@ -283,6 +286,7 @@ private fun PickedBars(
                 onHighlight = onHighlight,
                 onNote = onNote,
                 onMeaning = onMeaning,
+                onCopy = onCopy,
             )
             Spacer(Modifier.height(6.dp))
             Surface(

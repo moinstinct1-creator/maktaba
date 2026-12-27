@@ -158,6 +158,12 @@ fun SelectionActions(
     onHighlight: () -> Unit,
     onNote: () -> Unit,
     onMeaning: () -> Unit,
+    /**
+     * «نسخ»: the words he selected, put on the clipboard. A page of a document has no selection of
+     * its own to copy from, so it brings its own; a book keeps the copy its reader already gives,
+     * and passes nothing here, which is why the button is only drawn when there is something to do.
+     */
+    onCopy: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -170,6 +176,12 @@ fun SelectionActions(
             Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (onCopy != null) {
+                val copy = onCopy
+                TextButton(onClick = copy) {
+                    Text("نسخ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+            }
             TextButton(onClick = onMeaning) {
                 Text("معنى", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }
