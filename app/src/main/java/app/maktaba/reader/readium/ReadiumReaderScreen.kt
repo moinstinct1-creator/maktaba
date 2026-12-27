@@ -75,6 +75,7 @@ import androidx.fragment.app.commit
 import app.maktaba.reader.R
 import app.maktaba.reader.data.Bookmark
 import app.maktaba.reader.data.Dictionaries
+import app.maktaba.reader.ui.meaningCardOpen
 import app.maktaba.reader.data.Bookmarks
 import app.maktaba.reader.data.Library
 import app.maktaba.reader.data.MarkIntensity
@@ -150,7 +151,20 @@ fun ReadiumReaderScreen(
     val scope = rememberCoroutineScope()
     // What «معنى» found for the word he selected, or the sentence that says why there is nothing.
     var meaning by remember { mutableStateOf<Dictionaries.Meaning?>(null) }
+    // The other entries the same question found: a word that is not a head word of its own can
+    // still be the beginning of several, and those are what he is offered to choose from.
+    var meaningHits by remember { mutableStateOf<List<Dictionaries.Meaning>>(emptyList()) }
     var meaningNote by remember { mutableStateOf<String?>(null) }
+    /** The word he asked about, for the line that says what the entries below it are. */
+    var meaningWord by remember { mutableStateOf("") }
+    // Closing the card is one act: the meaning, the entries under it and the sentence all go, or
+    // the card stays standing with nothing in it.
+    fun closeMeaning() {
+        meaning = null
+        meaningHits = emptyList()
+        meaningNote = null
+        meaningWord = ""
+    }
     // «وضع الشاشة الدائمة»: while the reader is open the screen stays awake, and it lets go the
     // moment he leaves or turns the setting off.
     DisposableEffect(prefs.keepAwake, activity) {
@@ -506,27 +520,30 @@ fun ReadiumReaderScreen(
                     },
                     onMeaning = {
                         val word = quote.trim()
+                        meaningWord = word
                         handle.clearSelection()
                         scope.launch {
-                            val pack = Dictionaries.GCIDE
-                            val found = withContext(Dispatchers.IO) {
-                                if (Dictionaries.installed(context, pack)) {
-                                    Dictionaries.lookup(context, pack, word)
-                                } else {
-                                    null
-                                }
+                            // The same answer the page gives: the surest meaning across every
+                            // installed pack, so a word Arabic knows is never answered in English.
+                            val answer = withContext(Dispatchers.IO) {
+                                Dictionaries.lookUp(context, word)
                             }
-                            if (found != null) {
-                                meaning = found
-                                meaningNote = null
-                            } else {
+                            if (answer == null) {
                                 meaning = null
-                                meaningNote = if (Dictionaries.installed(context, pack)) {
-                                    "لم يُعثر على «$word» في القاموس."
-                                } else {
-                                    "لم يُنزَّل قاموس بعد. تجده في الإعدادات › القواميس، " +
-                                        "وحجمه يُعرض قبل التنزيل."
-                                }
+                                meaningHits = emptyList()
+                                meaningNote = "لم يُنزَّل قاموس بعد. تجده في الإعدادات › القواميس، " +
+                                    "وحجمه يُعرض قبل التنزيل."
+                            } else if (answer.first == null && answer.second.isEmpty()) {
+                                meaning = null
+                                meaningHits = emptyList()
+                                meaningNote = "لم يُعثر على «$word» في القواميس المثبَّتة."
+                            } else {
+                                // The same card the page shows: the meaning, and the entries the
+                                // search found under it. A word with no entry of its own but with
+                                // entries that begin with it is answered by those, not by nothing.
+                                meaning = answer.first
+                                meaningHits = answer.second
+                                meaningNote = null
                             }
                         }
                     },
@@ -540,7 +557,7 @@ fun ReadiumReaderScreen(
 
         // «معنى»: the word he selected, read from the pack on the phone, in the same card a
         // footnote opens in. Nothing is fetched here: a pack that is not on the phone says so.
-        if (meaning != null || meaningNote != null) {
+        if (meaningCardOpen(meaning, meaningHits, meaningNote)) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -561,7 +578,11 @@ fun ReadiumReaderScreen(
                     val found = meaning
                     if (found != null) {
                         Text(
-                            "بحث عن: ${found.looked}",
+                            if (found.derived) {
+                                "أقرب مدخل · من «${found.looked}»"
+                            } else {
+                                "بحث عن: ${found.looked}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -573,11 +594,45 @@ fun ReadiumReaderScreen(
                                 .heightIn(max = 300.dp)
                                 .verticalScroll(rememberScrollState()),
                         )
-                    } else {
+                        // The other entries the same question found, each one a tap away from
+                        // being read in full.
+                        meaningHits.forEach { hit ->
+                            if (hit.head != found.head) {
+                                Text(
+                                    hit.head,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { meaning = hit }
+                                        .padding(vertical = 6.dp),
+                                )
+                            }
+                        }
+                    } else if (meaningHits.isEmpty()) {
                         Text(
                             meaningNote.orEmpty(),
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                    } else {
+                        // No meaning of the word itself, but the entries that begin with it: they
+                        // are the answer, and the sentence says what they are.
+                        Text(
+                            "أقرب مداخل تبدأ بـ«$meaningWord»",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        meaningHits.forEach { hit ->
+                            Text(
+                                hit.head,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { meaning = hit }
+                                    .padding(vertical = 6.dp),
+                            )
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -586,10 +641,7 @@ fun ReadiumReaderScreen(
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
-                                .clickable {
-                                    meaning = null
-                                    meaningNote = null
-                                }
+                                .clickable { closeMeaning() }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
