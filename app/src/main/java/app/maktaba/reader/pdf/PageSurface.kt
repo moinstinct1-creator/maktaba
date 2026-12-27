@@ -119,6 +119,8 @@ fun PageSurface(
     onMoveText: (Long, Float, Float) -> Unit = { _, _, _ -> },
     onGrabText: (Long) -> Unit = {},
     onDropText: () -> Unit = {},
+    /** The words of a box as the page laid them out: the touch is theirs, not the frame's. */
+    onWords: (Long, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
 ) {
     val shown = state.bitmap ?: return
     if (state.fittedX <= 0f) return
@@ -237,6 +239,7 @@ fun PageSurface(
                         onMove = onMoveText,
                         onGrab = onGrabText,
                         onDrop = onDropText,
+                        onWords = onWords,
                     )
                 }
             }
@@ -411,9 +414,15 @@ internal fun TextOnPage(
     onMove: (Long, Float, Float) -> Unit = { _, _, _ -> },
     onGrab: (Long) -> Unit = {},
     onDrop: () -> Unit = {},
+    /** The words of the box as this page lays them out, as the rectangle they fill on the page. */
+    onWords: (Long, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
 ) {
     if (pageWidth <= 0f || pageHeight <= 0f) return
     val density = LocalDensity.current
+    // The page's padding round the words, as a share of the page: the same two steps the file
+    // keeps, so the words stand in the exported file where they stand on the page.
+    val padX = with(density) { TextGeometry.PAD_X_DP.dp.toPx() } / pageWidth
+    val padY = with(density) { TextGeometry.PAD_Y_DP.dp.toPx() } / pageHeight
     val sizePx = box.size * pageHeight
     val face = faceFamily(box.face)
     val style = TextStyle(
@@ -513,6 +522,16 @@ internal fun TextOnPage(
                         },
                         textStyle = style,
                         cursorBrush = SolidColor(Color(box.colour)),
+                        onTextLayout = { laid ->
+                            val rect = TextGeometry.wordsRect(
+                                box = box,
+                                wide = laid.size.width / pageWidth,
+                                high = laid.size.height / pageHeight,
+                                padX = padX,
+                                padY = padY,
+                            )
+                            onWords(box.id, rect[0], rect[1], rect[2], rect[3])
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = with(density) { (sizePx * 1.3f).toDp() })
@@ -530,25 +549,65 @@ internal fun TextOnPage(
         }
     } else if (box.text.isNotEmpty()) {
         // «نمط الصندوق»: the words can stand alone, sit inside a line, or lie on a wash. Nothing is
-        // drawn round them while he is writing in them: the writing frame already says where they are.
-        val frame = Modifier
-            .offset(x = x, y = y)
-            .width(wide)
-            .let { base ->
-                when (box.boxStyle) {
-                    1 -> base.border(1.dp, Color(box.colour).copy(alpha = 0.7f), RoundedCornerShape(3.dp))
-                    2 -> base.background(Color(box.colour).copy(alpha = 0.10f), RoundedCornerShape(3.dp))
-                    else -> base
+        // drawn round them while he is writing in them: the writing frame already says where they
+        // are. The words are measured as this page lays them out, so a finger takes the words, and
+        // the empty part of a wide box stays the page it is drawn on.
+        var wordsWide by remember(box.id) { mutableStateOf(0f) }
+        var wordsHigh by remember(box.id) { mutableStateOf(0f) }
+        Box(
+            Modifier
+                .offset(x = x, y = y)
+                .width(wide)
+                .let { base ->
+                    when (box.boxStyle) {
+                        1 -> base.border(1.dp, Color(box.colour).copy(alpha = 0.7f), RoundedCornerShape(3.dp))
+                        2 -> base.background(Color(box.colour).copy(alpha = 0.10f), RoundedCornerShape(3.dp))
+                        else -> base
+                    }
+                },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = TextGeometry.PAD_X_DP.dp, vertical = TextGeometry.PAD_Y_DP.dp),
+            ) {
+                Text(
+                    shown,
+                    style = style,
+                    onTextLayout = { laid ->
+                        wordsWide = laid.size.width.toFloat()
+                        wordsHigh = laid.size.height.toFloat()
+                        val rect = TextGeometry.wordsRect(
+                            box = box,
+                            wide = laid.size.width / pageWidth,
+                            high = laid.size.height / pageHeight,
+                            padX = padX,
+                            padY = padY,
+                        )
+                        onWords(box.id, rect[0], rect[1], rect[2], rect[3])
+                    },
+                )
+                // One gesture path, not two: a tap takes hold of the words, a second tap opens them
+                // for writing, and a drag moves the box. What answers a finger is the words' own
+                // area, laid where they stand in the frame.
+                if (active && wordsWide > 0f && wordsHigh > 0f) {
+                    Box(
+                        Modifier
+                            .align(
+                                when (TextGeometry.wordsSide(box)) {
+                                    1 -> Alignment.TopCenter
+                                    2 -> Alignment.TopEnd
+                                    else -> Alignment.TopStart
+                                },
+                            )
+                            .size(
+                                with(density) { wordsWide.toDp() },
+                                with(density) { wordsHigh.toDp() },
+                            )
+                            .boxTouch(box.id, pageWidth, pageHeight, onSelect, onOpen, onGrab, onMove, onDrop),
+                    )
                 }
             }
-            // One gesture path, not two: a tap takes hold of the box, a second tap opens it for
-            // writing, and a drag moves it. Nothing of this is armed unless the writing tool is in
-            // his hand, so reading and turning the page are untouched.
-            .let { base ->
-                if (!active) base
-                else base.boxTouch(box.id, pageWidth, pageHeight, onSelect, onOpen, onGrab, onMove, onDrop)
-            }
-            .padding(horizontal = 3.dp, vertical = 2.dp)
-        Text(shown, style = style, modifier = frame)
+        }
     }
 }

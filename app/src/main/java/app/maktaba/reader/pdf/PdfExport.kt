@@ -44,6 +44,8 @@ object PdfExport {
         out: File,
         /** The faces a text box may be written in, in the order the app offers them. */
         faces: List<Typeface>? = null,
+        /** How wide the page stands on the screen, in dp: the padding round a box's words is in dp. */
+        pageWideDp: Float = 0f,
     ): Written? {
         val descriptor = runCatching {
             ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -80,7 +82,14 @@ object PdfExport {
                                 drawStroke(canvas, stroke, sheet.width.toFloat(), sheet.height.toFloat())
                             }
                             layer.texts.forEach { box ->
-                                drawText(canvas, box, sheet.width.toFloat(), sheet.height.toFloat(), faces)
+                                drawText(
+                                    canvas,
+                                    box,
+                                    sheet.width.toFloat(),
+                                    sheet.height.toFloat(),
+                                    faces,
+                                    pageWideDp,
+                                )
                             }
                         }
                         document.finishPage(page)
@@ -198,6 +207,7 @@ object PdfExport {
         pageWidth: Float,
         pageHeight: Float,
         faces: List<Typeface>?,
+        pageWideDp: Float,
     ) {
         if (box.text.isBlank()) return
         val sizePx = box.size * pageHeight
@@ -218,10 +228,21 @@ object PdfExport {
         val x = box.x * pageWidth
         val top = box.y * pageHeight
         val frameWide = box.wide.coerceIn(0.12f, 1f) * pageWidth
-        val pad = if (box.boxStyle != 0) sizePx * 0.15f else 0f
-        val rtl = box.direction != 1
+        // The page's own padding round the words, in the file's units: 3dp across and 2dp down, the
+        // two steps the page shows. A dp is square, so the page's width in dp sets both, and the
+        // first line of the file then stands where the first line of the page stands.
+        val step = if (pageWideDp > 0f) pageWidth / pageWideDp else 0f
+        val padX = TextGeometry.PAD_X_DP * step
+        val padY = TextGeometry.PAD_Y_DP * step
+        val rtl = TextGeometry.writesRightToLeft(box)
+        val lineHigh = sizePx * 1.35f * box.spacing.coerceIn(0.7f, 2.4f)
+        val glyphHigh = paint.fontMetrics.descent - paint.fontMetrics.ascent
+        // The page centres the letters in a line taller than they are; the file keeps the same
+        // first line and the same spacing by shifting the first line down by half of what is left
+        // over and adding the other half below every line.
+        val spare = ((lineHigh - glyphHigh) / 2f).coerceAtLeast(0f)
         val builder = StaticLayout.Builder
-            .obtain(shown, 0, shown.length, paint, (frameWide - 2f * pad).toInt().coerceAtLeast(1))
+            .obtain(shown, 0, shown.length, paint, (frameWide - 2f * padX).toInt().coerceAtLeast(1))
             .setAlignment(
                 when (box.align) {
                     1 -> Layout.Alignment.ALIGN_CENTER
@@ -230,10 +251,12 @@ object PdfExport {
                 },
             )
             .setIncludePad(false)
-            .setLineSpacing(0f, 1.35f * box.spacing.coerceIn(0.7f, 2.4f))
+            .setLineSpacing(2f * spare, 1f)
             .setTextDirection(if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
         val layout = builder.build()
-        val frameHigh = if (box.high > 0f) box.high * pageHeight else layout.height + sizePx * 0.5f
+        // A box he set the height of keeps it; one the words make is the words and the padding
+        // round them, as it is on the page.
+        val frameHigh = if (box.high > 0f) box.high * pageHeight else layout.height + 2f * padY
         if (box.boxStyle != 0) {
             // «نمط الصندوق»: a line round the words or a wash behind them, written into the file as
             // well, so the page keeps what he saw on the screen.
@@ -244,7 +267,7 @@ object PdfExport {
             canvas.drawRect(x, top, x + frameWide, top + frameHigh, frame)
         }
         canvas.save()
-        canvas.translate(x + pad, top)
+        canvas.translate(x + padX, top + padY + spare)
         layout.draw(canvas)
         canvas.restore()
     }

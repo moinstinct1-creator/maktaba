@@ -429,6 +429,13 @@ fun PdfReaderScreen(
         )
     }
     val inkStore = remember { InkStore(context.applicationContext) }
+    val density = LocalDensity.current
+    // The page as it stands on the screen, in dp across. The padding round a box's words is a fixed
+    // number of dp, and the file can only keep it if it knows how wide the page was.
+    var pageWideDp by remember { mutableStateOf(0f) }
+    // The words of every box as the page laid them out, by box: a finger on the words is a finger on
+    // the box, and the empty part of a wide frame is the page.
+    val wordsOn = remember { HashMap<Long, FloatArray>() }
     var editing by remember { mutableStateOf(false) }
     var pagesInk by remember(loaded.id) { mutableStateOf<Map<Int, List<InkLayer>>>(emptyMap()) }
     var layerId by remember { mutableStateOf(FIRST_LAYER) }
@@ -650,8 +657,9 @@ fun PdfReaderScreen(
         scope.launch {
             val written = withContext(Dispatchers.IO) {
                 val draft = File(context.cacheDir, "maktaba-${System.currentTimeMillis()}.pdf")
-                // The faces a box may carry, so the exported file keeps the one he wrote in.
-                PdfExport.write(file, pagesInk, draft, inkFaces)
+                // The faces a box may carry, so the exported file keeps the one he wrote in, and
+                // the page's width in dp, so the file keeps the padding the page puts round it.
+                PdfExport.write(file, pagesInk, draft, inkFaces, pageWideDp)
             }
             if (written == null) {
                 saveNote = "تعذّر تجهيز الملف."
@@ -1122,6 +1130,15 @@ fun PdfReaderScreen(
             Offset(wide, wide / pageAspect)
         }
     }
+    // The page's width in dp, kept for the file he exports: in «صفحات» it is the fitted page, and in
+    // «تمرير» the sheet in the column says it (see onBounds below).
+    LaunchedEffect(fitted, zoom) {
+        val wide = fitted.x * zoom
+        if (wide > 0f) {
+            val next = wide / density.density
+            if (abs(pageWideDp - next) > 0.5f) pageWideDp = next
+        }
+    }
     // Brought closer, the page is drawn again whole, at the new size, inside the memory one page
     // may cost — never a piece of it. What the screen does not show is clipped by the viewport as
     // he moves about, which is a matter of what is in sight, not of what was drawn.
@@ -1154,6 +1171,19 @@ fun PdfReaderScreen(
         if (nx < -0.02f || nx > 1.02f || ny < -0.02f || ny > 1.02f) return null
         return InkPoint(nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f))
     }
+
+    /**
+     * The page under a finger and the point on it, in both ways of moving: in «تمرير» the page is
+     * the one the column has under the finger, so a box opens on the sheet he touched and not on
+     * the page the reader happens to be standing at.
+     */
+    fun pageSpot(at: Offset): Pair<Int, InkPoint>? =
+        if (scrolling) {
+            noteSpotAt(columnBounds.map { it.key to it.value }, layerOrigin + at)
+                ?.let { it.page to InkPoint(it.x, it.y) }
+        } else {
+            onPage(at)?.let { page to it }
+        }
 
     /**
      * Where the sheet stands on the screen in «صفحات», with the small margin a finger is allowed to
@@ -1216,8 +1246,8 @@ fun PdfReaderScreen(
     /** How tall the words in a box are, as a share of the page's height. */
     fun textHeight(): Float = 0.018f + inkSize * 0.05f
 
-    /** A new box opens where he tapped. */
-    fun placeText(spot: InkPoint) {
+    /** A new box opens where he tapped, on the page he tapped it on. */
+    fun placeText(on: Int, spot: InkPoint) {
         keepUndo()
         val id = System.currentTimeMillis()
         // The box opens where he tapped and stays on the sheet: the clamp takes its width into
@@ -1247,19 +1277,19 @@ fun PdfReaderScreen(
         // A box of words is a mark like any other: it goes into the layer he chose only while that
         // layer is showing, and otherwise into the first one that is. A box written into a hidden
         // layer is a box he never sees again, which is the same fault the highlight had.
-        val target = layersOf(page).firstOrNull { it.id == layerId && it.visible }?.id
-            ?: layersOf(page).firstOrNull { it.visible }?.id
-            ?: layersOf(page).firstOrNull()?.id
+        val target = layersOf(on).firstOrNull { it.id == layerId && it.visible }?.id
+            ?: layersOf(on).firstOrNull { it.visible }?.id
+            ?: layersOf(on).firstOrNull()?.id
             ?: FIRST_LAYER
         withLayers(
-            page,
-            layersOf(page).map { layer ->
+            on,
+            layersOf(on).map { layer ->
                 if (layer.id == target) layer.copy(texts = layer.texts + fresh) else layer
             },
         )
         openText = id
         selectedText = id
-        openTextPage = page
+        openTextPage = on
         textPlace = false
     }
 
@@ -1294,10 +1324,15 @@ fun PdfReaderScreen(
         if (selectedText == id) selectedText = null
     }
 
-    /** The box under a finger on the page: the last one laid, because that is the one drawn on top. */
-    fun textBoxAt(spot: InkPoint): InkText? =
-        layersOf(page).filter { it.visible }.flatMap { it.texts }
-            .lastOrNull { it.text.isNotBlank() && it.holds(spot.x, spot.y, slack = 0.02f) }
+    /**
+     * The box under a finger on the page it is drawn on: the last one laid, because that is the one
+     * drawn on top, and the words themselves rather than the width of the frame round them.
+     */
+    fun textBoxAt(on: Int, spot: InkPoint): InkText? =
+        layersOf(on).filter { it.visible }.flatMap { it.texts }
+            .lastOrNull { box ->
+                box.text.isNotBlank() && TextGeometry.wordsHold(box, wordsOn[box.id], spot.x, spot.y)
+            }
 
     /** His words in a box, ready to be typed in again: the box keeps the way it was set. */
     fun openBox(box: InkText) {
@@ -1728,6 +1763,10 @@ fun PdfReaderScreen(
                 viewWidth = it.width
                 viewHeight = it.height
             }
+            // Where this surface stands in the window, from the first frame on: the sheets of the
+            // column are measured in the window's own terms, and a box placed by a finger needs the
+            // same origin whether a note has been drawn yet or not.
+            .onGloballyPositioned { layerOrigin = it.localToWindow(Offset.Zero) }
             // One layer for the whole surface, in both ways of moving: two fingers bring the page
             // closer and move it, one finger moves a closer page, a sideways drag turns a page that
             // is at its own size, and a tap anywhere brings the bars up or puts them away. There are
@@ -1905,11 +1944,13 @@ fun PdfReaderScreen(
                             // only when he asked for one, and a tap anywhere else lets the box go
                             // instead of making another.
                             if (!pinching && travelled.getDistance() < viewConfiguration.touchSlop) {
-                                val spot = onPage(down.position)
-                                if (textPlace && spot != null && textBoxAt(spot) == null) {
+                                val hit = pageSpot(down.position)
+                                if (textPlace && hit != null && textBoxAt(hit.first, hit.second) == null) {
                                     selectedText = null
                                     openText = null
-                                    placeText(spot)
+                                    placeText(hit.first, hit.second)
+                                    // The tap has made a box; it is not the tap that puts the bars away.
+                                    taken = true
                                 } else {
                                     textPlace = false
                                     dropEmptyText()
@@ -2051,7 +2092,17 @@ fun PdfReaderScreen(
                             onMoveBox = { id, dx, dy -> moveTextOn(index, id, dx, dy) },
                             onGrabBox = { id -> keepUndo(); movingText = id },
                             onDropBox = { movingText = null },
-                            onBounds = { area -> columnBounds[index] = area },
+                            onWords = { id, l, t, r, b -> wordsOn[id] = floatArrayOf(l, t, r, b) },
+                            onBounds = { area ->
+                                columnBounds[index] = area
+                                // In «تمرير» the sheet in the column is the page, and its width is
+                                // what the file needs to keep the padding round the words.
+                                if (area.width > 0f) {
+                                    val next = area.width / density.density
+                                    if (abs(pageWideDp - next) > 0.5f) pageWideDp = next
+                                }
+                            },
+                            onGone = { columnBounds.remove(index) },
                             marquee = if (noteSpot?.page == index) marquee else null,
                             draw = {
                                 draw(
@@ -2176,6 +2227,7 @@ fun PdfReaderScreen(
                         onMoveText = { id, dx, dy -> moveText(id, dx, dy) },
                         onGrabText = { id -> keepUndo(); movingText = id },
                         onDropText = { movingText = null },
+                        onWords = { id, l, t, r, b -> wordsOn[id] = floatArrayOf(l, t, r, b) },
                     )
                 } else if (showRenderError) {
                     Text(
@@ -3535,12 +3587,19 @@ private fun ScrolledPage(
     onMoveBox: (Long, Float, Float) -> Unit = { _, _, _ -> },
     onGrabBox: (Long) -> Unit = {},
     onDropBox: () -> Unit = {},
+    /** The words of a box as this sheet lays them out, as the rectangle they fill on the page. */
+    onWords: (Long, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
     draw: suspend () -> Bitmap?,
     /** Where this sheet stands on the screen, so a note drawn on it knows which page it is on. */
     onBounds: (Rect) -> Unit = {},
+    /** The sheet has left the column: its place on the screen is no longer its own. */
+    onGone: () -> Unit = {},
     /** The box of a note being drawn on this page, as fractions of its paper. */
     marquee: FloatArray? = null,
 ) {
+    // A page that leaves the column takes its place on the screen with it: a stale rectangle
+    // would still answer a finger and put a box on the page that used to stand there.
+    DisposableEffect(index) { onDispose { onGone() } }
     // The picture of this page stays on the screen while the next one is drawn. It used to be
     // remembered against the zoom as well, so every settled pinch began at nothing: the page went
     // blank for as long as its new picture took, which is the blink he saw in «تمرير» too. It is
@@ -3673,6 +3732,7 @@ private fun ScrolledPage(
                                 onMove = onMoveBox,
                                 onGrab = onGrabBox,
                                 onDrop = onDropBox,
+                                onWords = onWords,
                             )
                         }
                     }

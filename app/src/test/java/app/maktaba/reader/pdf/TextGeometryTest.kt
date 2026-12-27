@@ -92,6 +92,67 @@ class TextGeometryTest {
         assertFalse(TextGeometry.hasEmpty(listOf(full)))
     }
 
+    @Test
+    fun theWordsStandAtThePagesRightWhenTheBoxIsArabic() {
+        // The page lays the words out at a fifth of the page, inside a frame that ends at 0.96.
+        val rect = TextGeometry.wordsRect(box("كلام"), 0.2f, 0.05f, 0.005f, 0.003f)
+        assertEquals(0.955f, rect[2], 0.0001f)
+        assertEquals(0.755f, rect[0], 0.0001f)
+        assertEquals(0.103f, rect[1], 0.0001f)
+        assertEquals(0.153f, rect[3], 0.0001f)
+    }
+
+    @Test
+    fun theWordsStandAtThePagesLeftWhenTheyAreWrittenLeftToRight() {
+        val rect = TextGeometry.wordsRect(box("words").copy(direction = 1), 0.2f, 0.05f, 0.005f, 0.003f)
+        assertEquals(0.105f, rect[0], 0.0001f)
+        assertEquals(0.305f, rect[2], 0.0001f)
+    }
+
+    @Test
+    fun centredWordsSitInTheMiddleOfTheirFrame() {
+        val rect = TextGeometry.wordsRect(box("كلام").copy(align = 1), 0.2f, 0.05f, 0.005f, 0.003f)
+        assertEquals(0.1f + (0.86f - 0.2f) / 2f, rect[0], 0.0001f)
+    }
+
+    @Test
+    fun aTapOnTheEmptyPartOfAWideBoxIsNotATapOnTheWords() {
+        val held = box("كلام")
+        val rect = TextGeometry.wordsRect(held, 0.2f, 0.05f, 0.005f, 0.003f)
+        // The words stand at the right of a wide frame, so the left of the frame is the page.
+        assertFalse(TextGeometry.wordsHold(held, rect, 0.2f, 0.12f))
+        assertTrue(TextGeometry.wordsHold(held, rect, 0.9f, 0.12f))
+    }
+
+    @Test
+    fun aBoxThePageHasNotLaidOutYetFallsBackToItsFrame() {
+        val held = box("كلام")
+        assertTrue(TextGeometry.wordsHold(held, null, 0.12f, 0.12f))
+        assertFalse(TextGeometry.wordsHold(held, null, 0.99f, 0.12f))
+    }
+
+    @Test
+    fun theWordsNeverWidenTheBoxTheyStandIn() {
+        val rect = TextGeometry.wordsRect(box("كلام"), 1.5f, 0.05f, 0.005f, 0.003f)
+        assertTrue(rect[2] - rect[0] <= 0.86f - 2f * 0.005f + 0.0001f)
+    }
+
+    @Test
+    fun theSideOfTheWordsFollowsTheAlignmentAndTheWriting() {
+        assertEquals(2, TextGeometry.wordsSide(box("كلام")))
+        assertEquals(0, TextGeometry.wordsSide(box("words")))
+        assertEquals(1, TextGeometry.wordsSide(box("كلام").copy(align = 1)))
+        assertEquals(0, TextGeometry.wordsSide(box("كلام").copy(align = 2)))
+        assertEquals(2, TextGeometry.wordsSide(box("words").copy(align = 2)))
+    }
+
+    @Test
+    fun theDirectionHeSetWinsOverTheLettersThemselves() {
+        assertTrue(TextGeometry.writesRightToLeft(box("كلام")))
+        assertFalse(TextGeometry.writesRightToLeft(box("كلام").copy(direction = 1)))
+        assertFalse(TextGeometry.writesRightToLeft(box("words")))
+    }
+
     private fun assertArrayEquals(a: FloatArray, b: FloatArray) {
         assertEquals(a.size, b.size)
         for (i in a.indices) assertEquals(a[i], b[i], 0.0001f)

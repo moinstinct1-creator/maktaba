@@ -85,4 +85,67 @@ object TextGeometry {
 
     /** Whether a page has a box with no words on it. */
     fun hasEmpty(layers: List<InkLayer>): Boolean = layers.any { layer -> layer.texts.any { isEmpty(it) } }
+
+    /** The page's padding round the words in a box, as the screen draws it: 3dp across, 2dp down. */
+    const val PAD_X_DP = 3f
+    const val PAD_Y_DP = 2f
+
+    /**
+     * Whether the words read right to left: the direction he set, or, when they follow the writing
+     * on the page, the first letter that has a direction of its own. The page and the file have to
+     * agree on this, or the words stand in the file differently from the page he sees.
+     */
+    fun writesRightToLeft(box: InkText): Boolean {
+        if (box.direction == 1) return false
+        for (ch in box.text) {
+            when {
+                ch in '\u0590'..'\u08FF' -> return true
+                ch in '\uFB1D'..'\uFDFF' || ch in '\uFE70'..'\uFEFF' -> return true
+                ch in 'A'..'Z' || ch in 'a'..'z' -> return false
+                ch in '\u00C0'..'\u024F' -> return false
+            }
+        }
+        // Nothing in the words carries a direction of its own: the app writes Arabic.
+        return true
+    }
+
+    /**
+     * Which side of its frame the words stand on: 0 at the page's left, 1 centred, 2 at its right.
+     * The frame is his to set; the words inside it are what a finger means to touch.
+     */
+    fun wordsSide(box: InkText): Int {
+        val rtl = writesRightToLeft(box)
+        return when (box.align) {
+            1 -> 1
+            2 -> if (rtl) 0 else 2
+            else -> if (rtl) 2 else 0
+        }
+    }
+
+    /**
+     * The rectangle the words themselves fill, from the size the page laid them out at. [wide] and
+     * [high] are that size as shares of the page, and [padX], [padY] the padding the page puts
+     * round them. The frame is not the touch: the empty part of a wide box is the page, and a tap
+     * there belongs to the page, not to the words.
+     */
+    fun wordsRect(box: InkText, wide: Float, high: Float, padX: Float, padY: Float): FloatArray {
+        val frameWide = box.wide.coerceIn(MIN_WIDE, 1f)
+        val w = wide.coerceIn(0f, (frameWide - 2f * padX).coerceAtLeast(0f))
+        val left = when (wordsSide(box)) {
+            1 -> box.x + (frameWide - w) / 2f
+            2 -> box.x + frameWide - padX - w
+            else -> box.x + padX
+        }
+        val top = box.y + padY
+        return floatArrayOf(left, top, left + w, top + high)
+    }
+
+    /**
+     * Whether a point of the page falls on the words of a box, within [slack] of their edge. A box
+     * the page has not laid out yet has no measured words, and its frame is all there is to go by.
+     */
+    fun wordsHold(box: InkText, words: FloatArray?, px: Float, py: Float, slack: Float = 0.02f): Boolean {
+        val r = words ?: return box.holds(px, py, slack)
+        return px >= r[0] - slack && px <= r[2] + slack && py >= r[1] - slack && py <= r[3] + slack
+    }
 }
