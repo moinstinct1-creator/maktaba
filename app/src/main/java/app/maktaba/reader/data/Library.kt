@@ -619,12 +619,15 @@ class Library(private val context: Context) {
         book: Book,
         look: app.maktaba.reader.convert.PdfLook = app.maktaba.reader.convert.PdfLook(page = "a4"),
         onProgress: (Float) -> Unit = {},
+        /** How many pages were written, and whether the document was longer than the writer takes. */
+        onPages: (pages: Int, truncated: Boolean) -> Unit = { _, _ -> },
     ): Result<Book> = withContext(Dispatchers.IO) {
         runCatching {
             val source = originalBytes(book) ?: error("تعذّر قراءة ملف المستند من مكانه.")
             val outcome = app.maktaba.reader.convert.DocxToPdf
                 .convert(context, source, book.title, look, onProgress)
                 .getOrThrow()
+            onPages(outcome.pages, outcome.truncated)
             val id = UUID.randomUUID().toString()
             val fileName = "$id.pdf"
             File(booksDir, fileName).writeBytes(outcome.bytes)

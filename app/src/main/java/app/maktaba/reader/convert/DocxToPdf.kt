@@ -33,7 +33,15 @@ import java.util.zip.ZipFile
 object DocxToPdf {
 
     /** How the conversion ended, so the app can say what it cost on his own phone. */
-    data class Outcome(val bytes: ByteArray, val millis: Long, val peakBytes: Long)
+    data class Outcome(
+        val bytes: ByteArray,
+        val millis: Long,
+        val peakBytes: Long,
+        /** How many pages were written. */
+        val pages: Int = 0,
+        /** True when the document was longer than [MAX_PAGES] and the rest was not converted. */
+        val truncated: Boolean = false,
+    )
 
     fun convert(
         context: Context,
@@ -48,10 +56,16 @@ object DocxToPdf {
         temp.writeBytes(epub)
         val document = PdfDocument()
         try {
-            draw(context, temp, look, document, onProgress)
+            val pages = draw(context, temp, look, document, onProgress)
             val out = ByteArrayOutputStream()
             document.writeTo(out)
-            Outcome(out.toByteArray(), System.currentTimeMillis() - started, peak())
+            Outcome(
+                out.toByteArray(),
+                System.currentTimeMillis() - started,
+                peak(),
+                pages,
+                truncated = pages >= MAX_PAGES,
+            )
         } finally {
             document.close()
             temp.delete()
@@ -465,7 +479,7 @@ object DocxToPdf {
         document: PdfDocument,
         onProgress: (Float) -> Unit,
         limit: Int = Int.MAX_VALUE,
-    ) {
+    ): Int {
         val face = EpubToPdf.typeface(context, look)
         val (pageW, pageH) = pageSize(look.page)
         val margin = look.marginPt
@@ -726,8 +740,10 @@ object DocxToPdf {
             if (!stopped) {
                 drawNotes(pager.page)
                 document.finishPage(page)
+                written++
             }
         }
+        return written
     }
 
     /** The paragraph's runs as one string, with the face's own bold and italic where he had them. */

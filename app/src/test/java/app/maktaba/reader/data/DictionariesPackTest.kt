@@ -82,6 +82,41 @@ class DictionariesPackTest {
         }
     }
 
+    /** A pack whose table of forms was written out of order: what a hand-made pack may look like. */
+    private fun unsortAliases(id: String, rows: List<Pair<String, Int>>) {
+        val file = File(context.filesDir, "dicts/$id/aliases.tsv")
+        file.writeText(
+            rows.joinToString("") { (name, place) -> "$name\t$place\n" },
+            Charsets.UTF_8,
+        )
+    }
+
+    @Test
+    fun aTableOfFormsOutOfOrderStillAnswersAndSaysSo() {
+        writePack("test-unsorted", listOf("كتب" to "الكِتاب: مصدر."))
+        // «زئبقة» is nothing the rules could derive: only the pack's own table knows it.
+        unsortAliases(
+            "test-unsorted",
+            listOf("زئبقة" to 0, "أبجدية" to 0),
+        )
+        val found = Dictionaries.lookup(context, "test-unsorted", "زئبقة")
+        assertNotNull("الجدول غير المرتّب ما بيسكتش عن كلمة عنده", found)
+        assertEquals("كتب", found!!.head)
+
+        val fault = Dictionaries.packFault(context, "test-unsorted")
+        assertNotNull(fault)
+        assertTrue("الحزمة بتقول إن جدولها مش مرتّب", fault!!.aliasesUnsorted)
+    }
+
+    @Test
+    fun aPackInstalledAgainUnderTheSameIdIsReadAfresh() {
+        writePack("test-swap", listOf("كتب" to "الأول"))
+        assertEquals("الأول", Dictionaries.lookup(context, "test-swap", "كتب")?.text)
+        // The same id, a different pack: what was read of the first one may not answer for it.
+        writePack("test-swap", listOf("كتب" to "الثاني"))
+        assertEquals("الثاني", Dictionaries.lookup(context, "test-swap", "كتب")?.text)
+    }
+
     @Test
     fun aWordReachesItsRootInARootOrderedPack() {
         writePack("test-root", listOf("كتب" to "الكِتاب: مصدر كتب، وجمعه كتب."))
