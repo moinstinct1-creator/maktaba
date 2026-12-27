@@ -178,7 +178,13 @@ class DictionariesPackTest {
             "فهرس الحزمة القديمة لا يبقى للحزمة الجديدة",
             Dictionaries.lookup(context, "test-replace", "امتحان"),
         )
-        assertEquals("الثاني: غير ذلك.", Dictionaries.lookup(context, "test-replace", "اختبار")?.text)
+        val replaced = Dictionaries.lookup(context, "test-replace", "اختبار")
+        assertNotNull(replaced)
+        // The entry carries its head word on its first line, then what the pack says about it.
+        assertTrue(
+            "الحزمة الجديدة هي التي تجيب المدخل",
+            replaced!!.text.contains("الثاني: غير ذلك."),
+        )
     }
 
     @Test
