@@ -2922,6 +2922,26 @@ fun PdfReaderScreen(
                         title = { Text("معنى", fontWeight = FontWeight.Bold) },
                         text = {
                             Column(Modifier.heightIn(max = 420.dp)) {
+                                // The field the card has always had: a word or a root he types,
+                                // searched as it stands. It stays where it was; «الجذر» below is
+                                // the other way in, not a replacement for it.
+                                OutlinedTextField(
+                                    value = meaningTyped,
+                                    onValueChange = { meaningTyped = it },
+                                    singleLine = true,
+                                    label = { Text("الكلمة أو جذرها") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    TextButton(onClick = {
+                                        meaningAsk = meaningTyped.trim()
+                                    }) {
+                                        Text("بحث", fontWeight = FontWeight.Bold)
+                                    }
+                                }
                                 // «الجذر: عون» مع «تعديل»، أو سطر فاضي مع «اكتب الجذر»: البطاقة
                                 // تقول الجذر اللي وصلت بيه، ولو ما عرفتهوش يكتبه هو ويبحث بيه على
                                 // طول. البحث التلقائي زي ما هو، وده مسار يدوي جنبه.
